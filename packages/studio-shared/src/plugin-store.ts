@@ -1,6 +1,7 @@
 import { screenNavigationIconSchema } from "./screen-navigation";
 import { pluginScreenPathPattern } from "./plugin-screens";
 import { mcpMappingSchema } from "./mcp-sources";
+import { storeMcpServerSchema } from "./plugin-mcp";
 import { z } from "zod";
 import {
   extensionManifestSchema,
@@ -192,7 +193,7 @@ export const storeMcpSchema = z
         ctx.addIssue({
           code: "custom",
           path: [field],
-          message: error instanceof Error ? error.message : "Texto no válido.",
+          message: error instanceof Error ? error.message : "Invalid text.",
         });
       }
     }
@@ -830,6 +831,28 @@ const storeHttpActionSchema = z
   })
   .strict();
 
+/** A preset never chooses credentials or dispatches another plugin's action. */
+export function pluginMcpEffect(
+  action: z.output<typeof registryStoreActionSchema>,
+): "read" | "write" | undefined {
+  switch (action.kind) {
+    case "record-read":
+    case "simulation":
+    case "mcp":
+      return "read";
+    case "savia-request":
+      return action.connectionOptional ? "write" : undefined;
+    case "http":
+      return !action.connectionOptional
+        ? undefined
+        : ["GET", "HEAD"].includes(action.request.method)
+          ? "read"
+          : "write";
+    default:
+      return undefined;
+  }
+}
+
 const registryStoreActionSchema = z.union([
   storeActionSchema,
   z.object({ id: solutionIdSchema, kind: z.literal("hosted") }).strict(),
@@ -857,6 +880,7 @@ const storeJsonBaseSchema = z
       .optional(),
     formatVersion: z.literal(1),
     actions: z.array(storeActionSchema).max(20).default([]),
+    mcpServers: z.array(storeMcpServerSchema).max(10).optional(),
     connectors: z.array(storeConnectorSchema).max(10).default([]),
     documentDownloads: z
       .object({ allowedHosts: z.array(storeHostSchema).min(1).max(20) })
@@ -910,7 +934,7 @@ export const storeJsonSchema = storeJsonBaseSchema.superRefine(
 // The registry distributes ZIPs for hosts that implement additional actions.
 // Workspace installation keeps the runtime schema above.
 export const registryStoreJsonSchema = storeJsonBaseSchema
-  .extend({ actions: z.array(registryStoreActionSchema).max(128).default([]) })
+  .extend({ actions: z.array(registryStoreActionSchema).max(192).default([]) })
   .superRefine(validateStoreJson(true));
 
 function isPublicMonitorAction(
@@ -970,6 +994,95 @@ function validateStoreJson(allowPublicHttpMonitors: boolean) {
         });
       keys.add(field.key);
     }
+    const serverIds = new Set<string>();
+    for (const [serverIndex, server] of (config.mcpServers ?? []).entries()) {
+      const issue = (path: (string | number)[], message: string) =>
+        ctx.addIssue({
+          code: "custom",
+          path: ["mcpServers", serverIndex, ...path],
+          message,
+        });
+      if (serverIds.has(server.id)) issue(["id"], "Duplicate MCP server.");
+      serverIds.add(server.id);
+      const checkText = (path: (string | number)[], text: string) => {
+        try {
+          assertAssistantText(text, "MCP");
+        } catch (error) {
+          issue(
+            path,
+            error instanceof Error ? error.message : "Texto no válido.",
+          );
+        }
+      };
+      checkText(["label"], server.label);
+      checkText(["description"], server.description);
+      for (const [toolIndex, tool] of server.tools.entries()) {
+        checkText(["tools", toolIndex, "description"], tool.description);
+        for (const [name, property] of Object.entries(
+          tool.inputSchema.properties,
+        )) {
+          const path = ["tools", toolIndex, "inputSchema", "properties", name];
+          if (property.description)
+            checkText([...path, "description"], property.description);
+          const scalar = property.type === "array" ? property.items : property;
+          if (property.type === "array" && scalar.description)
+            checkText([...path, "items", "description"], scalar.description);
+          for (const value of scalar.enum ?? [])
+            if (typeof value === "string") checkText([...path, "enum"], value);
+        }
+      }
+      for (const [toolIndex, tool] of server.tools.entries()) {
+        const matches = config.actions.filter(
+          (action) => action.id === tool.actionId,
+        );
+        const action = matches[0];
+        const path = ["tools", toolIndex];
+        const effect = action && pluginMcpEffect(action);
+        if (matches.length !== 1 || !action || !effect) {
+          issue(
+            [...path, "actionId"],
+            "Tools require one supported local action without a connection ID.",
+          );
+          continue;
+        }
+        if (
+          action.kind === "mcp" &&
+          Object.keys(tool.inputSchema.properties).some(
+            (key) =>
+              !["page", "perPage", ...action.inputArguments].includes(key),
+          )
+        )
+          issue(
+            [...path, "inputSchema"],
+            "Search arguments must be declared by the MCP source action.",
+          );
+        if (tool.public && action.kind !== "simulation")
+          issue(
+            [...path, "public"],
+            "Only a stateless simulation template can be public.",
+          );
+        const writes = effect === "write";
+        if (tool.write !== writes)
+          issue(
+            [...path, "write"],
+            "The write flag must match the action effect.",
+          );
+        if (action.kind === "record-read") {
+          const input = tool.inputSchema;
+          const recordId = input.properties.recordId;
+          if (
+            Object.keys(input.properties).length !== 1 ||
+            recordId?.type !== "string" ||
+            !input.required.includes("recordId")
+          )
+            issue(
+              [...path, "inputSchema"],
+              "Record reads require only a string recordId.",
+            );
+        }
+      }
+    }
+
     const namedScreenIds = new Set<string>();
     const namedScreenPaths = new Set<string>();
     for (const [index, screen] of config.screens.entries()) {

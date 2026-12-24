@@ -211,3 +211,17 @@ test("materialized Compose discards shared names and tolerates omitted profiles"
     ),
   );
 });
+
+test("keeps the PostgreSQL fixture internal and disposable", () => {
+  const base = {
+    services: {
+      savia: {},
+      postgres: { ports: ["5432:5432"], restart: "unless-stopped" },
+    },
+    volumes: { postgres: { name: "savia-self-hosted_postgres" } },
+  };
+  const isolated = isolateCompose(base, "savia-mcp-e2e-abc", 18080, 18333);
+  assert.deepEqual(isolated.services.postgres, { ports: [], restart: "no" });
+  assert.deepEqual(isolated.volumes.postgres, {});
+  assert.deepEqual(base.services.postgres.ports, ["5432:5432"]);
+});

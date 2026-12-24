@@ -702,6 +702,89 @@ it("selects the public quote wizard for quote definitions with a presentation de
   expect(await screen.findByText(/Cotizador por pasos/)).toBeInTheDocument();
   expect(screen.queryByLabelText(/Nombre/)).not.toBeInTheDocument();
 });
+
+it.each([
+  { enabled: true, premiumTotal: 12345, visible: true },
+  { enabled: false, premiumTotal: 12345, visible: false },
+  { enabled: true, premiumTotal: null, visible: false },
+])(
+  "offers comparison only for an opted-in form and a completed price (%o)",
+  async ({ enabled, premiumTotal, visible }) => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        id: "quote-form",
+        title: "Cotizador",
+        kind: "quote",
+        captchaProvider: "disabled",
+        mcpComparison: enabled,
+        presentation: {
+          renderer: "provider-quote-wizard",
+          entry: "direct",
+          products: [{ flowId: "flow-1", label: "Producto" }],
+        },
+        fields: [],
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        reference: "quote-ref",
+        result: {
+          quotes: [
+            {
+              provider: "Proveedor",
+              product: "Producto",
+              currency: "COP",
+              premiumTotal,
+            },
+          ],
+          unavailable: 0,
+        },
+      }),
+    );
+    render(<PublicFormPage token="quote-token" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Siguiente paso" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente paso" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar solicitud" }));
+    expect(await screen.findByText("quote-ref")).toBeVisible();
+    expect(
+      Boolean(
+        screen.queryByRole("button", { name: "Generar código de comparación" }),
+      ),
+    ).toBe(visible);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    if (visible) {
+      fetchMock.mockResolvedValueOnce(
+        Response.json({
+          code: "a".repeat(64),
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Generar código de comparación" }),
+      );
+      expect(
+        await screen.findByRole("textbox", { name: "Código de comparación" }),
+      ).toHaveValue("a".repeat(64));
+      const submitted = JSON.parse(fetchMock.mock.calls[1][1].body);
+      expect(fetchMock.mock.calls[2][0]).toBe(
+        `${apiOrigin}/api/public/forms/quote-token/mcp-comparison`,
+      );
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+        submissionId: submitted.submissionId,
+        consent: true,
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Iniciar otro envío" }),
+      );
+      expect(
+        screen.queryByRole("textbox", { name: "Código de comparación" }),
+      ).not.toBeInTheDocument();
+    }
+  },
+);
 it("submits without a captcha widget when verification is disabled locally", async () => {
   const endpoint = `${apiOrigin}/api/public/forms/local-token`;
   fetchMock.mockResolvedValueOnce(

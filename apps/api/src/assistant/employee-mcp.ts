@@ -5,6 +5,7 @@ import type { AssistantService } from "./contracts";
 import type { AssistantRouteDependencies } from "./routes";
 import { VirtualEmployeesRepository } from "./virtual-employees";
 import { employeeTenantScope } from "./employee-scope";
+import { tenantMcpRequests } from "../tenant-mcp/scope";
 
 const invocation = z.object({
   message: z.string().trim().min(1).max(12000),
@@ -119,10 +120,9 @@ export function registerEmployeeMcpRoutes(
     if (!dependencies?.db)
       return context.json({ error: "Employees unavailable" }, 503);
     const actor = actorFromContext(context);
-    const agencyId = await employeeTenantScope(
-      actor,
-      dependencies.configuration,
-    );
+    const agencyId =
+      tenantMcpRequests.get(context.req.raw) ??
+      (await employeeTenantScope(actor, dependencies.configuration));
     const employees = await new VirtualEmployeesRepository(
       dependencies.db,
     ).list(agencyId);
@@ -147,10 +147,10 @@ export function registerEmployeeMcpRoutes(
     if (!parsed.success)
       return context.json({ error: "Invalid employee request" }, 400);
     const actor = actorFromContext(context);
-    const agencyId = await employeeTenantScope(
-      actor,
-      dependencies.configuration,
-    );
+    const pinnedTenant = tenantMcpRequests.get(context.req.raw);
+    const agencyId =
+      pinnedTenant ??
+      (await employeeTenantScope(actor, dependencies.configuration));
     const employees = await new VirtualEmployeesRepository(
       dependencies.db,
     ).list(agencyId);
@@ -173,6 +173,9 @@ export function registerEmployeeMcpRoutes(
       principalId: actor.principal.id,
       authorization,
       employeeId: employee.id,
+      ...(pinnedTenant === undefined
+        ? {}
+        : { workspaceTenantId: pinnedTenant, responseMode: "text" as const }),
       messages,
     });
     if (!response.ok) return response;

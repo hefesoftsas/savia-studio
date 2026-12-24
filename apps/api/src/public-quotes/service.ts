@@ -132,14 +132,15 @@ export async function readPublicQuoteReport(
   db: D1Database,
   token: string,
   now = new Date().toISOString(),
+  tenantId?: number,
 ): Promise<{ report: PublicQuoteReport; expiresAt: string } | null> {
   if (!isPublicLinkToken(token)) return null;
   const row = await db
     .prepare(
       `SELECT report_json,expires_at,revoked_at FROM public_quote_links
-       WHERE token=?`,
+       WHERE token=?${tenantId === undefined ? "" : " AND tenant_id=?"}`,
     )
-    .bind(token)
+    .bind(...(tenantId === undefined ? [token] : [token, tenantId]))
     .first<{
       report_json: string;
       expires_at: string;

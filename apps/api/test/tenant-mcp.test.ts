@@ -1,0 +1,237 @@
+import { makeConfig } from "@savia/studio-shared/metadata";
+import { env } from "cloudflare:workers";
+import { expect, it } from "vitest";
+import { fixture, base, chat } from "./tenant-mcp-fixture";
+
+it("checks tenant administration, restricts discovery and execution, and revokes existing URLs", async () => {
+  const { admin, mcp } = fixture("admin", true);
+  expect((await fixture("viewer").admin()).status).toBe(403);
+  expect((await fixture("other").admin()).status).toBe(403);
+  const response = await admin();
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { data } = (await response.json()) as any;
+  expect(
+    data.operations.some((t: any) => t.id === "GET /v1/public-forms"),
+  ).toBe(true);
+  expect(JSON.stringify(data)).not.toContain("Private prompt");
+  expect(JSON.stringify(data)).not.toContain("Agent 9472");
+  const employee = data.operations.find((t: any) =>
+    t.id.startsWith("employee:"),
+  );
+  const config = {
+    name: "Limited",
+    enabled: true,
+    operations: [employee.id, "POST /v1/public-forms"],
+  };
+  expect(
+    (await admin("POST", { ...config, operations: ["GET /v1/tenants/9472"] }))
+      .status,
+  ).toBe(400);
+  const created = await admin("POST", config);
+  expect(created.status, await created.clone().text()).toBe(200);
+  const {
+    data: { id },
+  } = (await created.json()) as any;
+  const url = base + "/mcp/" + id;
+  expect((await fixture("other").mcp(url, "tools/list")).status).toBe(403);
+  const init = await mcp(url, "initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "test", version: "1" },
+  });
+  expect(init.text).toContain("savia-tenant");
+  const list = await mcp(url, "tools/list", {}, true);
+  expect(list.text).toContain(employee.name);
+  expect(list.text).toContain("public-forms");
+  expect((await fixture().mcp(url, "tools/list")).text).not.toContain(
+    "public-forms",
+  );
+  const call = { name: employee.name, arguments: { message: "Hi" } };
+  expect(
+    (await mcp(url, "tools/call", { ...call, name: "savia_execute_command" }))
+      .text,
+  ).toContain("Tool unavailable");
+  expect(
+    (
+      await mcp(url, "tools/call", {
+        ...call,
+        arguments: { tenantId: 9472, message: "Hi" },
+      })
+    ).text,
+  ).toContain("Invalid tool arguments");
+  expect(chat).not.toHaveBeenCalled();
+  const result = await mcp(url, "tools/call", call);
+  expect(result.text).toContain("Hello");
+  expect(chat).toHaveBeenCalledWith(
+    expect.objectContaining({
+      responseMode: "text",
+      workspaceTenantId: 9471,
+      authorization: "Bearer internal",
+    }),
+  );
+  expect(
+    (
+      await admin(
+        "PUT",
+        { ...config, operations: ["GET /v1/public-forms"] },
+        "/" + id,
+      )
+    ).status,
+  ).toBe(200);
+  expect((await mcp(url, "tools/call", call)).text).toContain(
+    "Tool unavailable",
+  );
+  expect(
+    (await admin("PUT", { ...config, enabled: false }, "/" + id)).status,
+  ).toBe(200);
+  expect((await mcp(url, "tools/list")).status).toBe(404);
+  expect((await admin("DELETE", undefined, "/" + id)).status).toBe(200);
+  expect(
+    await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM access_audit WHERE scope='tenant:9471' AND actor_id='admin' AND target_id=?",
+    )
+      .bind(id)
+      .first("n"),
+  ).toBe(4);
+  expect((await mcp(url, "tools/list")).status).toBe(404);
+});
+
+it("uses tenant-bound collections, forms and installed plugin tools, and drops disabled installations", async () => {
+  const { admin, mcp } = fixture("admin", true);
+  const manifest = JSON.stringify({
+    format: "savia.extension",
+    formatVersion: 1,
+    id: "custom.tasks",
+    version: "1.0.0",
+    label: "Tasks",
+    description: "Tasks",
+    apiVersion: 1,
+  });
+  const store = JSON.stringify({
+    format: "savia.store",
+    formatVersion: 1,
+    screens: [{ object: "tasks" }],
+    actions: [
+      {
+        id: "example",
+        kind: "simulation",
+        output: { answer: "Example result" },
+      },
+    ],
+    mcpServers: [
+      {
+        id: "operations",
+        label: "Task operations",
+        description: "Read task information.",
+        tools: [
+          {
+            name: "example",
+            actionId: "example",
+            description: "A task example",
+            write: false,
+            inputSchema: { type: "object", properties: {} },
+          },
+        ],
+      },
+    ],
+  });
+  await env.DB.prepare(
+    "INSERT INTO studio_objects(tenant_id,name,label,description,config) VALUES ('tenant:9471','tasks','Tasks','Tasks',?)",
+  )
+    .bind(
+      JSON.stringify(
+        makeConfig({
+          name: { type: "Textbox", label: "Name", required: true },
+        }),
+      ),
+    )
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,store_json,entry_js,sha256,size_bytes) VALUES ('tenant:9471','custom.tasks','1.0.0',?,?,'export default {}','test',17)",
+  )
+    .bind(manifest, store)
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO studio_extension_installations(tenant_id,id,version,manifest,enabled) VALUES ('tenant:9471','custom.tasks','1.0.0',?,1)",
+  )
+    .bind(manifest)
+    .run();
+  const { data } = (await (await admin()).json()) as any;
+  const plugin = data.presets.find((p: any) => p.plugin === "custom.tasks");
+  const operations = [
+    ...plugin.operations,
+    "GET /v1/studio/9471/api/records/tasks",
+    "POST /v1/studio/9471/api/records/tasks",
+    "GET /v1/public-forms",
+    "GET /api/assistant/mcp/employees",
+  ];
+  const create = await admin("POST", {
+    name: "Tasks",
+    enabled: true,
+    operations,
+  });
+  expect(create.status, await create.clone().text()).toBe(200);
+  const url = base + "/mcp/" + ((await create.json()) as any).data.id;
+  const call = async (key: string, args: unknown = {}, client = mcp) =>
+    (
+      await client(url, "tools/call", {
+        name: data.operations.find((op: any) => op.id === key).name,
+        arguments: args,
+      })
+    ).text;
+  const profiles = await call(operations[4]);
+  expect(profiles).toContain("Agent 9471");
+  expect(profiles).not.toContain("Agent 9472");
+  expect(profiles).not.toContain("Private prompt");
+  expect(await call(operations[0], {}, fixture().mcp)).toContain(
+    "Example result",
+  );
+  expect(
+    await call(operations[2], { body: { name: "Example task" } }),
+  ).toContain("Example task");
+  expect(await call(operations[1])).toContain("Example task");
+  expect(
+    await call(operations[3], {
+      query: { objectName: "tasks", tenantId: 9472 },
+    }),
+  ).toContain("Invalid tool arguments");
+  expect(
+    await call(operations[3], { query: { objectName: "tasks" } }),
+  ).toContain("data");
+  await env.DB.prepare(
+    "UPDATE studio_extension_installations SET enabled=0 WHERE tenant_id='tenant:9471' AND id='custom.tasks'",
+  ).run();
+  expect(await call(operations[0])).toContain("Tool unavailable");
+});
+
+it("requires the exact tenant on a dedicated host and a matching delete revision", async () => {
+  const { app, admin } = fixture("admin", true, 9472);
+  const path = base + "/v1/tenants/9471/mcp-servers";
+  const headers = {
+    authorization: "Bearer user",
+    "x-savia-tenant-slug": "workspace-9472",
+  };
+  expect((await app.request(path, { headers })).status).toBe(403);
+  expect(
+    (
+      await app.request(path.replace("9471", "09471"), {
+        headers: { authorization: "Bearer user" },
+      })
+    ).status,
+  ).toBe(404);
+  const created = await admin("POST", {
+    name: "Revision",
+    enabled: false,
+    operations: [],
+  });
+  const {
+    data: { id },
+  } = (await created.json()) as any;
+  const drop = async (version: string) =>
+    app.request(path + "/" + id, {
+      method: "DELETE",
+      headers: { authorization: "Bearer user", "if-match": version },
+    });
+  expect((await drop('"2"')).status).toBe(412);
+  expect((await drop('"1"')).status).toBe(200);
+});

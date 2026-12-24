@@ -340,7 +340,7 @@ export function requiredOAuthScope(request: Request): string {
   if (
     (request.method === "POST" &&
       (path === "/v1/personal-integrations/ticket-summary" ||
-        /^\/v1\/studio\/\d+\/api\/extensions\/custom\.[a-z0-9.-]+\/record-reads\/[a-z0-9.-]+$/.test(
+        /^\/v1\/studio\/\d+\/api\/extensions\/custom\.[a-z0-9.-]+\/(?:record-reads|mcp-reads)\/[a-z0-9.-]+$/.test(
           path,
         ))) ||
     path === "/api/assistant/chat" ||

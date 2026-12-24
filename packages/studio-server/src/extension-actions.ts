@@ -8,6 +8,7 @@ import {
 } from "@savia/studio-shared/extension-runtime";
 import {
   renderSimulationOutput,
+  pluginMcpEffect,
   type StoreAction,
 } from "@savia/studio-shared/plugin-store";
 import {
@@ -237,7 +238,14 @@ export function registerExtensionActions(
     return projectRecord(c, stored, body.input);
   });
 
-  app.post("/api/extensions/:extensionId/actions/:actionId", async (c) => {
+  const runAction = async (
+    readOnly: boolean,
+    c: Context<
+      Env,
+      | "/api/extensions/:extensionId/actions/:actionId"
+      | "/api/extensions/:extensionId/mcp-reads/:actionId"
+    >,
+  ) => {
     const tenantId = c.get("tenant");
     const extensionId = c.req.param("extensionId");
     const actionId = c.req.param("actionId");
@@ -249,7 +257,7 @@ export function registerExtensionActions(
       })
       .strict()
       .parse(await c.req.json());
-    if (actionId === "savia-ai-provider") {
+    if (!readOnly && actionId === "savia-ai-provider") {
       const config = await storeConfigFor(c.env.DB, tenantId, extensionId);
       const provider = await pluginAiProvider(
         c.env.DB,
@@ -263,12 +271,24 @@ export function registerExtensionActions(
     }
     // Acciones del store: simulación declarativa (sin red ni secretos)
     // o delegación a una acción compilada del release.
-    const stored = await resolveStoreAction(
-      c.env.DB,
-      tenantId,
-      extensionId,
-      actionId,
-    );
+    const config = await storeConfigFor(c.env.DB, tenantId, extensionId);
+    const stored = config?.actions.find((action) => action.id === actionId);
+    // A read-scoped token cannot select a connection or fall through to an
+    // arbitrary action, including after an installation changes.
+    if (readOnly) {
+      const readable =
+        stored &&
+        stored.kind !== "record-read" &&
+        pluginMcpEffect(stored) === "read";
+      const published =
+        stored &&
+        (("mcp" in stored && stored.mcp) ||
+          config?.mcpServers?.some((p) =>
+            p.tools.some((t) => t.actionId === actionId && !t.write),
+          ));
+      if (!readable || !published || input.connectionId !== undefined)
+        return c.json({ error: "Read tool unavailable." }, 403);
+    }
     if (stored?.kind === "record-read") {
       return projectRecord(c, stored, input.input);
     }
@@ -363,7 +383,6 @@ export function registerExtensionActions(
           { error: "El gateway de conectores no está disponible." },
           502,
         );
-      const config = await storeConfigFor(c.env.DB, tenantId, extensionId);
       const connector = config?.connectors.find(
         (item) => item.id === stored.connector,
       );
@@ -566,7 +585,13 @@ export function registerExtensionActions(
       await connections.failRun(context, "CONNECTOR_EXECUTION_FAILED");
       return c.json({ error: "El conector no pudo completar la acción." }, 502);
     }
-  });
+  };
+  app.post("/api/extensions/:extensionId/actions/:actionId", (c) =>
+    runAction(false, c),
+  );
+  app.post("/api/extensions/:extensionId/mcp-reads/:actionId", (c) =>
+    runAction(true, c),
+  );
 
   if (!connections) return;
 

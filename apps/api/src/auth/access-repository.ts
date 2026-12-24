@@ -81,6 +81,7 @@ const revision = async (db: D1Database, scope: AccessScope) =>
       .bind(scope)
       .first<{ revision: number }>()
   )?.revision ?? 0;
+export { revision as accessRevision };
 const parseRole = (r: RoleRow) => ({
   ...r,
   enabled: Boolean(r.enabled),

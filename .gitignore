@@ -72,3 +72,6 @@ infra/pulumi/**/Pulumi.*.yaml.bak.*
 infra/pulumi/branch-preview/Pulumi.branch-*.yaml
 
 artifacts/personal-visual/
+
+# Private solution handlers compiled alongside the API release
+/apps/api/src/solutions/mcp/*.handler.js

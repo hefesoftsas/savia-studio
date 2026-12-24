@@ -1,4 +1,4 @@
-import PluginEditorTypeScriptWorker from "./plugin-editor-typescript-worker?worker";
+import PluginEditorTypeScriptWorker from "./plugin-editor-typescript-shared-worker";
 import type {
   PluginEditorCompletionEntry,
   PluginEditorFileMap,
@@ -22,7 +22,11 @@ type PendingRequest = {
   removeAbortListener?: () => void;
 };
 
-type WorkerSession = { instance: Worker; hasResponded: boolean };
+type TypeScriptWorkerPort = EventTarget & {
+  postMessage(message: Request): void;
+  terminate(): void;
+};
+type WorkerSession = { instance: TypeScriptWorkerPort; hasResponded: boolean };
 
 const requestTimeoutMs = 5_000;
 const startupTimeoutMs = 20_000;
@@ -52,18 +56,15 @@ function ensureWorker(): WorkerSession {
     instance: new PluginEditorTypeScriptWorker(),
     hasResponded: false,
   };
-  session.instance.addEventListener(
-    "message",
-    (event: MessageEvent<Response>) => {
-      if (activeWorker !== session) return;
-      session.hasResponded = true;
-      const response = event.data;
-      const request = takePending(response.id);
-      if (!request) return;
-      if ("error" in response) request.reject(new Error(response.error));
-      else request.resolve(response.entries);
-    },
-  );
+  session.instance.addEventListener("message", (event) => {
+    if (activeWorker !== session) return;
+    session.hasResponded = true;
+    const response = (event as MessageEvent<Response>).data;
+    const request = takePending(response.id);
+    if (!request) return;
+    if ("error" in response) request.reject(new Error(response.error));
+    else request.resolve(response.entries);
+  });
   session.instance.addEventListener("error", () => {
     retireWorker(session, new Error("TypeScript completion worker failed"));
   });

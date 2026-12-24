@@ -1,11 +1,12 @@
 import { normalizeBookingRouteQuery } from "./bookings-route";
 
-export type AdminResumeRoute = "bookings" | "studio";
+export type AdminResumeRoute = "bookings" | "studio" | "mcp";
 export type AdminResume = { route: AdminResumeRoute; query: string };
 
 export const adminResumeQueryParam = {
   bookings: "booking_query",
   studio: "studio_query",
+  mcp: "mcp_query",
 } as const satisfies Record<AdminResumeRoute, string>;
 
 const studioViews = new Set([
@@ -89,7 +90,7 @@ function normalizeStudioRouteQuery(query: string): string {
 }
 
 export function isAdminResumeRoute(value: unknown): value is AdminResumeRoute {
-  return value === "bookings" || value === "studio";
+  return value === "bookings" || value === "studio" || value === "mcp";
 }
 
 export function readAdminResume(
@@ -97,6 +98,7 @@ export function readAdminResume(
   query?: unknown,
 ): AdminResume | undefined {
   if (!isAdminResumeRoute(route)) return undefined;
+  if (route === "mcp") return { route, query: "" };
   const raw = typeof query === "string" ? query : "";
   return {
     route,
@@ -108,6 +110,7 @@ export function readAdminResume(
 }
 
 export function adminResumeHref(resume: AdminResume): string {
+  if (resume.route === "mcp") return "#/tenant-branding?tab=mcp";
   const query = new URLSearchParams(resume.query);
   const pluginPath = resume.route === "studio" ? query.get("pluginPath") : null;
   query.delete("pluginPath");
@@ -121,7 +124,7 @@ export function adminResumeHref(resume: AdminResume): string {
 
 /** Navigation hints only. The callback still requires the server transaction. */
 export function readAdminOAuthState(state: string | null) {
-  const match = /^[A-Za-z0-9_-]+\.(bookings|studio)(?:\?(.*))?$/.exec(
+  const match = /^[A-Za-z0-9_-]+\.(bookings|studio|mcp)(?:\?(.*))?$/.exec(
     state ?? "",
   );
   if (!match) return undefined;

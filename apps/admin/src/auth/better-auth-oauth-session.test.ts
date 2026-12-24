@@ -330,6 +330,24 @@ describe("BetterAuthOAuthSession", () => {
     },
   );
 
+  it("resumes MCP settings without forwarding a tenant or redirect override", async () => {
+    const redirect = vi.fn();
+    const origin = "https://clinic.savia-preview.hefesoft.com";
+    const session = new BetterAuthOAuthSession({
+      apiUrl: "https://savia-preview.hefesoft.com",
+      navigation: {
+        currentUrl: () => origin + "/#/tenant-branding?tab=mcp&tenantId=9&next=external",
+        redirect,
+      },
+    });
+    await session.login();
+    const authorize = new URL(redirect.mock.calls[0][0]);
+    expect(Object.fromEntries(authorize.searchParams)).toEqual({
+      resume: "mcp",
+      return_to: origin,
+    });
+  });
+
   it("starts a fresh authorization for a Bookings recovery link", async () => {
     const redirect = vi.fn();
     const origin = "https://clinic.savia-preview.hefesoft.com";

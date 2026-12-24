@@ -862,3 +862,81 @@ Bulk disable and delete also recheck enabled extensions and solutions before com
 If someone uploads an additional release during an all-versions deletion or replaces a selected release while deletion is pending, Savia keeps the current workspace artifacts. Reload the plugin list to review the current versions before retrying.
 
 Bulk actions accept up to 200 plugins. In larger workspaces, filter the inventory or select up to 200 plugins manually. Select all and delete all are available when their full selection fits in one request.
+
+## Tenant MCP server presets
+
+A plugin can declare named server presets in `store.json` through
+`mcpServers`. Each tool refers to a local action and declares its input schema
+and whether it writes. An example for an existing `tasks` collection follows.
+
+```json
+{
+  "format": "savia.store",
+  "formatVersion": 1,
+  "screens": [{ "object": "tasks" }],
+  "actions": [{
+    "id": "task-status",
+    "kind": "record-read",
+    "object": "tasks",
+    "fields": ["status"],
+    "mcp": { "label": "Task status", "summary": "Read a task status." }
+  }],
+  "mcpServers": [{
+    "id": "operations",
+    "label": "Task operations",
+    "description": "Read task information.",
+    "tools": [{
+      "name": "task_status",
+      "actionId": "task-status",
+      "description": "Read a task by its ID.",
+      "write": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": { "recordId": { "type": "string" } },
+        "required": ["recordId"]
+      }
+    }]
+  }]
+}
+```
+
+Presets support `record-read`, `simulation`, `mcp`, `savia-request` and `http` actions. A record
+read accepts only a required string `recordId` and is filtered by the caller's
+collection and field permissions. HTTP tools require an action with
+`connectionOptional: true` and no `connectionId`. Connection credentials
+cannot be selected through an MCP preset. HTTP methods other than GET and HEAD
+and Savia Request actions require `write: true`. Savia Request actions must
+allow execution without a connection ID. MCP source actions use only the
+caller's authorized source and declared search fields, plus pagination.
+Other supported actions require `write: false`. Normal Savia authorization
+applies to execution.
+
+Tool input schemas support object properties of type `string`, `number`,
+`integer`, `boolean`, and arrays of those scalar types. Scalar properties
+may declare an `enum`. Extra properties are rejected. Strings are limited to
+1,000 characters and arrays to 100 items during execution. The supported
+TypeScript definitions are exported by `@savia/plugin-sdk`.
+
+Existing actions marked with `mcp` remain available as a separate read-only
+preset when executable without a connection. Server presets are loaded from
+the tenant's enabled, installed plugin version. Updating the installed version
+requires the server's authorization to be reviewed again.
+
+### Optional public template
+
+For a visitor-facing tool, declare a `simulation` action with fixed output or
+template placeholders, then add `public: true` and `write: false` to its entry
+in `mcpServers[].tools`. The host validates the arguments and renders the
+template in memory. This path cannot call a connector, read tenant records
+or create an action receipt. A second, authenticated operation can use
+`record-read` for a field projection. The package cannot choose its tenant,
+server URL, credentials or audience.
+
+[Example Tasks](../packages/plugin-example-tasks/store.json) contains both
+presets. Build it with `pnpm store:pack packages/plugin-example-tasks`, upload
+and install the ZIP in a commercial tenant, then select each preset on its
+own [tenant server](remote-mcp.md#tenant-servers). Public templates and
+authenticated calls have separate operation IDs. A server using OAuth may
+include a visitor tool while still requiring sign-in for every call.
+An anonymous server rejects all authenticated operation IDs, even if a
+caller tries to submit those IDs directly.

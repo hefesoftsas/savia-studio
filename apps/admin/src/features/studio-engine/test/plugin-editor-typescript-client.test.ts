@@ -16,7 +16,7 @@ const { workers, WorkerFixture } = vi.hoisted(() => {
   }
   return { workers, WorkerFixture };
 });
-vi.mock("../plugin-editor-typescript-worker?worker", () => ({
+vi.mock("../plugin-editor-typescript-shared-worker", () => ({
   default: WorkerFixture,
 }));
 

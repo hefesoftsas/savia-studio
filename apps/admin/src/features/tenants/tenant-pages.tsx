@@ -31,6 +31,7 @@ import {
 import { TenantUserCapacity } from "@/features/users/tenant-user-capacity";
 import { TenantPagesSearchSettingsPanel } from "@/features/tenant-pages-search/tenant-pages-search-settings-panel";
 import { TenantApiKeysPanel } from "@/features/tenant-api-keys/tenant-api-keys";
+import { TenantMcpServersPanel } from "@/features/tenant-mcp-servers/tenant-mcp-servers";
 import { TenantSignInLinks } from "@/features/tenant-sso/tenant-sign-in-links";
 import { useFormContext, useWatch } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
@@ -827,6 +828,22 @@ function TenantApiKeysEditor() {
   );
 }
 
+function TenantMcpServersEditor() {
+  const record = useRecordContext<TenantRecord>();
+  const { apiClient } = useAppServices();
+  if (record?.kind !== "commercial" || !record.isActive || !apiClient?.get)
+    return null;
+  return (
+    <div className="md:col-span-2">
+      <TenantMcpServersPanel
+        key={record.id}
+        api={apiClient}
+        tenantId={Number(record.id)}
+      />
+    </div>
+  );
+}
+
 const tenantSettingsResetOptions = { keepDirtyValues: true };
 
 function TenantSettingsToolbar() {
@@ -856,7 +873,7 @@ function TenantEditSections() {
   const hasKeys = commercial && record?.isActive && hasApi;
   const activeTab =
     (tab !== "general" && !commercial) ||
-    (tab === "keys" && !hasKeys) ||
+    ((tab === "keys" || tab === "mcp") && !hasKeys) ||
     (tab === "configuration" && !hasApi)
       ? "general"
       : tab;
@@ -894,6 +911,11 @@ function TenantEditSections() {
           {hasKeys ? (
             <TabsTrigger value="keys" className="min-h-11 flex-none px-4">
               {t("API keys")}
+            </TabsTrigger>
+          ) : null}
+          {hasKeys ? (
+            <TabsTrigger value="mcp" className="min-h-11 flex-none px-4">
+              {t("MCP servers")}
             </TabsTrigger>
           ) : null}
         </TabsList>
@@ -984,6 +1006,15 @@ function TenantEditSections() {
           className="data-[state=inactive]:hidden"
         >
           <TenantApiKeysEditor />
+        </TabsContent>
+      ) : null}
+      {hasKeys && visited.has("mcp") ? (
+        <TabsContent
+          value="mcp"
+          forceMount
+          className="data-[state=inactive]:hidden"
+        >
+          <TenantMcpServersEditor />
         </TabsContent>
       ) : null}
     </Tabs>

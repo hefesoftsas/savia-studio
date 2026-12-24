@@ -24,7 +24,10 @@ import {
 import { studioDocumentRunnerOptions } from "./companion-runner/studio-document";
 import { whatsappPdfRunnerOptions } from "./companion-runner/whatsapp-pdf";
 import { executeCompanionInference } from "./companion-runner/inference";
-import { registerCompanionRunnerRoutes, type CompanionRunnerOptions } from "./companion-runner/routes";
+import {
+  registerCompanionRunnerRoutes,
+  type CompanionRunnerOptions,
+} from "./companion-runner/routes";
 import { registerPublicPagesRoutes } from "./pages/public-routes";
 import {
   createCompanionAssistantContextLoader,
@@ -216,7 +219,8 @@ export function createApp(
     audioStorage && (companion?.enabled || companionRunner)
       ? runnerTranscriptionOptions(audioStorage, documentRunnerOptions)
       : documentRunnerOptions;
-  const workspaceConfiguration = companion?.configuration ?? assistantConfiguration;
+  const workspaceConfiguration =
+    companion?.configuration ?? assistantConfiguration;
   registerCompanionRunnerRoutes(app, db, runnerOptions, {
     recordingsEnabled: Boolean(companion?.enabled && companion.configuration),
     activeTenantFor: (principalId) =>
@@ -228,8 +232,12 @@ export function createApp(
       ? {
           ...companion,
           recordingEnabled: async (actor, tenantId) =>
-            (await readAvailability(db, actor, tenantId, true))["companion-recordings"],
-          executeTranscription: companion.executeTranscription ?? (audioStorage && createRunnerTranscription(db, audioStorage)),
+            (await readAvailability(db, actor, tenantId, true))[
+              "companion-recordings"
+            ],
+          executeTranscription:
+            companion.executeTranscription ??
+            (audioStorage && createRunnerTranscription(db, audioStorage)),
           executeInference: (principal, input, signal) =>
             executeCompanionInference(db, principal, input, signal),
           deleteRecordingConversations: (ownerId, recordingId) =>

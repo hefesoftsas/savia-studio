@@ -200,6 +200,36 @@
   text-align: center;
 }
 
+.public-mcp-comparison {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--card);
+  text-align: left;
+}
+
+.public-mcp-comparison h2 {
+  font-weight: 600;
+}
+
+.public-mcp-comparison button {
+  justify-self: start;
+  min-height: 2.75rem;
+}
+
+.public-mcp-comparison input {
+  min-width: 0;
+  font-family: monospace;
+}
+
+@media print {
+  .public-mcp-comparison {
+    display: none !important;
+  }
+}
+
 .public-quote-city {
   position: relative;
   display: flex;

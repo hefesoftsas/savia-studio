@@ -69,3 +69,11 @@ it("resumes a named Studio page on its canonical path in the same tenant", () =>
     ),
   ).toBe("#/studio?tenantId=14");
 });
+
+it("returns to the MCP tab without carrying tenant overrides or arbitrary parameters", () => {
+  const resume = readAdminOAuthState(
+    "transaction.mcp?tenantId=10&tab=keys&next=https%3A%2F%2Fother.test",
+  );
+  expect(resume).toMatchObject({ route: "mcp", query: "" });
+  expect(adminResumeHref(resume!)).toBe("#/tenant-branding?tab=mcp");
+});

@@ -53,6 +53,7 @@ import "./tenant-branding.css";
 import { LottiePreview } from "./lottie-preview";
 import { loginAnimationMessages } from "./login-animation-messages";
 import { TenantApiKeysPanel } from "@/features/tenant-api-keys/tenant-api-keys";
+import { TenantMcpServersPanel } from "@/features/tenant-mcp-servers/tenant-mcp-servers";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { settingsTabMessages } from "./settings-tab-messages";
 
@@ -173,7 +174,13 @@ function message(error: unknown): keyof typeof settingsMessages {
     return "Revisa los datos, las imágenes y la animación. Se permiten PNG, JPEG o WEBP y Lottie JSON de hasta 2 MB.";
   return "No se pudo completar la operación. Revisa tu conexión y vuelve a intentarlo.";
 }
-export function TenantBrandingPage({ services }: { services: AppServices }) {
+export function TenantBrandingPage({
+  services,
+  openMcp = false,
+}: {
+  services: AppServices;
+  openMcp?: boolean;
+}) {
   const t = useMessages(settingsMessages);
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [selected, setSelected] = useState("");
@@ -310,6 +317,7 @@ export function TenantBrandingPage({ services }: { services: AppServices }) {
             <BrandingEditor
               key={selected}
               tenantId={selected}
+              openMcp={openMcp}
               slug={
                 tenants.find((tenant) => String(tenant.id) === selected)?.idSlug
               }
@@ -357,10 +365,12 @@ export function TenantBrandingPage({ services }: { services: AppServices }) {
   );
 }
 function BrandingEditor({
+  openMcp,
   tenantId,
   slug,
   services,
 }: {
+  openMcp: boolean;
   tenantId: string;
   slug?: string | null;
   services: AppServices;
@@ -384,8 +394,13 @@ function BrandingEditor({
   >({});
   const [animationName, setAnimationName] = useState("");
   const [animationPreview, setAnimationPreview] = useState<unknown>();
-  const [activeTab, setActiveTab] = useState("identity");
+  const [requestedTab, setActiveTab] = useState(openMcp ? "mcp" : "identity");
+  const activeTab =
+    !canManage && (requestedTab === "mcp" || requestedTab === "api-keys")
+      ? "identity"
+      : requestedTab;
   const [visitedApiKeys, setVisitedApiKeys] = useState(false);
+  const [visitedMcp, setVisitedMcp] = useState(requestedTab === "mcp");
   const objectUrls = useRef<Partial<Record<Asset, string>>>({});
   const alive = useRef(true);
   const busy = useRef(false);
@@ -689,10 +704,11 @@ function BrandingEditor({
       />
       <Tabs
         className="tenant-branding-tabs"
-        defaultValue="identity"
+        value={activeTab}
         onValueChange={(value) => {
           setActiveTab(value);
           if (value === "api-keys") setVisitedApiKeys(true);
+          if (value === "mcp") setVisitedMcp(true);
         }}
       >
         <div className="tenant-branding-tabs-scroll">
@@ -707,13 +723,16 @@ function BrandingEditor({
             {canManage && (
               <TabsTrigger value="api-keys">{tabT("Claves API")}</TabsTrigger>
             )}
+            {canManage && (
+              <TabsTrigger value="mcp">{tabT("MCP servers")}</TabsTrigger>
+            )}
           </TabsList>
         </div>
         <form
           className="tenant-branding-editor"
           onSubmit={save}
           aria-busy={!!pending}
-          hidden={activeTab === "api-keys"}
+          hidden={activeTab === "api-keys" || activeTab === "mcp"}
         >
           {!canManage && (
             <p className="tenant-branding-note">
@@ -1043,9 +1062,22 @@ function BrandingEditor({
           <TabsContent
             value="api-keys"
             forceMount
-            className="tenant-branding-api-keys"
+            className="tenant-branding-api-keys data-[state=inactive]:hidden"
           >
             <TenantApiKeysPanel
+              key={tenantId}
+              api={services.apiClient}
+              tenantId={Number(tenantId)}
+            />
+          </TabsContent>
+        )}
+        {canManage && visitedMcp && (
+          <TabsContent
+            value="mcp"
+            forceMount
+            className="tenant-branding-api-keys data-[state=inactive]:hidden"
+          >
+            <TenantMcpServersPanel
               key={tenantId}
               api={services.apiClient}
               tenantId={Number(tenantId)}
@@ -1057,7 +1089,7 @@ function BrandingEditor({
         className="tenant-branding-preview"
         aria-label={t("Vista previa de marca")}
         style={previewStyle}
-        hidden={activeTab === "api-keys"}
+        hidden={activeTab === "api-keys" || activeTab === "mcp"}
       >
         <div className="tenant-branding-preview-label">
           {t("Vista previa · acceso")}

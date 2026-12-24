@@ -366,6 +366,199 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/tenants/{tenantId}/mcp-servers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List servers and available tools */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          tenantId: number | null;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Tenant MCP configuration */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                servers: {
+                  name: string;
+                  enabled: boolean;
+                  /** @enum {string} */
+                  access?: "oauth" | "public";
+                  handle?: "" | string;
+                  revision?: number;
+                  operations: string[];
+                  /** Format: uuid */
+                  id: string;
+                  /** Format: uri */
+                  url: string;
+                }[];
+                operations: {
+                  id: string;
+                  name: string;
+                  description: string;
+                  group: string;
+                  write: boolean;
+                  public: boolean;
+                  plugin?: string;
+                }[];
+                presets: {
+                  name: string;
+                  plugin: string;
+                  operations: string[];
+                }[];
+              };
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    /** Create a server */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          tenantId: number | null;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            name: string;
+            enabled: boolean;
+            /** @enum {string} */
+            access?: "oauth" | "public";
+            handle?: "" | string;
+            revision?: number;
+            operations: string[];
+          };
+        };
+      };
+      responses: {
+        /** @description Tenant MCP configuration */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** Format: uuid */
+                id: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/tenants/{tenantId}/mcp-servers/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Update a server */
+    put: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          tenantId: number | null;
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            name: string;
+            enabled: boolean;
+            /** @enum {string} */
+            access?: "oauth" | "public";
+            handle?: "" | string;
+            revision?: number;
+            operations: string[];
+          };
+        };
+      };
+      responses: {
+        /** @description Tenant MCP configuration */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** Format: uuid */
+                id: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    post?: never;
+    /** Delete a server */
+    delete: {
+      parameters: {
+        query?: never;
+        header?: {
+          "if-match"?: string;
+        };
+        path: {
+          tenantId: number | null;
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Tenant MCP configuration */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                /** Format: uuid */
+                id: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/account/api-keys": {
     parameters: {
       query?: never;
@@ -13352,6 +13545,68 @@ export interface paths {
         };
         /** @description Public form response */
         429: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/public/forms/{token}/mcp-comparison": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Share only prices from a completed quote for up to 15 minutes */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          token: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** Format: uuid */
+            submissionId: string;
+            /** @enum {boolean} */
+            consent: true;
+          };
+        };
+      };
+      responses: {
+        /** @description Temporary code for the price comparison tool */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              code: string;
+              /** Format: date-time */
+              expiresAt: string;
+            };
+          };
+        };
+        /** @description Public form response */
+        404: {
           headers: {
             [name: string]: unknown;
           };

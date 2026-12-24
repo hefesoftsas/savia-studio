@@ -7,26 +7,11 @@ import {
   type SVGProps,
 } from "react";
 
-type CompactNode = [
-  type: string,
-  props: Record<string, unknown>,
-  children: Array<number | string>,
-];
-
-type CompactVariant = {
-  viewBox?: string;
-  fill?: string;
-  stroke?: string;
-  children: Array<number | string>;
-};
-
-export type CompactBrandIconConfig = {
-  nodes: CompactNode[];
-  strings: string[];
-  stringRefPrefix: string;
-  variants: Record<string, CompactVariant>;
-  namespaceIds: boolean;
-};
+import {
+  unpackBrandIcon,
+  type CompactBrandIconConfig,
+} from "./compact-brand-icon-data";
+export type { CompactBrandIconConfig } from "./compact-brand-icon-data";
 
 export type CompactBrandIconProps = SVGProps<SVGSVGElement> & {
   variant?: string;
@@ -34,10 +19,11 @@ export type CompactBrandIconProps = SVGProps<SVGSVGElement> & {
 
 export function createBrandIconComponent(
   displayName: string,
-  config: CompactBrandIconConfig,
+  data: CompactBrandIconConfig | Parameters<typeof unpackBrandIcon>[0],
 ): ForwardRefExoticComponent<
   CompactBrandIconProps & RefAttributes<SVGSVGElement>
 > {
+  const config = "nodes" in data ? data : unpackBrandIcon(data);
   const component = forwardRef<SVGSVGElement, CompactBrandIconProps>(
     function CompactBrandIcon({ variant = "default", viewBox, ...props }, ref) {
       const prefix = config.namespaceIds

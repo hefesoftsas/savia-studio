@@ -1,3 +1,4 @@
+import { packBrandIcon } from "../src/features/studio-engine/compact-brand-icon-data.ts";
 import type { Plugin } from "vite";
 import { fileURLToPath } from "node:url";
 
@@ -66,7 +67,7 @@ export function compactBrandIconVariants(
     strings.push(value);
   }
 
-  let stringRefPrefix = "\u0000savia-brand-string-ref:";
+  let stringRefPrefix = "\u0000";
   while ([...sourceStrings].some((value) => value.includes(stringRefPrefix))) {
     stringRefPrefix += "_";
   }
@@ -205,7 +206,9 @@ export function compactBrandIcons(
       const name = source.match(/\.displayName\s*=\s*'([^']+)'/)?.[1];
       if (!name) return null;
       const namespaceIds = source.includes("function _ns(props, p)");
-      const config = JSON.stringify({ ...compacted, namespaceIds });
+      const config = JSON.stringify(
+        packBrandIcon({ ...compacted, namespaceIds }),
+      );
       return {
         code: `import { createBrandIconComponent } from ${JSON.stringify(rendererPath)};\nexport default createBrandIconComponent(${JSON.stringify(name)}, ${config});`,
         map: null,

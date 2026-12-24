@@ -1,7 +1,10 @@
 import { registerEmployeeMcpRoutes } from "./employee-mcp";
 import { PendingActionRepository } from "./pending-actions";
 import { z } from "@hono/zod-openapi";
-import { companionInferenceAvailable, companionInferenceModel } from "../companion-runner/inference";
+import {
+  companionInferenceAvailable,
+  companionInferenceModel,
+} from "../companion-runner/inference";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { actorFromContext } from "../auth/middleware";
@@ -147,7 +150,10 @@ const createEmployeeSchema = z.object({
   systemPrompt: z.string().trim().min(1, "System prompt is required"),
   allowedCollections: z.array(z.string()).optional(),
   model: z.string().trim().optional().nullable(),
-  inferenceProvider: z.enum(["openrouter", "companion-runner"]).nullable().optional(),
+  inferenceProvider: z
+    .enum(["openrouter", "companion-runner"])
+    .nullable()
+    .optional(),
   status: z.enum(["active", "inactive"]).optional(),
 });
 
@@ -201,7 +207,11 @@ function resolvePluginCompanionModel(db?: D1Database) {
       : undefined;
 }
 
-function pluginAuthoringDependencies(app: OpenAPIHono, context: Context, db?: D1Database) {
+function pluginAuthoringDependencies(
+  app: OpenAPIHono,
+  context: Context,
+  db?: D1Database,
+) {
   return {
     resolveCompanionModel: resolvePluginCompanionModel(db),
     loadCollectionMetadata: async (tenantId: number, signal?: AbortSignal) => {
@@ -862,7 +872,11 @@ export function registerAssistantRoutes(
     );
 
     assertEmployeeModelAdministrator(actor, agencyId, parsed.data.model);
-    assertEmployeeModelAdministrator(actor, agencyId, parsed.data.inferenceProvider);
+    assertEmployeeModelAdministrator(
+      actor,
+      agencyId,
+      parsed.data.inferenceProvider,
+    );
     const repo = new VirtualEmployeesRepository(dependencies.db);
     try {
       const created = await repo.create({
@@ -935,7 +949,12 @@ export function registerAssistantRoutes(
     }
 
     assertEmployeeModelAdministrator(actor, agencyId, parsed.data.model, false);
-    assertEmployeeModelAdministrator(actor, agencyId, parsed.data.inferenceProvider, false);
+    assertEmployeeModelAdministrator(
+      actor,
+      agencyId,
+      parsed.data.inferenceProvider,
+      false,
+    );
     const repo = new VirtualEmployeesRepository(dependencies.db);
     const updated = await repo.update(
       context.req.param("id"),

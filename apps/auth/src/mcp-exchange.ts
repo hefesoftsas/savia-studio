@@ -1,3 +1,4 @@
+import { parseMcpAddress } from "@savia/tenant-host/mcp-address";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 import {
   SAVIA_ACCESS_TOKEN_SESSION_CREATED_AT_CLAIM,
@@ -24,6 +25,10 @@ export async function exchangeMcpToken(
   const authorization = request.headers.get("authorization");
   if (!authorization?.startsWith("Bearer ") || request.headers.has("dpop"))
     return Response.json({ error: "invalid_token" }, { status: 401, headers });
+  const id = request.headers.get("x-savia-mcp-server");
+  if (id !== null && !parseMcpAddress(id))
+    return Response.json({ error: "invalid_token" }, { status: 401, headers });
+  const audience = runtime.apiResource + "/mcp" + (id ? "/" + id : "");
   let claims;
   try {
     claims = (
@@ -32,13 +37,20 @@ export async function exchangeMcpToken(
         createLocalJWKSet(await auth.api.getJwks()),
         {
           issuer: runtime.issuer,
-          audience: `${runtime.apiResource}/mcp`,
+          audience,
           requiredClaims: ["sub", "exp", "scope"],
         },
       )
     ).payload;
     // This endpoint is bearer-only; never remove proof-of-possession binding.
-    if (claims.cnf !== undefined)
+    if (
+      (Array.isArray(claims.aud) &&
+        claims.aud.some(
+          (value) =>
+            value !== audience && value !== runtime.issuer + "/oauth2/userinfo",
+        )) ||
+      claims.cnf !== undefined
+    )
       throw new Error("Bound tokens are not supported");
     for (const name of ["email", "name"])
       if (typeof claims[prefix + name] !== "string" || !claims[prefix + name])

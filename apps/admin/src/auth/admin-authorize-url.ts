@@ -10,6 +10,10 @@ export function adminResumeForPath(
   pathname: unknown,
   search?: unknown,
 ): AdminResume | undefined {
+  if (pathname === "/tenant-branding" && typeof search === "string") {
+    const tabs = new URLSearchParams(search).getAll("tab");
+    if (tabs.length === 1 && tabs[0] === "mcp") return readAdminResume("mcp");
+  }
   if (typeof pathname === "string" && parseStudioPluginPath(pathname)) {
     const query = new URLSearchParams(typeof search === "string" ? search : "");
     query.set("pluginPath", pathname);

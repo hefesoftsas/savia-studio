@@ -16,12 +16,16 @@
               "required": true
             }
           },
-          "fieldOrder": ["name"]
+          "fieldOrder": [
+            "name"
+          ]
         }
       },
       "requiredFields": {
         "name": {
-          "types": ["Textbox"]
+          "types": [
+            "Textbox"
+          ]
         }
       }
     }
@@ -30,7 +34,91 @@
     {
       "object": "example_tasks",
       "view": "records",
-      "lookupFields": ["name"]
+      "lookupFields": [
+        "name"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "task-name",
+      "kind": "record-read",
+      "object": "example_tasks",
+      "fields": [
+        "name"
+      ],
+      "mcp": {
+        "label": "Task name",
+        "summary": "Read a task name by record ID."
+      }
+    },
+    {
+      "id": "plan-task",
+      "kind": "simulation",
+      "output": {
+        "priority": "{{input.priority}}",
+        "checklist": [
+          "Name the task",
+          "Choose an owner",
+          "Agree on a due date"
+        ],
+        "saved": false
+      }
+    }
+  ],
+  "mcpServers": [
+    {
+      "id": "team",
+      "label": "Team tasks",
+      "description": "Read a task after signing in.",
+      "tools": [
+        {
+          "name": "read_task",
+          "actionId": "task-name",
+          "description": "Read a task name by its record ID.",
+          "write": false,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "recordId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "recordId"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "visitor",
+      "label": "Visitor checklist",
+      "description": "Plan a task without saving it.",
+      "tools": [
+        {
+          "name": "plan_task",
+          "actionId": "plan-task",
+          "description": "Return a checklist for the requested priority. No task is created.",
+          "write": false,
+          "public": true,
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "urgent"
+                ]
+              }
+            },
+            "required": [
+              "priority"
+            ]
+          }
+        }
+      ]
     }
   ]
 }
