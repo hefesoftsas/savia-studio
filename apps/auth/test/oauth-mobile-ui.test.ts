@@ -15,6 +15,7 @@ describe("phone account surfaces", () => {
       "width=device-width, initial-scale=1, viewport-fit=cover",
     );
     expect(css).toContain("@media (max-width: 600px)");
+    expect(css).toContain("@media (max-width: 1199px), (pointer: coarse)");
     expect(css).toContain("env(safe-area-inset-bottom");
     expect(css).toContain(
       '[data-slot="input"] { font-size: 1rem; height: 3rem;',

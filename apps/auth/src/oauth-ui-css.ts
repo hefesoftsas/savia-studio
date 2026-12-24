@@ -183,6 +183,11 @@ button, input { font: inherit; }
   .oauth-heading p, .oauth-recovery, .oauth-manual-setup { font-size: 1rem; line-height: 1.5; }
   .oauth-kicker { font-size: .8rem !important; letter-spacing: .06em; }
   .oauth-field { gap: .45rem; min-width: 0; }
+  .oauth-provider-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+  [data-slot="button"].oauth-provider { min-height: 48px; width: 100%; font-size: 1rem; }
+}
+/* Keep the wider sign-in layout on tablets and expand the touch targets. */
+@media (max-width: 1199px), (pointer: coarse) {
   [data-slot="label"] { font-size: 1rem; line-height: 1.35; }
   [data-slot="input"] { font-size: 1rem; height: 3rem; min-width: 0; }
   [data-slot="input"]:has(+ .oauth-password-toggle) { padding-inline-end: 3.5rem; }
@@ -197,8 +202,6 @@ button, input { font: inherit; }
   .oauth-account-actions { margin: .5rem 0; }
   .oauth-account-actions button { padding: .65rem .75rem; }
   .oauth-recovery summary, .oauth-manual-setup summary { padding: .65rem 0; }
-  .oauth-provider-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
-  [data-slot="button"].oauth-provider { min-height: 48px; width: 100%; font-size: 1rem; }
   .oauth-account-action, [data-oauth-resume] {
     align-items: center;
     color: var(--primary);
