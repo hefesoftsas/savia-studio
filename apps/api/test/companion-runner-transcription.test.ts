@@ -19,6 +19,8 @@ import baseline from "../../../packages/db/migrations/0001_initial.sql?raw";
 import jobs from "../../../packages/db/migrations/0081_companion_runner_jobs.sql?raw";
 import presence from "../../../packages/db/migrations/0120_companion_runner_presence.sql?raw";
 
+// This integration test transfers a full 16 MiB slice through R2 and waits
+// for two independently claimed jobs on the shared CI runner.
 it("serves only authorized audio slices and removes the source after transcription", async () => {
   const db = env.DB;
   const files = env.DOCUMENTS;
@@ -208,4 +210,4 @@ it("serves only authorized audio slices and removes the source after transcripti
   expect(await files.head(expired)).toBeNull();
   expect(await files.head(valid)).not.toBeNull();
   await files.delete(valid);
-});
+}, 60_000);

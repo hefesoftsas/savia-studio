@@ -875,3 +875,73 @@ it("asks for the workspace provider before installing and saves it with the pinn
     ),
   );
 });
+
+it.each([
+  {
+    locale: "en",
+    install: "Install Demo",
+    title: "Install Demo",
+    description:
+      "These settings apply to everyone in this workspace. Only administrators can change them.",
+    companion: "Each user must connect their own Companion Runner.",
+    workspace: "Uses this workspace’s OpenRouter settings.",
+    submit: "Install",
+    cancel: "Cancel",
+  },
+  {
+    locale: "pt",
+    install: "Instalar Demo",
+    title: "Instalar Demo",
+    description:
+      "Estas configurações se aplicam a todos os usuários deste espaço. Apenas administradores podem alterá-las.",
+    companion: "Cada usuário deve conectar seu próprio Companion Runner.",
+    workspace: "Usa as configurações do OpenRouter deste espaço.",
+    submit: "Instalar",
+    cancel: "Cancelar",
+  },
+] as const)("localizes installation settings in $locale", async (test) => {
+  const declarations = {
+    actions: [],
+    connectors: [],
+    hasSettings: true,
+    adminOptions: [
+      {
+        key: "aiProvider",
+        initial: "companion-runner",
+        label: "Provider",
+        choices: [
+          { value: "companion-runner", label: "Companion" },
+          { value: "workspace", label: "OpenRouter" },
+        ],
+      },
+    ],
+  };
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === "/plugin-store"
+      ? { data: [{ ...item, declarations }] }
+      : { data: [] },
+  );
+  render(
+    <MemoryRouter>
+      <PluginStoreManager onChanged={vi.fn()} />
+    </MemoryRouter>,
+    { locale: test.locale },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: test.install }));
+  expect(
+    await screen.findByRole("heading", { name: test.title }),
+  ).toBeVisible();
+  expect(screen.getByText(test.description)).toBeVisible();
+  expect(screen.getByText(test.companion)).toBeVisible();
+  expect(screen.getByRole("button", { name: test.cancel })).toBeVisible();
+  expect(screen.getByRole("button", { name: test.submit })).toBeVisible();
+  fireEvent.change(screen.getByRole("combobox", { name: /Provider/ }), {
+    target: { value: "workspace" },
+  });
+  expect(screen.getByText(test.workspace)).toBeVisible();
+  expect(api).not.toHaveBeenCalledWith(
+    "/extensions/custom.demo/install",
+    "POST",
+    expect.anything(),
+  );
+});

@@ -651,7 +651,10 @@ export function registerSaviaFlowsRoutes(
       c.req.method !== "GET" &&
       c.req.method !== "HEAD"
     ) {
-      if (!isExecutionRequest(c.req.method, path) && !canManageSaviaFlows(actor, tenant!))
+      if (
+        !isExecutionRequest(c.req.method, path) &&
+        !canManageSaviaFlows(actor, tenant!)
+      )
         return jsonError(
           "AUTHORIZATION_FORBIDDEN",
           "Tenant administrator access is required.",

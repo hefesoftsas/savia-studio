@@ -467,32 +467,36 @@ test.skipIf(!origin || !email || !password)(
           tenantId: tenant.id,
           objectName: collection,
           kind: "record",
+          dailyLimit: 1,
         })
       ).data;
       const publicPath = `/api/public/forms/${published.token}`;
       const definition = await json(publicPath, 200, "GET", undefined, false);
       expect(definition.captchaProvider).toBe("altcha");
       expect(definition.siteKey).toBeUndefined();
-      const challenge = await json(
-        `${publicPath}/challenge`,
-        200,
-        "GET",
-        undefined,
-        false,
-      );
-      expect(challenge.parameters.data.formId).toBe(published.id);
       // Resolve the already-installed API dependency; this is the same algorithm used by the bundled widget.
       const apiRequire = createRequire(
         new URL("../../api/package.json", import.meta.url),
       );
       const { solveChallenge } = apiRequire("altcha-lib");
       const { deriveKey } = apiRequire("altcha-lib/algorithms/pbkdf2");
-      const solution = await solveChallenge({ challenge, deriveKey });
-      expect(solution).not.toBeNull();
+      const verifyForm = async () => {
+        const challenge = await json(
+          `${publicPath}/challenge`,
+          200,
+          "GET",
+          undefined,
+          false,
+        );
+        expect(challenge.parameters.data.formId).toBe(published.id);
+        const solution = await solveChallenge({ challenge, deriveKey });
+        expect(solution).not.toBeNull();
+        return btoa(JSON.stringify({ challenge, solution }));
+      };
       const submissionId = randomUUID();
       const payload = {
         submissionId,
-        token: btoa(JSON.stringify({ challenge, solution })),
+        token: await verifyForm(),
         values: { name: `Public Docker ${suffix}` },
       };
       const receipt = await json(publicPath, 200, "POST", payload, false);
@@ -503,13 +507,27 @@ test.skipIf(!origin || !email || !password)(
       expect(await json(publicPath, 200, "POST", payload, false)).toEqual(
         receipt,
       );
-      await json(
+      // A different submission cannot reuse the same challenge. A fresh
+      // verification still obeys the daily quota on the published form.
+      const reused = await request(
+        publicPath,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...payload, submissionId: randomUUID() }),
+        },
+        false,
+      );
+      expect(reused.status).toBe(403);
+      expect(await reused.text()).toContain("Verification was already used");
+      const limited = await json(
         publicPath,
         429,
         "POST",
-        { ...payload, submissionId: randomUUID() },
+        { ...payload, submissionId: randomUUID(), token: await verifyForm() },
         false,
       );
+      expect(limited.error.code).toBe("PUBLIC_SUBMISSION_DAILY_LIMIT");
       expect((await request(`${publicPath}/records`, {}, false)).status).toBe(
         404,
       );

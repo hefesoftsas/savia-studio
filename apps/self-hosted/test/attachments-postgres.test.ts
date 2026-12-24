@@ -1,3 +1,4 @@
+import { openPostgresDatabase } from "../src/postgres/database";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { createStudioApp } from "@savia/studio-server";
@@ -262,20 +263,29 @@ live("Studio attachments on native PostgreSQL", () => {
         expect(replay.status).toBe(201);
         expect(await replay.json()).toEqual({ data: draft });
 
-        // Start both write batches before either can acquire the record lock.
+        // One Studio instance queues history writes per tenant before db.batch.
+        // Use two instances so both reach the database-level lock together.
+        const peer = openPostgresDatabase({
+          connectionString,
+          schema: "savia_core",
+          maxConnections: 4,
+        });
         let releaseWrites = () => {};
         const writesReady = new Promise<void>((resolve) => {
           releaseWrites = resolve;
         });
-        let writes = 0;
-        const batch = db.batch.bind(db);
-        const gatedBatch = vi
-          .spyOn(db, "batch")
-          .mockImplementation(async (statements) => {
-            if (++writes === 2) releaseWrites();
-            await writesReady;
-            return batch(statements);
-          });
+        const writers = new Set<typeof db>();
+        const gates = [db, peer].map((instance) => {
+          const batch = instance.batch.bind(instance);
+          return vi
+            .spyOn(instance, "batch")
+            .mockImplementation(async (statements) => {
+              writers.add(instance);
+              if (writers.size === 2) releaseWrites();
+              await writesReady;
+              return batch(statements);
+            });
+        });
         const filePath = `/api/files/${object}/${recordId}`;
         try {
           const requests = [
@@ -287,7 +297,7 @@ live("Studio attachments on native PostgreSQL", () => {
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({ recordId, version: draft.version }),
               },
-              env,
+              { ...env, DB: peer as unknown as D1Database },
             ),
           ];
           const responses = await Promise.all(
@@ -301,7 +311,7 @@ live("Studio attachments on native PostgreSQL", () => {
               body: await response.json(),
             })),
           );
-          expect(writes).toBeGreaterThanOrEqual(2);
+          expect(writers.size).toBe(2);
           if (maxFiles === 2) {
             expect(
               statuses.map(({ status }) => status),
@@ -356,7 +366,8 @@ live("Studio attachments on native PostgreSQL", () => {
             expect(objects.size).toBe(1);
           }
         } finally {
-          gatedBatch.mockRestore();
+          for (const gate of gates) gate.mockRestore();
+          await peer.close();
         }
       });
     },

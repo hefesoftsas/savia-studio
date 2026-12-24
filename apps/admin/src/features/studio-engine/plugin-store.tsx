@@ -20,6 +20,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { pluginIdeMessages } from "./plugin-ide-messages";
+import { pluginStoreMessages } from "./plugin-store-messages";
 import {
   CalendarDays,
   CalendarClock,
@@ -338,6 +339,8 @@ function AdminOptions({
   done: () => Promise<void>;
   close: () => void;
 }) {
+  const t = useMessages(automationMessages);
+  const settingsT = useMessages(pluginStoreMessages);
   const installing = !item.installed;
   const path = "/extensions/" + item.manifest.id;
   const [snapshot, setSnapshot] = useState<{
@@ -345,7 +348,7 @@ function AdminOptions({
     value: Record<string, unknown>;
   } | null>(installing ? { version: 0, value: {} } : null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<"load" | "save" | null>(null);
   useEffect(() => {
     if (installing) return;
     let current = true;
@@ -356,7 +359,7 @@ function AdminOptions({
         if (current) setSnapshot(r.data);
       })
       .catch(() => {
-        if (current) setError("No se pudieron cargar los ajustes.");
+        if (current) setError("load");
       });
     return () => {
       current = false;
@@ -365,7 +368,7 @@ function AdminOptions({
   async function save() {
     if (!snapshot || saving) return;
     setSaving(true);
-    setError("");
+    setError(null);
     const value = { ...snapshot.value };
     for (const f of fields) value[f.key] ??= f.initial;
     try {
@@ -383,9 +386,7 @@ function AdminOptions({
       close();
       await done();
     } catch {
-      setError(
-        "No se guardaron los ajustes. Vuelve a abrir el panel para comprobar la versión actual.",
-      );
+      setError("save");
       setSaving(false);
     }
   }
@@ -399,15 +400,18 @@ function AdminOptions({
       <SheetContent className="flex flex-col">
         <SheetHeader>
           <SheetTitle>
-            {installing ? "Instalar" : "Configurar"} {item.manifest.label}
+            {installing ? t("Instalar") : t("Configurar")} {item.manifest.label}
           </SheetTitle>
           <SheetDescription>
-            Estos ajustes se aplican a todos los usuarios de este espacio. Solo
-            los administradores pueden modificarlos.
+            {settingsT(
+              "Estos ajustes se aplican a todos los usuarios de este espacio. Solo los administradores pueden modificarlos.",
+            )}
           </SheetDescription>
         </SheetHeader>
         <div className="flex-1 space-y-4 overflow-y-auto px-4">
-          {!snapshot && !error && <p role="status">Cargando ajustes…</p>}
+          {!snapshot && !error && (
+            <p role="status">{settingsT("Cargando ajustes…")}</p>
+          )}
           {snapshot &&
             fields.map((f) => (
               <label key={f.key} className="grid gap-2 text-sm font-medium">
@@ -432,20 +436,32 @@ function AdminOptions({
                 {f.key === "aiProvider" && (
                   <span className="text-xs font-normal text-muted-foreground">
                     {(snapshot.value[f.key] ?? f.initial) === "workspace"
-                      ? "Usa la configuración de OpenRouter de este espacio."
-                      : "Cada usuario debe conectar su propio Companion Runner."}
+                      ? settingsT(
+                          "Usa la configuración de OpenRouter de este espacio.",
+                        )
+                      : settingsT(
+                          "Cada usuario debe conectar su propio Companion Runner.",
+                        )}
                   </span>
                 )}
               </label>
             ))}
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <p role="alert">
+              {error === "load"
+                ? settingsT("No se pudieron cargar los ajustes.")
+                : settingsT(
+                    "No se guardaron los ajustes. Vuelve a abrir el panel para comprobar la versión actual.",
+                  )}
+            </p>
+          )}
         </div>
         <SheetFooter>
           <Button variant="outline" disabled={saving} onClick={close}>
-            Cancelar
+            {t("Cancelar")}
           </Button>
           <Button disabled={saving || !snapshot} onClick={() => void save()}>
-            {installing ? "Instalar" : "Guardar ajustes"}
+            {installing ? t("Instalar") : settingsT("Guardar ajustes")}
           </Button>
         </SheetFooter>
       </SheetContent>
@@ -463,6 +479,7 @@ function PluginCatalog({
   const deleteT = useMessages(deletionMessages);
   const bulkT = useMessages(bulkMessages);
   const ideT = useMessages(pluginIdeMessages);
+  const settingsT = useMessages(pluginStoreMessages);
   const selectionLimitId = useId();
   const navigate = useNavigate();
   const locale = useAppLocale();
@@ -1530,8 +1547,8 @@ function PluginCatalog({
                         size="icon"
                         variant="ghost"
                         className="size-8"
-                        title="Ajustes del plugin"
-                        aria-label={"Configurar " + label}
+                        title={settingsT("Ajustes del plugin")}
+                        aria-label={settingsT("Configurar %{label}", { label })}
                         disabled={writesBlocked}
                         onClick={() => setOptionsItem(installed)}
                       >
