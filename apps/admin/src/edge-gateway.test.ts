@@ -47,6 +47,9 @@ describe("edge gateway", () => {
     );
     expect(isServicePath("/docs")).toBe(true);
     expect(isServicePath("/openapi.json")).toBe(true);
+    expect(isServicePath("/llms.txt")).toBe(true);
+    expect(isServicePath("/llms.txt?lang=en")).toBe(true);
+    expect(isServicePath("/llms.txt-guide")).toBe(false);
     expect(isServicePath("/s/0123456789abcdef")).toBe(true);
   });
 
@@ -695,6 +698,29 @@ it.each([
     expect(api.fetch).toHaveBeenCalledOnce();
   },
 );
+
+it("describes a shared form to a non-JavaScript client without forwarding query strings", async () => {
+  const api = { fetch: vi.fn(async () => Response.json({})) };
+  const assets = { fetch: vi.fn(async () => new Response("public shell")) };
+  for (const token of ["a".repeat(64), "fixture"]) {
+    const response = await gatewayFetch(
+      new Request(
+        "https://savia.example/public/forms/" +
+          token +
+          "?agent=1&example=private",
+      ),
+      { API: api, ASSETS: assets },
+    );
+    expect(response.headers.get("Link")).toBe(
+      token === "fixture"
+        ? null
+        : "</api/public/forms/" +
+            token +
+            '>; rel="describedby"; type="application/json"',
+    );
+  }
+  expect(api.fetch).not.toHaveBeenCalled();
+});
 
 it("forwards Savia short URLs to the API redirect handler", async () => {
   const api = {

@@ -61,6 +61,8 @@ test("renders next and final configs with the replacement bindings only", () => 
   assert.equal(configs.next.api.name, "savia-agencies-next");
   assert.equal(configs.next.auth.name, "savia-auth-next");
   assert.equal(configs.final.gateway.name, "savia");
+  for (const variant of [configs.next, configs.final])
+    assert.ok(variant.gateway.assets.run_worker_first.includes("/llms.txt"));
   assert.equal(configs.final.api.d1_databases[0].database_id, "domain-d1-id");
   assert.equal(configs.final.auth.d1_databases[0].database_id, "auth-d1-id");
   assert.deepEqual(legacyResources.workers, ["savia"]);

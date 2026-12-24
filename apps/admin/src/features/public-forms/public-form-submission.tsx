@@ -18,7 +18,7 @@ export const LOCAL_CAPTCHA_TOKEN = "local-bypass";
 
 export type PublicSubmissionValues = Record<string, string | number | boolean>;
 
-const submissionReceiptSchema = z.object({
+export const submissionReceiptSchema = z.object({
   ok: z.literal(true),
   reference: z.string(),
   result: z.unknown().optional(),
@@ -30,6 +30,7 @@ export type PublicSubmissionController = {
   captcha: string;
   captchaError: string;
   retryVerification(): void;
+  setSubmissionRetryAt(deadline: number | undefined): void;
   error: string;
   pending: boolean;
   retryBlocked: boolean;
@@ -456,6 +457,7 @@ export function usePublicFormSubmission({
     captcha,
     captchaError,
     retryVerification,
+    setSubmissionRetryAt,
     error: retryTime
       ? t("Se alcanzó el límite de envíos. Inténtalo después de %{time}.", {
           time: retryTime,

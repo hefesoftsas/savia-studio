@@ -1,16 +1,27 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
+import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { daneLookupRequest } from "@savia/studio-server/dane-lookup";
 import {
   comparisonEnabled,
   issueComparison,
 } from "../tenant-mcp/quote-comparison";
+import {
+  quoteAgentLinks,
+  quoterCatalogPath,
+  quoterDirectoryPath,
+} from "./agent-links";
+import { registerQuoterDirectory } from "./quoter-directory";
+import { discardPendingQuoteAuthorizations } from "./agent-cleanup";
+import { registerQuoteAgentRoutes } from "./agent-routes";
 import { actorFromContext } from "../auth/middleware";
 import type { AppActor } from "../auth/types";
 import { assertWorkspaceTenant } from "../auth/workspace-scope";
 import {
   activePublicForm,
+  canPublishAgentQuotes,
+  digest,
   tenantIdSchema,
   managedForm,
   objectNameSchema,
@@ -71,47 +82,30 @@ export function registerPublicFormRoutes(
   db: D1Database,
   options: PublicFormsOptions = {},
 ) {
-  app.use("/api/public/forms/*", async (c, next) => {
-    c.header("Cache-Control", "no-store");
-    c.header("X-Robots-Tag", "noindex, nofollow");
-    c.header("Referrer-Policy", "no-referrer");
-    if (!["GET", "POST"].includes(c.req.method))
-      return c.json({ error: "Method not allowed" }, 405);
-    if (options.rateLimiter) {
-      const ip = c.req.header("cf-connecting-ip") ?? "unknown";
-      const hash = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(ip),
-      );
-      const key = Array.from(new Uint8Array(hash), (b) =>
-        b.toString(16).padStart(2, "0"),
-      ).join("");
-      if (!(await options.rateLimiter.limit({ key })).success)
-        return c.json({ error: "Too many requests" }, 429);
-    }
-    await next();
-  });
+  const publicGuard =
+    (searchable: boolean, post = false): MiddlewareHandler =>
+    async (c, next) => {
+      c.header("Cache-Control", "no-store");
+      if (!searchable) c.header("X-Robots-Tag", "noindex, nofollow");
+      c.header("Referrer-Policy", "no-referrer");
+      if (c.req.method !== "GET" && !(post && c.req.method === "POST"))
+        return c.json({ error: "Method not allowed" }, 405);
+      if (options.rateLimiter) {
+        const key = await digest(c.req.header("cf-connecting-ip") ?? "unknown");
+        if (!(await options.rateLimiter.limit({ key })).success)
+          return c.json({ error: "Too many requests" }, 429, {
+            "Retry-After": "60",
+          });
+      }
+      await next();
+    };
+  app.use("/api/public/forms/*", publicGuard(false, true));
   app.use("/api/public/forms/*", bodyLimit({ maxSize: 32768 }));
-  app.use("/s/*", async (c, next) => {
-    c.header("Cache-Control", "no-store");
-    c.header("X-Robots-Tag", "noindex, nofollow");
-    c.header("Referrer-Policy", "no-referrer");
-    if (c.req.method !== "GET")
-      return c.json({ error: "Method not allowed" }, 405);
-    if (options.rateLimiter) {
-      const ip = c.req.header("cf-connecting-ip") ?? "unknown";
-      const hash = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(ip),
-      );
-      const key = Array.from(new Uint8Array(hash), (b) =>
-        b.toString(16).padStart(2, "0"),
-      ).join("");
-      if (!(await options.rateLimiter.limit({ key })).success)
-        return c.json({ error: "Too many requests" }, 429);
-    }
-    await next();
-  });
+  for (const path of [quoterDirectoryPath, quoterCatalogPath, "/llms.txt"])
+    app.use(path, publicGuard(true));
+  registerQuoterDirectory(app, db, options);
+  registerQuoteAgentRoutes(app, db, options);
+  app.use("/s/*", publicGuard(false));
   app.openapi(
     createRoute({
       method: "post",
@@ -173,7 +167,7 @@ export function registerPublicFormRoutes(
         const code = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
         const inserted = await db
           .prepare(
-            "INSERT OR IGNORE INTO public_form_short_links(code,form_id,created_at) VALUES(?,?,?)",
+            "INSERT INTO public_form_short_links(code,form_id,created_at) VALUES(?,?,?) ON CONFLICT DO NOTHING",
           )
           .bind(code, id, now)
           .run();
@@ -335,6 +329,7 @@ export function registerPublicFormRoutes(
         return c.json({ ok: true }, 200);
       }
       await revokePublicLink(db, { type: "form", id });
+      await discardPendingQuoteAuthorizations(db, id);
       return c.json({ ok: true }, 200);
     },
   );
@@ -365,17 +360,19 @@ export function registerPublicFormRoutes(
       const config = captchaConfiguration(options);
       const row = await activePublicForm(db, c.req.valid("param").token);
       let presentation: unknown;
+      let vehicleLookupEnabled: boolean | undefined;
       if (row.kind === "quote") {
         if (!options.quote)
           throw new HTTPException(503, { message: "Public form unavailable." });
         const snapshot = JSON.parse(row.snapshot);
-        await options.quote.assertAvailable?.({
+        const capabilities = await options.quote.assertAvailable?.({
           db,
           tenant: row.tenant_id,
           tenantId: Number(row.tenant_id.slice("tenant:".length)),
           objectName: row.object_name,
           snapshot,
         });
+        vehicleLookupEnabled = capabilities?.vehicleLookupEnabled;
         if (options.quote.presentation) {
           presentation = await options.quote.presentation({
             objectName: row.object_name,
@@ -383,6 +380,24 @@ export function registerPublicFormRoutes(
           });
         }
       }
+      const agentLinks =
+        row.kind === "quote" &&
+        row.agent_enabled &&
+        row.return_result &&
+        options.publicOrigin &&
+        (await canPublishAgentQuotes(
+          db,
+          Number(row.tenant_id.slice("tenant:".length)),
+        ))
+          ? quoteAgentLinks(options.publicOrigin, row.token)
+          : undefined;
+      if (agentLinks)
+        c.header(
+          "Link",
+          "<" +
+            agentLinks.agentUrl +
+            '>; rel="describedby"; type="application/json"',
+        );
       return c.json(
         {
           id: row.id,
@@ -390,6 +405,10 @@ export function registerPublicFormRoutes(
           ...(row.description ? { description: row.description } : {}),
           kind: row.kind,
           fields: JSON.parse(row.fields),
+          ...(vehicleLookupEnabled !== undefined
+            ? { vehicleLookupEnabled }
+            : {}),
+          ...(agentLinks ? { agentEnabled: true, ...agentLinks } : {}),
           ...((await comparisonEnabled(db, row))
             ? { mcpComparison: true }
             : {}),
@@ -540,12 +559,28 @@ export function registerPublicFormRoutes(
       // without revealing whether the link itself exists beyond the token.
       const submission = await db
         .prepare(
-          "SELECT state,response FROM public_form_submissions WHERE form_id=? AND submission_id=?",
+          `SELECT state,response,agent_expires_at,CASE WHEN agent_payload IS NULL THEN 0 ELSE 1 END AS unclaimed
+           FROM public_form_submissions WHERE form_id=? AND submission_id=?`,
         )
         .bind(row.id, c.req.valid("param").submissionId)
-        .first<{ state: string; response: string | null }>();
+        .first<{
+          state: string;
+          response: string | null;
+          agent_expires_at: string | null;
+          unclaimed: number;
+        }>();
       if (!submission)
         throw new HTTPException(404, { message: "Public form unavailable." });
+      if (submission.unclaimed && submission.agent_expires_at)
+        return c.json(
+          {
+            state:
+              submission.agent_expires_at <= new Date().toISOString()
+                ? "failed"
+                : "ready",
+          },
+          200,
+        );
       if (submission.state === "failed")
         return c.json({ state: "failed" }, 200);
       // Progress is optional after the public receipt has been committed.

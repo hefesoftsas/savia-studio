@@ -40,6 +40,7 @@ import {
   markStudioBootstrapFailed,
 } from "./studio-query-cache";
 import { RecordOriginLinks } from "./record-origin-links";
+import { PublicQuoteLauncher } from "./public-quote-launcher";
 import { RecordActions } from "./record-actions";
 import { writeMayHaveCommitted } from "./write-outcome";
 import {
@@ -1610,6 +1611,7 @@ function App({
     );
     return (
       <Suspense fallback={<Loading />}>
+        <PublicQuoteLauncher entry={namedPluginScreen} objects={objects} />
         {namedPluginScreen.nativeView === "calendar" ? (
           <PluginCalendarPage
             key={`${pluginScreenKey(namedPluginScreen.pluginId, namedPluginScreen.id)}:${namedPluginScreen.version}:${runtime.tenantId}`}
@@ -2342,6 +2344,13 @@ function App({
             </Suspense>
           ) : storeScreen ? (
             <Suspense fallback={<Loading />}>
+              <PublicQuoteLauncher
+                entry={{
+                  pluginId: storeScreen.extensionId,
+                  object: storeScreen.object,
+                }}
+                objects={objects}
+              />
               {object &&
                 view === "records" &&
                 !location.has("record") &&
@@ -2376,7 +2385,18 @@ function App({
               />
             </Suspense>
           ) : ExtensionScreen ? (
-            <ExtensionScreen savia={extensionApi!} />
+            <>
+              {contribution && (
+                <PublicQuoteLauncher
+                  entry={{
+                    pluginId: contribution.extensionId,
+                    object: contribution.object,
+                  }}
+                  objects={objects}
+                />
+              )}
+              <ExtensionScreen savia={extensionApi!} />
+            </>
           ) : view === "screens" ||
             view === "remove-screen" ||
             view === "screen-settings" ? (

@@ -36,6 +36,8 @@
 }
 
 .public-quote-title {
+  overflow-wrap: anywhere;
+  max-width: 100%;
   font-size: clamp(1.65rem, 4vw, 2.2rem);
   line-height: 1.2;
   font-weight: 650;
@@ -48,6 +50,7 @@
 }
 
 .public-quote-steps {
+  scroll-margin-top: 1rem;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -509,4 +512,15 @@
     transition: none !important;
     animation: none !important;
   }
+}
+
+.public-quote-heading-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+.public-quote-guide > button {
+  min-height: 2.75rem;
 }

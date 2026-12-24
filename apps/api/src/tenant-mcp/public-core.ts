@@ -1,5 +1,6 @@
 import { sanitizeAssistantCopy } from "@savia/studio-shared/plugin-store";
 import { comparisonOperation, readComparison } from "./quote-comparison";
+import { quoteAgentLinks, quoteHandoffUrl } from "../public-forms/agent-links";
 import { activePublicForm } from "../public-forms/service";
 import { publicLinkUrl } from "../public-links/lifecycle";
 import { readPublicQuoteReport } from "../public-quotes/service";
@@ -77,10 +78,16 @@ export async function publicCoreTools(
         if (active.tenant_id !== tenant || active.id !== form.id)
           throw new Error("Unavailable form");
         return {
-          title: active.title,
+          title: sanitizeAssistantCopy(active.title, 80) || "Savia",
           kind: active.kind,
           expiresAt: active.expires_at,
           url: publicLinkUrl(origin, "/public/forms/" + row.token),
+          ...(quote && active.agent_enabled && active.return_result
+            ? {
+                handoffUrl: quoteHandoffUrl(origin, row.token),
+                ...quoteAgentLinks(origin, row.token),
+              }
+            : {}),
           nextStep:
             "Open the form and complete verification there. No submission has been made.",
         };

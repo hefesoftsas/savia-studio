@@ -25,5 +25,6 @@ export const adminGatewayWorkerFirstRoutes = Object.freeze([
   "/mcp/*",
   "/health",
   "/docs",
+  "/llms.txt",
   "/openapi.json",
 ]);
