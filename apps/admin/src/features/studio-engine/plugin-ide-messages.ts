@@ -120,6 +120,7 @@ export const pluginIdeMessages = {
     "Describe what you want to build. You can try the proposal with mock data before applying it.",
     "Descreva o que deseja criar. Você pode testar a proposta com dados simulados antes de aplicá-la.",
   ],
+  runnerLabel: ["Runner", "Runner", "Runner"],
   runnerReady: ["Runner conectado", "Runner connected", "Runner conectado"],
   runnerNotDetected: [
     "Runner sin conexión",

@@ -2574,7 +2574,7 @@ export default function PluginIde({
                       ? t("runnerReady")
                       : runnerAvailable === false
                         ? t("runnerNotDetected")
-                        : "Runner"
+                        : t("runnerLabel")
                     : t("aiModel")}
                 </span>
               </h3>
