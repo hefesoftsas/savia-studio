@@ -53,7 +53,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Tooltip,
   TooltipContent,
@@ -176,7 +175,7 @@ export function DataTableGrid<RecordType extends RaRecord = RaRecord>(
                       tableLayout: "fixed",
                       width: columnWidths.reduce(
                         (a, b) => a + b,
-                        hasBulkActions ? 40 : 0,
+                        hasBulkActions ? 44 : 0,
                       ),
                       minWidth: "100%",
                     }
@@ -190,7 +189,7 @@ export function DataTableGrid<RecordType extends RaRecord = RaRecord>(
             >
               {virtualize && (
                 <colgroup>
-                  {hasBulkActions && <col style={{ width: 40 }} />}
+                  {hasBulkActions && <col style={{ width: 44 }} />}
                   {columnWidths.map((width, index) => (
                     <col key={index} style={{ width }} />
                   ))}
@@ -251,11 +250,15 @@ function PageSelection({ children }: { children: ReactNode }) {
 }
 
 const DataTableHead = ({ children }: { children: ReactNode }) => {
+  const t = useMessages(adminShellMessages);
   const data = useDataTableDataContext();
   const { hasBulkActions = false } = useDataTableConfigContext();
   const { onSelect } = useDataTableCallbacksContext();
   const selectedIds = useDataTableSelectedIdsContext();
   const selectedPage = useContext(PageSelectionContext);
+  const allSelected =
+    selectedPage.size > 0 &&
+    Boolean(data?.every((record) => selectedPage.has(record.id)));
   const handleToggleSelectAll = (checked: boolean) => {
     if (!onSelect || !data || !selectedIds) return;
     onSelect(
@@ -272,15 +275,23 @@ const DataTableHead = ({ children }: { children: ReactNode }) => {
     <TableHeader>
       <TableRow>
         {hasBulkActions ? (
-          <TableHead className="w-8">
-            <Checkbox
-              onCheckedChange={handleToggleSelectAll}
-              checked={
-                selectedPage.size > 0 &&
-                data?.every((record) => selectedPage.has(record.id))
-              }
-              className="mb-2"
-            />
+          <TableHead className="w-11 px-0 text-center">
+            <label className="mx-auto flex size-11 cursor-pointer items-center justify-center">
+              <input
+                type="checkbox"
+                aria-label={t("Select this page")}
+                ref={(element) => {
+                  if (element)
+                    element.indeterminate =
+                      selectedPage.size > 0 && !allSelected;
+                }}
+                onChange={(event) =>
+                  handleToggleSelectAll(event.target.checked)
+                }
+                checked={allSelected}
+                className="size-5 shrink-0 cursor-pointer accent-primary focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+              />
+            </label>
           </TableHead>
         ) : null}
         {children}
@@ -390,7 +401,15 @@ const VirtualDataTableBody = <RecordType extends RaRecord = RaRecord>({
   );
 };
 
-function RowSelectionCell({ id }: { id: Identifier }) {
+function RowSelectionCell({ id, row }: { id: Identifier; row?: number }) {
+  const t = useMessages(adminShellMessages);
+  const record = useRecordContext();
+  const name = [record?.displayName, record?.name, record?.title].find(
+    (value) => typeof value === "string" && value.trim(),
+  );
+  const label = name
+    ? t("Select %{name}", { name })
+    : t("Select row %{number}", { number: row ?? id });
   const { handleToggleItem } = useDataTableCallbacksContext();
   const selectedPage = useContext(PageSelectionContext);
   const handleToggle = useCallback(
@@ -407,18 +426,22 @@ function RowSelectionCell({ id }: { id: Identifier }) {
   const checked = selectedPage.has(id);
   return useMemo(
     () => (
-      <TableCell className="flex w-8" onClick={handleToggle}>
+      <TableCell
+        className="w-11 cursor-pointer text-center"
+        onClick={handleToggle}
+      >
         <input
           type="checkbox"
           data-slot="checkbox"
-          className="size-4 shrink-0 cursor-pointer accent-primary focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+          aria-label={label}
+          className="mx-auto block size-5 shrink-0 cursor-pointer accent-primary focus-visible:ring-ring/50 focus-visible:ring-[3px]"
           checked={checked}
           readOnly
           onClick={handleToggle}
         />
       </TableCell>
     ),
-    [checked, handleToggle],
+    [checked, handleToggle, label],
   );
 }
 
@@ -460,7 +483,16 @@ const DataTableRow = ({
       }}
       className={cn(rowClick !== false && "cursor-pointer", className)}
     >
-      {hasBulkActions && <RowSelectionCell id={record.id} />}
+      {hasBulkActions && (
+        <RowSelectionCell
+          id={record.id}
+          row={
+            rowProps["aria-rowindex"]
+              ? rowProps["aria-rowindex"] - 1
+              : undefined
+          }
+        />
+      )}
       {children}
     </TableRow>
   );

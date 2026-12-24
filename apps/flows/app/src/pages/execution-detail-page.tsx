@@ -1,12 +1,15 @@
 import type { NodeExecution, WorkflowExecution } from "@savia/flows-types";
 import { ReactFlowProvider } from "@xyflow/react";
+import ArrowLeft from "lucide-react/icons/arrow-left";
 import { useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { useAuth } from "@/components/auth-context";
 import { InsetError } from "@/components/inset-error";
 import { InsetLoading } from "@/components/inset-loading";
+import { ExecutionStatusBadge } from "@/components/executions/execution-status-badge";
+import { Button } from "@/components/ui/button";
 import { WorkflowBuilder } from "@/components/workflow/workflow-builder";
 import type {
   WorkflowExecution as WorkflowBuilderExecution,
@@ -14,6 +17,9 @@ import type {
 } from "@/components/workflow/workflow-types";
 import { useOrgUrl } from "@/hooks/use-org-url";
 import { usePageBreadcrumbs } from "@/hooks/use-page";
+import { useFlowsLocale } from "@/savia/locale";
+import { useFlowsMessages } from "@/savia/messages";
+import { formatDate } from "@/utils/date";
 import { useExecution } from "@/services/execution-service";
 import { useObjectService } from "@/services/object-service";
 import {
@@ -23,6 +29,8 @@ import {
 } from "@/services/workflow-service";
 
 export function ExecutionDetailPage() {
+  const t = useFlowsMessages();
+  const locale = useFlowsLocale();
   const { executionId } = useParams<{ executionId: string }>();
   const { setBreadcrumbs } = usePageBreadcrumbs([]);
   const { getOrgUrl } = useOrgUrl();
@@ -55,11 +63,11 @@ export function ExecutionDetailPage() {
   useEffect(() => {
     if (executionId) {
       setBreadcrumbs([
-        { label: "Executions", to: getOrgUrl("executions") },
+        { label: t("Executions"), to: getOrgUrl("executions") },
         { label: executionId },
       ]);
     }
-  }, [executionId, setBreadcrumbs, getOrgUrl]);
+  }, [executionId, setBreadcrumbs, getOrgUrl, t]);
 
   useEffect(() => {
     if (executionDetailsError) {
@@ -139,11 +147,11 @@ export function ExecutionDetailPage() {
   );
 
   if (isExecutionDetailsLoading || isStructureOverallLoading) {
-    return <InsetLoading title="Execution Details" />;
+    return <InsetLoading title={t("Execution Details")} />;
   } else if (executionDetailsError) {
     return (
       <InsetError
-        title="Execution Details"
+        title={t("Execution Details")}
         errorMessage={executionDetailsError.message}
       />
     );
@@ -153,7 +161,7 @@ export function ExecutionDetailPage() {
     return (
       <div className="h-full w-full flex items-center justify-center">
         <p className="text-lg text-muted-foreground">
-          Execution not found or an error occurred.
+          {t("Execution not found or an error occurred.")}
         </p>
       </div>
     );
@@ -161,8 +169,36 @@ export function ExecutionDetailPage() {
 
   return (
     <ReactFlowProvider>
-      <div className="h-full w-full flex flex-col relative">
-        <div className="h-full w-full grow">
+      <div className="flows-execution-detail h-full w-full flex flex-col relative">
+        <section className="flows-execution-summary">
+          <Button variant="ghost" asChild>
+            <Link to={getOrgUrl("executions")}>
+              <ArrowLeft aria-hidden="true" className="size-4" />
+              {t("Back to executions")}
+            </Link>
+          </Button>
+          <h1>
+            {workflowMetadata?.name ||
+              execution.workflowName ||
+              t("Execution Details")}
+          </h1>
+          <ExecutionStatusBadge status={execution.status} />
+          <dl>
+            {execution.startedAt && (
+              <div>
+                <dt>{t("StartedAt")}</dt>
+                <dd>{formatDate(execution.startedAt, locale)}</dd>
+              </div>
+            )}
+            {execution.endedAt && (
+              <div>
+                <dt>{t("EndedAt")}</dt>
+                <dd>{formatDate(execution.endedAt, locale)}</dd>
+              </div>
+            )}
+          </dl>
+        </section>
+        <div className="flows-execution-canvas h-full w-full grow">
           {reactFlowNodes.length > 0 &&
           workflowBuilderExecution &&
           nodeTypes !== undefined ? (
@@ -184,9 +220,9 @@ export function ExecutionDetailPage() {
           ) : (
             <div className="flex flex-col items-center justify-center h-full">
               <p className="text-muted-foreground">
-                {isStructureOverallLoading
-                  ? "Loading workflow data..."
-                  : "No workflow structure available or still loading components."}
+                {t(
+                  "No workflow structure available or still loading components.",
+                )}
               </p>
             </div>
           )}

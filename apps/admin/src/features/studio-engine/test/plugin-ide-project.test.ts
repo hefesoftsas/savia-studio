@@ -87,6 +87,8 @@ export function render(element) { element.textContent = "Activities"; }`;
         "example-tasks-session",
         "es",
       );
+      expect(html).toContain(".iw-table-scroll:has(td[data-label])");
+      expect(html).toContain("@container installed-records (34rem <= width < 64rem)");
       const dom = new JSDOM(html, {
         runScripts: "outside-only",
         pretendToBeVisual: true,
@@ -111,7 +113,7 @@ export function render(element) { element.textContent = "Activities"; }`;
         await vi.waitFor(() =>
           expect(
             dom.window.document.getElementById("root")!.textContent,
-          ).toContain("Example Tasks"),
+          ).toContain("Tareas de ejemplo"),
         );
       } finally {
         dom.window.close();

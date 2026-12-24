@@ -158,6 +158,12 @@ summary:focus-visible {
   color: #53565b;
   font-size: 12px;
 }
+.office-reader-control-group {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
 .office-footer summary {
   cursor: pointer;
   padding: 5px;
@@ -335,11 +341,95 @@ summary:focus-visible {
 }
 @media (max-width: 760px) {
   .office-header {
-    padding: 10px 12px;
-    gap: 12px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: max(8px, env(safe-area-inset-top, 0px))
+      max(12px, env(safe-area-inset-right, 0px)) 8px
+      max(12px, env(safe-area-inset-left, 0px));
+    gap: 6px 12px;
+  }
+  .office-back {
+    min-height: 44px;
+    align-self: center;
+  }
+  .office-title h1 {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
+  .office-version {
+    margin-left: 8px;
+  }
+  .office-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    flex-wrap: wrap;
   }
   .office-actions button {
-    padding: 6px 10px;
-    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: auto;
+    min-height: 44px;
+    height: auto;
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+  .office-action-icon {
+    display: block;
+    flex: none;
+  }
+  .office-action-label {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+  }
+  .office-workspace {
+    min-height: 0;
+  }
+  .office-footer {
+    gap: 6px;
+    padding: 4px max(12px, env(safe-area-inset-right, 0px))
+      max(4px, env(safe-area-inset-bottom, 0px))
+      max(12px, env(safe-area-inset-left, 0px));
+  }
+  .office-footer summary {
+    display: flex;
+    align-items: center;
+    padding: 8px 0;
+  }
+  .office-attribution {
+    display: none;
+  }
+  .office-reader-header {
+    padding: max(8px, env(safe-area-inset-top, 0px))
+      max(12px, env(safe-area-inset-right, 0px)) 8px
+      max(12px, env(safe-area-inset-left, 0px)) !important;
+  }
+  .office-reader-header strong {
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+  .office-reader-paper {
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+  .office-reader-controls {
+    padding-inline: max(8px, env(safe-area-inset-left, 0px))
+      max(8px, env(safe-area-inset-right, 0px)) !important;
+  }
+  .office-reader-controls button,
+  .office-reader-header button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .office-reader-control-group {
+    flex: 1 1 auto;
   }
 }

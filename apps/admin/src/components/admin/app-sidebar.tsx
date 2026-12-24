@@ -3,8 +3,12 @@ import {
   sidebarPresetSections,
 } from "@savia/release-catalog/sidebar-presets";
 import { workspaceSidebarSlot } from "@/features/personal-plugins/route-registry";
+import { useWorkspaceHome } from "@/features/personal-plugins/use-workspace-home";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { useAppLocale, useMessages } from "@/i18n/core";
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
+import { screens } from "@/features/personal-plugins/screens";
+import { useWorkspaceViewport } from "@/hooks/use-workspace-viewport";
 import { adminShellMessages } from "@/i18n/locales/admin-shell";
 import { useTenantBranding } from "@/features/tenant-branding/tenant-branding-provider";
 import {
@@ -37,6 +41,7 @@ import {
   GripVertical,
   ListTree,
   LoaderCircle,
+  Menu,
   Plus,
   RotateCcw,
   Search,
@@ -67,6 +72,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
 import {
@@ -297,7 +303,7 @@ function SidebarSectionLabel({
     <CollapsibleTrigger asChild>
       <button
         aria-label={toggleLabel}
-        className="flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left text-[0.68rem] font-semibold tracking-[0.08em] text-muted-foreground/80 uppercase outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 group-data-[collapsible=icon]:hidden"
+        className="flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left max-md:min-h-11 max-md:text-xs text-[0.68rem] font-semibold tracking-[0.08em] text-muted-foreground/80 uppercase outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 group-data-[collapsible=icon]:hidden"
         disabled={toggleDisabled}
         title={toggleLabel}
         type="button"
@@ -391,10 +397,12 @@ export function AppSidebar() {
   const locale = useAppLocale();
   const currentTenant = useCurrentTenant();
   const platformConsole = usePlatformConsole();
+  const home = useWorkspaceHome();
   const { branding } = useTenantBranding();
   const services = useAppServices();
   const preferences = services.userPreferences;
   const { openMobile, setOpenMobile, state } = useSidebar();
+  const viewport = useWorkspaceViewport();
   const { active: saviaRequestActive } = useSaviaRequestWorkspace();
   const {
     isLoading,
@@ -544,6 +552,11 @@ export function AppSidebar() {
     >;
   }, [studioChildren, tenantId]);
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // A dismissed drawer should not leave the next visit filtered.
+    if (!openMobile) setSearch("");
+  }, [openMobile]);
   const [organizing, setOrganizationMode] = useState(false);
   const [dragTools, setDragTools] = useState<DragTools | null>();
   const startOrganizing = () => {
@@ -1061,7 +1074,7 @@ export function AppSidebar() {
     );
   };
 
-  return (
+  const sidebar = (
     <Sidebar variant="floating" collapsible="icon">
       <SidebarHeader>
         <SidebarMenu>
@@ -1071,7 +1084,7 @@ export function AppSidebar() {
               className="data-[slot=sidebar-menu-button]:!p-1.5"
             >
               <LinkBase
-                to={platformConsole ? platformConsoleHome : "/"}
+                to={platformConsole ? platformConsoleHome : home}
                 onClick={closeMobileSidebar}
                 className="flex items-center gap-2.5 min-w-0"
               >
@@ -1134,12 +1147,13 @@ export function AppSidebar() {
           </SidebarMenuItem>
         </SidebarMenu>
         <div className="space-y-1.5 group-data-[collapsible=icon]:hidden">
-          <div className="group/sidebar-header relative">
+          <div className="workspace-menu-search group/sidebar-header relative">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-muted-foreground"
             />
             <SidebarInput
+              ref={searchInput}
               aria-label={translate("savia.sidebar.searchLabel")}
               className="h-9 pr-10 pl-8 text-sm placeholder:text-muted-foreground/80"
               disabled={organizationMode || openingOrganizer}
@@ -1148,7 +1162,20 @@ export function AppSidebar() {
               type="search"
               value={search}
             />
-            {!organizationMode ? (
+            {openMobile && search && !organizationMode ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label={t("Clear search")}
+                onClick={() => {
+                  setSearch("");
+                  searchInput.current?.focus({ preventScroll: true });
+                }}
+              >
+                {t("Clear")}
+              </Button>
+            ) : !organizationMode ? (
               <Button
                 aria-label={translate("savia.sidebar.organizeMenu")}
                 className="absolute top-1/2 right-1.5 -translate-y-1/2"
@@ -1484,6 +1511,66 @@ export function AppSidebar() {
         </SidebarMenu>
       </SidebarFooter>
     </Sidebar>
+  );
+
+  if (viewport !== "tablet" || platformConsole) return sidebar;
+
+  // The full drawer and the shortcuts share permissions, order and visibility.
+  const shortcuts =
+    preferencesLoading || isLoading
+      ? []
+      : displayedLayout.blocks.flatMap(blockItems).flatMap((id) => {
+          const item = itemsById[id];
+          return item &&
+            workspaceScreens.has(id) &&
+            !isNavigationItemHidden(displayedLayout, id)
+            ? [item]
+            : [];
+        });
+  return (
+    <>
+      <TabletNavigation items={shortcuts} />
+      {sidebar}
+    </>
+  );
+}
+
+const workspaceScreens = new Set<string>(screens);
+
+function TabletNavigation({ items }: { items: SidebarNavigationItem[] }) {
+  const t = useMessages(shellUiMessages);
+  const { pathname } = useLocation();
+  return (
+    <nav
+      className="workspace-tablet-rail"
+      aria-label={t("Workspace navigation")}
+    >
+      <SidebarTrigger aria-label={t("Menu")}>
+        <Menu aria-hidden="true" />
+        {t("Menu")}
+      </SidebarTrigger>
+      {items.map((item) => (
+        <LinkBase
+          key={item.id}
+          to={item.route}
+          aria-current={item.active ? "page" : undefined}
+        >
+          <SidebarItemIcon icon={item.icon} />
+          {item.id === "office-suite"
+            ? t("Office")
+            : item.id === "bookings"
+              ? t("Bookings")
+              : item.label}
+        </LinkBase>
+      ))}
+      <LinkBase
+        to="/account"
+        aria-current={pathname === "/account" ? "page" : undefined}
+      >
+        <User aria-hidden="true" />
+        {t("Account")}
+      </LinkBase>
+    </nav>
   );
 }
 

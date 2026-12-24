@@ -89,7 +89,7 @@ describe("SaviaRequestScopeBar platform picker", () => {
     const user = userEvent.setup();
     const { get } = renderScopeBar();
     const select = await screen.findByRole("combobox", {
-      name: "Inspeccionar tenant",
+      name: "Espacio de trabajo",
     });
 
     expect(
@@ -111,6 +111,7 @@ describe("SaviaRequestScopeBar platform picker", () => {
         expect.stringContaining("?tenant=tenant%3A101"),
       ),
     );
-    expect(await screen.findByText("Ámbito:", { exact: false })).toBeVisible();
+    expect(select).toHaveDisplayValue("Acme (#101)");
+    expect(screen.queryByText("tenant:101")).not.toBeInTheDocument();
   });
 });

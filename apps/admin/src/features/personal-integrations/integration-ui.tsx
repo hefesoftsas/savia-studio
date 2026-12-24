@@ -1,5 +1,5 @@
 import type { ElementType, ReactNode } from "react";
-import { CheckCircle2, Info, LoaderCircle, Plug } from "lucide-react";
+import { CheckCircle2, LoaderCircle, Plug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
@@ -16,7 +16,7 @@ import "./personal-integrations.css";
 
 export function IntegrationsPageShell({ children }: { children: ReactNode }) {
   return (
-    <main className="integrations-page mx-auto w-full max-w-6xl px-4 sm:px-6 pb-10">
+    <main className="integrations-page mx-auto w-full max-w-6xl px-1 pt-4 md:px-4 md:pt-5 xl:px-6 pb-10">
       {children}
     </main>
   );
@@ -56,20 +56,12 @@ export function IntegrationHelpTooltip({
   children: ReactNode;
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className="flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-sm:size-11"
-          aria-label={label}
-        >
-          <Info className="size-3.5" aria-hidden="true" />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={6} className="max-w-xs">
-        {children}
-      </TooltipContent>
-    </Tooltip>
+    <HelpTooltip
+      label={label}
+      triggerClassName="size-5 shrink-0 rounded-full text-muted-foreground"
+    >
+      {children}
+    </HelpTooltip>
   );
 }
 
@@ -216,7 +208,7 @@ export function IntegrationProviderRow({
         ) : null}
         {secondaryAction}
         <Button
-          className="integrations-row__action shrink-0 max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+          className="integrations-row__action shrink-0"
           title={actionLabel}
           size="sm"
           variant={actionVariant}
@@ -228,7 +220,7 @@ export function IntegrationProviderRow({
           ) : (
             <Plug className="size-4 sm:hidden" aria-hidden="true" />
           )}
-          <span className="sr-only sm:not-sr-only">{actionLabel}</span>
+          <span>{actionLabel}</span>
         </Button>
       </div>
     </li>

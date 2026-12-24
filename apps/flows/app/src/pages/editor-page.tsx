@@ -36,6 +36,7 @@ import { useExecution } from "@/services/execution-service";
 import { useObjectService } from "@/services/object-service";
 import { useNodeTypes } from "@/services/type-service";
 import { getWorkflow, setWorkflowEnabled } from "@/services/workflow-service";
+import { useFlowsMessages } from "@/savia/messages";
 
 /**
  * How closely the workflow is being looked at: schematic pills, or the full
@@ -50,6 +51,7 @@ function AxisButton({
   tooltip,
   disabled,
   accessibleName,
+  label,
   onClick,
   children,
 }: {
@@ -57,28 +59,32 @@ function AxisButton({
   tooltip: string;
   disabled?: boolean;
   accessibleName?: string;
+  label: string;
   onClick: () => void;
   children: React.ReactNode;
 }) {
+  const t = useFlowsMessages();
   return (
     <ActionBarButton
       onClick={onClick}
       disabled={disabled}
-      className={
+      className={`flows-axis-button ${disabled ? "flows-axis-disabled" : ""} ${
         active
           ? actionBarButtonActiveClassName
           : actionBarButtonOutlineClassName
-      }
+      }`}
       tooltip={tooltip}
       accessibleName={accessibleName}
       tooltipSide="bottom"
     >
       {children}
+      <span className="flows-axis-label">{t(label)}</span>
     </ActionBarButton>
   );
 }
 
 export function EditorPage() {
+  const t = useFlowsMessages();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { organization, user } = useAuth();
@@ -161,16 +167,18 @@ export function EditorPage() {
         await setWorkflowEnabled(id, checked, orgId);
         setIsEnabled(checked);
         notifySaviaSubscriptionChange(id);
-        toast.success(checked ? "Workflow enabled" : "Workflow disabled");
+        toast.success(t(checked ? "Workflow enabled" : "Workflow disabled"));
       } catch (error) {
         toast.error(
-          error instanceof Error ? error.message : "Failed to update workflow",
+          error instanceof Error
+            ? error.message
+            : t("Failed to update workflow"),
         );
       } finally {
         setIsTogglingEnabled(false);
       }
     },
-    [id, orgId],
+    [id, orgId, t],
   );
 
   const { nodeTypes, nodeTypesError, isNodeTypesLoading } = useNodeTypes({
@@ -282,20 +290,20 @@ export function EditorPage() {
 
   useEffect(() => {
     if (workflowSavingError) {
-      toast.error(`Workflow saving error: ${workflowSavingError}`);
+      toast.error(t("Could not save workflow. Please try again."));
     }
-  }, [workflowSavingError]);
+  }, [workflowSavingError, t]);
 
   useEffect(() => {
     if (workflowConnectionError) {
-      toast.error(`Connection error: ${workflowConnectionError}`);
+      toast.error(t("Workflow connection lost. Please try again."));
     }
-  }, [workflowConnectionError]);
+  }, [workflowConnectionError, t]);
 
   if (nodeTypesError) {
     return (
       <WorkflowError
-        message={nodeTypesError.message || "Failed to load node types."}
+        message={t("Could not load workflow steps. Please try again.")}
         onRetry={() => window.location.reload()}
       />
     );
@@ -314,7 +322,7 @@ export function EditorPage() {
   if (!workflowMetadata) {
     return (
       <WorkflowError
-        message={`Workflow with ID "${id}" not found, or could not be loaded via WebSocket.`}
+        message={t("Workflow could not be loaded. Please try again.")}
         onRetry={() => navigate(getOrgUrl("workflows"))}
       />
     );
@@ -324,11 +332,12 @@ export function EditorPage() {
   // and the overview/wiring controls remain available on both surfaces.
   const axisControls = (
     <TooltipProvider>
-      <div className="flex items-center gap-2">
+      <div className="flows-axis-controls flex items-center gap-2">
         {canAuthor ? (
           <ActionBarGroup>
             <AxisButton
               active={false}
+              label="AI authoring unavailable"
               disabled
               accessibleName="AI authoring unavailable"
               onClick={() => {}}
@@ -340,6 +349,7 @@ export function EditorPage() {
             </AxisButton>
             <AxisButton
               active
+              label="Edit"
               onClick={() => {}}
               tooltip="Edit the workflow by hand"
             >
@@ -350,6 +360,7 @@ export function EditorPage() {
         <ActionBarGroup>
           <AxisButton
             active={view === "overview"}
+            label="Overview"
             onClick={() => setView("overview")}
             tooltip="See the workflow at a glance"
           >
@@ -357,6 +368,7 @@ export function EditorPage() {
           </AxisButton>
           <AxisButton
             active={view === "wiring"}
+            label="Connections"
             onClick={() => setView("wiring")}
             tooltip="See the full wiring"
           >

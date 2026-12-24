@@ -21,8 +21,9 @@ describe("savia-request-scope", () => {
 
   it("formats tenant scopes and labels", () => {
     expect(scopeForTenantId(101)).toBe("tenant:101");
-    expect(scopeLabel("tenant:101")).toBe("tenant:101");
-    expect(scopeLabel(undefined)).toBe("Selecciona un tenant");
+    expect(scopeLabel("tenant:101")).toBe("Espacio 101");
+    expect(scopeLabel("tenant:0")).toBe("Savia Local");
+    expect(scopeLabel(undefined)).toBe("Elige un espacio de trabajo");
     expect(isValidScope("tenant:101")).toBe(true);
     expect(isValidScope("agency/../x")).toBe(false);
     expect(isValidScope("")).toBe(false);

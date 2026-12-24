@@ -11,17 +11,30 @@ import { PwaInstallBanner } from "@/pwa/pwa-install-banner";
 import { CookieConsentBanner } from "@/consent/cookie-consent-banner";
 import { hasCookieConsent } from "@/consent/cookie-consent-storage";
 import type { ErrorInfo } from "react";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { bookingOrganizationPickerHref } from "@/features/bookings/booking-organization-link";
 import { BookingSignInRecovery } from "@/features/bookings/booking-sign-in-recovery";
 import { isSaviaFlowsDisabled } from "@/features/savia-flows/availability";
 import { cn } from "@/lib/utils";
+import { useWorkspaceViewport } from "@/hooks/use-workspace-viewport";
+import { useMessages } from "@/i18n/core";
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
+import { useTenantBranding } from "@/features/tenant-branding/tenant-branding-provider";
+import { useWorkspaceHome } from "@/features/personal-plugins/use-workspace-home";
 import type { CoreLayoutProps } from "ra-core";
 import { useTranslate } from "ra-core";
 import { ErrorBoundary } from "react-error-boundary";
 import {
   Link,
   matchPath,
+  NavLink,
   useLocation,
   useNavigate,
   useNavigationType,
@@ -38,11 +51,20 @@ import { Error } from "@/components/admin/error";
 import { Loading } from "@/components/admin/loading";
 import { SaviaRequestProvider } from "@/features/savia-request/savia-request-provider";
 import { NotificationBell } from "@/features/notifications/notification-bell";
-import { ArrowLeft, ArrowRight, Building2, ExternalLink } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Sun,
+  ExternalLink,
+  Menu,
+  User,
+} from "lucide-react";
 import { hostedPlatformHostname } from "@/features/tenants/tenant-workspace-url";
 import { platformConsoleHome } from "@/features/tenants/platform-console";
 
 function GlobalHistoryNav({ moduleNavigation }: { moduleNavigation: boolean }) {
+  const home = useWorkspaceHome();
   const translate = useTranslate();
   const location = useLocation();
   const navigate = useNavigate();
@@ -106,7 +128,7 @@ function GlobalHistoryNav({ moduleNavigation }: { moduleNavigation: boolean }) {
   if (moduleNavigation) {
     return (
       <Button asChild variant="ghost" className="h-11 px-3 sm:h-8">
-        <Link to="/my-day">
+        <Link to={home}>
           <ArrowLeft aria-hidden="true" size={17} />
           {translate("savia.layout.backToSavia")}
         </Link>
@@ -115,7 +137,7 @@ function GlobalHistoryNav({ moduleNavigation }: { moduleNavigation: boolean }) {
   }
 
   return (
-    <div className="flex items-center gap-0.5 max-sm:[header:has([data-mobile-tools])_&>button:disabled]:hidden max-[360px]:[header:has([data-mobile-tools])_&>button]:size-9">
+    <div className="workspace-history flex items-center gap-0.5">
       <Button
         type="button"
         variant="ghost"
@@ -169,6 +191,94 @@ function LayoutSidebarTrigger() {
       className="size-11 sm:size-8"
       title={label}
     />
+  );
+}
+
+function WorkspaceHome() {
+  const t = useMessages(shellUiMessages);
+  const home = useWorkspaceHome();
+  const showDay = home === "/my-day";
+  const Icon = showDay ? Sun : User;
+  return (
+    <NavLink to={home}>
+      <Icon aria-hidden="true" />
+      {t(showDay ? "My day" : "Account")}
+    </NavLink>
+  );
+}
+
+function WorkspaceHeader({
+  moduleNavigation,
+  platformConsole,
+  workspaceName,
+}: {
+  moduleNavigation: boolean;
+  platformConsole: boolean;
+  workspaceName?: string;
+}) {
+  const { pathname, search } = useLocation();
+  const t = useMessages(shellUiMessages);
+  const { branding } = useTenantBranding();
+  const viewport = useWorkspaceViewport();
+  const workspaceNavigation = !platformConsole && !moduleNavigation;
+  const bottomNavigation = viewport === "phone" && workspaceNavigation;
+  const compactNavigation = viewport !== "desktop" && workspaceNavigation;
+  const brandName = branding?.displayName ?? workspaceName ?? "Savia";
+  return (
+    <div className={bottomNavigation ? "contents" : "workspace-chrome"}>
+      <header className="workspace-header">
+        {!moduleNavigation && !compactNavigation && <LayoutSidebarTrigger />}
+        <GlobalHistoryNav moduleNavigation={moduleNavigation} />
+        <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+          <div id="breadcrumb" className="min-w-0 max-w-full empty:hidden" />
+          {compactNavigation && (
+            <div className="workspace-identity">
+              <img
+                src={branding?.logoUrl ?? "/favicon-32-v3.png"}
+                alt=""
+                className="size-6 shrink-0 rounded-md object-contain"
+              />
+              <span className="truncate">{brandName}</span>
+            </div>
+          )}
+        </div>
+        <div
+          id="header-actions"
+          className="flex min-w-0 shrink-0 items-center gap-1"
+        >
+          {pathname !== "/roles" && (
+            <ScreenGuide
+              key={pathname + search}
+              pathname={pathname}
+              search={search}
+            />
+          )}
+        </div>
+      </header>
+      {!platformConsole && (
+        <div
+          className={
+            bottomNavigation
+              ? "workspace-navigation"
+              : "flex items-center gap-1"
+          }
+          role={bottomNavigation ? "navigation" : undefined}
+          aria-label={bottomNavigation ? t("Workspace navigation") : undefined}
+        >
+          {bottomNavigation && (
+            <>
+              <SidebarTrigger aria-label={t("Menu")}>
+                <Menu aria-hidden="true" />
+                {t("Menu")}
+              </SidebarTrigger>
+              <WorkspaceHome />
+            </>
+          )}
+          <NotificationBell mobileNavigation={bottomNavigation} />
+          <AssistantBar mobileNavigation={bottomNavigation} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -300,6 +410,10 @@ function RouteScreenContextSync() {
 export const Layout = (props: CoreLayoutProps) => {
   const { pathname, search } = useLocation();
   const platformConsole = usePlatformConsole();
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (content.current) content.current.scrollTop = 0;
+  }, [pathname]);
   const hasModuleNavigation =
     !platformConsole &&
     !isSaviaFlowsDisabled() &&
@@ -318,6 +432,7 @@ export const Layout = (props: CoreLayoutProps) => {
     },
   });
   const tenant = useCurrentTenant();
+  const t = useMessages(shellUiMessages);
   const routeIntent = useRouteIntent(closingSession);
   const viewingBookings = matchPath("/bookings", pathname) !== null;
   const organizationPickerHref =
@@ -346,48 +461,36 @@ export const Layout = (props: CoreLayoutProps) => {
       >
         <BrandingRealtimeSync />
         <SaviaRequestProvider>
+          <button
+            type="button"
+            data-skip-to-content=""
+            className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-3 focus:text-primary-foreground focus:shadow-md"
+            onClick={() => content.current?.focus({ preventScroll: true })}
+          >
+            {t("Skip to content")}
+          </button>
           {!hasModuleNavigation && <AppSidebar />}
           <main
+            data-workspace=""
             className={cn(
-              "group/workspace ml-auto min-w-0 w-full max-w-full overflow-x-hidden",
-              !hasModuleNavigation && [
-                "md:peer-data-[state=collapsed]:w-[calc(100%-var(--sidebar-width-icon)-1rem)]",
-                "md:peer-data-[state=expanded]:w-[calc(100%-var(--sidebar-width))]",
-              ],
-              "sm:transition-[width] sm:duration-200 sm:ease-linear",
-              "group-data-[resizing]/sidebar-wrapper:transition-none",
+              // The sidebar gap already animates. Fill the remaining space
+              // immediately when switching between the rail and the sidebar.
+              "group/workspace min-w-0 max-w-full flex-1 overflow-x-hidden",
               "flex h-svh flex-col",
               "group-data-[scroll-locked=1]/body:h-full",
               "has-[main.fixed-main]:group-data-[scroll-locked=1]/body:h-svh",
             )}
           >
             <div id="deployment-notice" className="shrink-0" />
-            <header className="relative flex h-16 md:h-12 shrink-0 items-center gap-2 px-3 sm:px-4 max-sm:has-[[data-mobile-tools]]:h-12 max-sm:has-[[data-mobile-tools]]:gap-0 max-sm:has-[[data-mobile-tools]]:px-1">
-              {!hasModuleNavigation && <LayoutSidebarTrigger />}
-              <GlobalHistoryNav moduleNavigation={hasModuleNavigation} />
-              <div
-                className="min-w-0 flex flex-1 items-center overflow-hidden pr-2"
-                id="breadcrumb"
-              />
-              <div
-                id="header-actions"
-                className="flex min-w-0 shrink-0 items-center gap-1 max-[360px]:has-[[data-mobile-tools]]:gap-0"
-              >
-                {pathname !== "/roles" && (
-                  <ScreenGuide
-                    key={pathname + search}
-                    pathname={pathname}
-                    search={search}
-                  />
-                )}
-                {!platformConsole && (
-                  <>
-                    <NotificationBell />
-                    <AssistantBar />
-                  </>
-                )}
-              </div>
-            </header>
+            <WorkspaceHeader
+              moduleNavigation={hasModuleNavigation}
+              platformConsole={platformConsole}
+              workspaceName={
+                tenant.isDedicated && tenant.scopeStatus === "resolved"
+                  ? tenant.name
+                  : undefined
+              }
+            />
             <TenantAdministrationBar tenant={tenant} />
             <ErrorBoundary
               onError={handleError}
@@ -401,9 +504,11 @@ export const Layout = (props: CoreLayoutProps) => {
             >
               <Suspense fallback={<Loading />}>
                 <div
+                  ref={content}
+                  tabIndex={-1}
                   data-tour-content=""
                   className={cn(
-                    "flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto",
+                    "flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                     !hasModuleNavigation && "px-3 pb-6 sm:px-4",
                   )}
                 >

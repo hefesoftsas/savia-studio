@@ -198,6 +198,11 @@ export const uiMessages = {
     "Supports images, documents, and data files",
     "Suporta imagens, documentos e arquivos de dados",
   ],
+  "View queries (%{count})": [
+    "Ver consultas (%{count})",
+    "View queries (%{count})",
+    "Ver consultas (%{count})",
+  ],
   "Assistant options": [
     "Opciones del asistente",
     "Assistant options",

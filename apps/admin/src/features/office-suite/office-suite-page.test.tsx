@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiClient } from "@/api/api-client";
+import { mockPhoneViewport } from "@/test/phone-viewport";
 import { OfficeSuitePage } from "./office-suite-page";
 import { createBlankOfficeFile } from "../office/new-office-file";
 vi.mock("../office/new-office-file", () => ({
@@ -581,6 +582,30 @@ const localDocument = {
   version: 2,
   updatedAt: "2026-10-02T10:00:00Z",
 };
+
+it("keeps saved files and labeled actions accessible while a phone draft is folded", async () => {
+  mockPhoneViewport();
+  const { container } = setup(false, { initialLocal: localDocument });
+  expect(
+    await screen.findByRole("link", { name: localDocument.name }),
+  ).toBeVisible();
+  expect(screen.getByText("Share document")).toBeVisible();
+  expect(screen.getByText("Delete document")).toBeVisible();
+  const summary = container.querySelector("summary")!;
+  const details = summary.closest("details")!;
+  expect(summary).toHaveTextContent("New document");
+  expect(details.open).toBe(false);
+  fireEvent.click(summary);
+  await waitFor(() => expect(details.open).toBe(true));
+  const name = screen.getByLabelText("Document name");
+  fireEvent.change(name, { target: { value: "Weekly plan" } });
+  fireEvent.click(summary);
+  await waitFor(() => expect(details.open).toBe(false));
+  expect(screen.getByLabelText("Search documents")).toBeVisible();
+  fireEvent.click(summary);
+  await waitFor(() => expect(name).toBeVisible());
+  expect(name).toHaveValue("Weekly plan");
+});
 
 it.each([
   { source: "savia", status: 403, dialog: "Share document" },

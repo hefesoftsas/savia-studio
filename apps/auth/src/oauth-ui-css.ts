@@ -158,8 +158,67 @@ button, input { font: inherit; }
   .oauth-two-factor { border: 0; margin: 0; padding: 0; }
   .oauth-two-factor h2 { font-size: clamp(1.35rem, 6.5vw, 1.65rem); line-height: 1.15; }
 }
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  body { min-width: 0; }
+  .oauth-screen { grid-template-columns: minmax(0, 1fr); min-height: 100svh; }
+  .oauth-screen .oauth-aside { display: none; }
+  .oauth-workspace {
+    min-width: 0;
+    padding: max(1.25rem, env(safe-area-inset-top, 0px))
+      max(1.25rem, env(safe-area-inset-right, 0px))
+      max(1.5rem, env(safe-area-inset-bottom, 0px))
+      max(1.25rem, env(safe-area-inset-left, 0px));
+  }
+  .savia-brand { max-width: 100%; min-height: 44px; }
+  .savia-brand-logo, .oauth-screen[data-tenant-branding] .savia-brand-logo {
+    height: auto;
+    max-height: 2.75rem;
+    max-width: min(100%, 18rem);
+  }
+  .oauth-form-column {
+    min-width: 0;
+  }
+  .oauth-heading h1 { font-size: clamp(1.8rem, 8vw, 2.25rem); line-height: 1.15; }
+  .oauth-heading h2 { line-height: 1.25; }
+  .oauth-heading p, .oauth-recovery, .oauth-manual-setup { font-size: 1rem; line-height: 1.5; }
+  .oauth-kicker { font-size: .8rem !important; letter-spacing: .06em; }
+  .oauth-field { gap: .45rem; min-width: 0; }
+  .oauth-provider-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+  [data-slot="button"].oauth-provider { min-height: 48px; width: 100%; font-size: 1rem; }
+}
+/* Keep the wider sign-in layout on tablets and expand the touch targets. */
+@media (max-width: 1199px), (pointer: coarse) {
+  [data-slot="label"] { font-size: 1rem; line-height: 1.35; }
+  [data-slot="input"] { font-size: 1rem; height: 3rem; min-width: 0; }
+  [data-slot="input"]:has(+ .oauth-password-toggle) { padding-inline-end: 3.5rem; }
+  .oauth-password-toggle { height: 44px; width: 44px; inset-block-end: 2px; inset-inline-end: 2px; }
+  [data-slot="button"], .oauth-action-link { min-height: 48px; white-space: normal; text-align: center; }
+  .oauth-forgot-link, .oauth-account-actions button, .oauth-recovery summary,
+  .oauth-manual-setup summary, [data-oauth-resume] {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+  .oauth-forgot-link { margin-top: 0; padding: .5rem; }
+  .oauth-account-actions { margin: .5rem 0; }
+  .oauth-account-actions button { padding: .65rem .75rem; }
+  .oauth-recovery summary, .oauth-manual-setup summary { padding: .65rem 0; }
+  .oauth-account-action, [data-oauth-resume] {
+    align-items: center;
+    color: var(--primary);
+    display: flex;
+    justify-content: center;
+    min-height: 44px;
+    text-align: center;
+  }
+  .oauth-enrollment code { font-size: .875rem; overflow-wrap: anywhere; }
+  .oauth-totp-qr { height: auto; max-width: 100%; }
+}
+@media (hover: none) {
+  [data-slot="button"][data-variant="default"]:hover { background: var(--primary); box-shadow: none; transform: none; }
+  [data-slot="button"][data-variant="default"]:active { background: color-mix(in srgb, var(--primary) 90%, var(--foreground)); }
+}
 @media (max-width: 900px) and (max-height: 600px) {
-  .oauth-workspace { padding-block-start: 1rem; }
+  .oauth-workspace { padding-block-start: max(1rem, env(safe-area-inset-top)); }
   .savia-brand-logo { max-height: 2rem; }
   .oauth-form-column { padding-top: 1rem; }
   .oauth-heading { margin-bottom: 1rem; }
@@ -170,7 +229,7 @@ button, input { font: inherit; }
 /* On short landscape screens and with the Android keyboard open, keep
    the inputs and their submit action together. Errors may still scroll. */
 @media (max-width: 900px) and (max-height: 440px) {
-  .oauth-workspace { padding-block: .75rem; }
+  .oauth-workspace { padding-block: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-bottom)); }
   .oauth-form-column { padding-top: .75rem; }
   .oauth-form-column:has(> [data-oauth-form="sign-in"]:not([hidden])) > .oauth-heading p { display: none; }
   .oauth-form-column > .oauth-heading h1 { font-size: 1.35rem; margin: 0; }

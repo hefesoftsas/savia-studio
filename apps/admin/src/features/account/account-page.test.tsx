@@ -159,15 +159,15 @@ describe("AccountPage", () => {
 
     expect(
       await screen.findByRole("img", {
-        name: "Avatar de Savia Local Administrator",
+        name: "Foto de perfil de Savia Local Administrator",
       }),
     ).toHaveAttribute("src", originalAvatar);
     await user.upload(
-      screen.getByLabelText("Cambiar avatar"),
+      screen.getByLabelText("Cambiar foto"),
       new File(["png-bytes"], "portrait.png", { type: "image/png" }),
     );
 
-    expect(await screen.findByText("Subiendo avatar…")).toBeVisible();
+    expect(await screen.findByText("Subiendo foto…")).toBeVisible();
     expect(UploadRequest.instances).toHaveLength(1);
     const request = UploadRequest.instances[0]!;
     expect(request.open).toHaveBeenCalledWith(
@@ -183,7 +183,7 @@ describe("AccountPage", () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     expect(
       await screen.findByRole("img", {
-        name: "Avatar de Savia Local Administrator",
+        name: "Foto de perfil de Savia Local Administrator",
       }),
     ).toHaveAttribute("src", updatedAvatar);
   });
@@ -202,7 +202,7 @@ describe("AccountPage", () => {
     render(<AccountPage apiUrl={apiUrl} />);
 
     await user.upload(
-      await screen.findByLabelText("Cambiar avatar"),
+      await screen.findByLabelText("Cambiar foto"),
       new File(["pdf-bytes"], "portrait.pdf", { type: "application/pdf" }),
     );
 
@@ -225,7 +225,7 @@ describe("AccountPage", () => {
     render(<AccountPage apiUrl={apiUrl} />);
 
     await user.click(
-      await screen.findByRole("button", { name: "Quitar avatar" }),
+      await screen.findByRole("button", { name: "Quitar foto" }),
     );
 
     await waitFor(() =>
@@ -234,7 +234,7 @@ describe("AccountPage", () => {
         expect.objectContaining({ method: "DELETE" }),
       ),
     );
-    expect(screen.queryByRole("button", { name: "Quitar avatar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Quitar foto" })).toBeNull();
   });
 
   it("keeps account content and a dirty password form during profile refresh", async () => {
@@ -248,7 +248,7 @@ describe("AccountPage", () => {
 
     render(<AccountPage apiUrl={apiUrl} />);
     const avatar = await screen.findByRole("img", {
-      name: "Avatar de Savia Local Administrator",
+      name: "Foto de perfil de Savia Local Administrator",
     });
     fetcher
       .mockImplementationOnce(
@@ -265,7 +265,7 @@ describe("AccountPage", () => {
 
     expect(
       screen.getByRole("img", {
-        name: "Avatar de Savia Local Administrator",
+        name: "Foto de perfil de Savia Local Administrator",
       }),
     ).toBe(avatar);
     expect(screen.queryByText("Cargando tu cuenta…")).not.toBeInTheDocument();
@@ -283,7 +283,7 @@ describe("AccountPage", () => {
     await user.click(screen.getByRole("tab", { name: "Perfil" }));
     expect(
       await screen.findByRole("img", {
-        name: "Avatar de Savia Local Administrator",
+        name: "Foto de perfil de Savia Local Administrator",
       }),
     ).toHaveAttribute("src", updatedAvatar);
   });
@@ -304,9 +304,11 @@ describe("AccountPage", () => {
     vi.stubGlobal("fetch", fetcher);
     const { queryClient } = render(<AccountPage apiUrl={apiUrl} />);
 
-    await user.click(screen.getByRole("tab", { name: /^MFA/ }));
+    await user.click(screen.getByRole("tab", { name: /^Verificación/ }));
     await user.type(
-      await screen.findByLabelText("Contraseña actual para desactivar MFA"),
+      await screen.findByLabelText(
+        "Contraseña actual para desactivar la verificación",
+      ),
       "test password for disabled MFA",
     );
     let refresh: unknown;
@@ -315,9 +317,11 @@ describe("AccountPage", () => {
     });
     expect(resolveRefresh).toBeTypeOf("function");
 
-    await user.click(screen.getByRole("button", { name: "Desactivar MFA" }));
+    await user.click(
+      screen.getByRole("button", { name: "Desactivar verificación" }),
+    );
     expect(
-      await screen.findByText("MFA no activa en esta cuenta."),
+      await screen.findByText("La verificación en dos pasos está desactivada."),
     ).toBeVisible();
 
     await act(async () => {
@@ -329,8 +333,12 @@ describe("AccountPage", () => {
       [expect.any(Array), expect.objectContaining({ twoFactorEnabled: false })],
     ]);
     expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
-    expect(screen.queryByRole("button", { name: "Desactivar MFA" })).toBeNull();
-    expect(screen.getByText("MFA no activa en esta cuenta.")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Desactivar verificación" }),
+    ).toBeNull();
+    expect(
+      screen.getByText("La verificación en dos pasos está desactivada."),
+    ).toBeVisible();
     expect(
       fetcher.mock.calls.filter(([, init]) => init?.method === "POST"),
     ).toHaveLength(1);
@@ -346,7 +354,7 @@ describe("AccountPage", () => {
     render(<AccountPage apiUrl={apiUrl} />);
     expect(
       await screen.findByRole("img", {
-        name: "Avatar de Savia Local Administrator",
+        name: "Foto de perfil de Savia Local Administrator",
       }),
     ).toBeVisible();
     fetcher.mockResolvedValueOnce(
@@ -360,11 +368,11 @@ describe("AccountPage", () => {
 
     expect(
       screen.queryByRole("img", {
-        name: "Avatar de Savia Local Administrator",
+        name: "Foto de perfil de Savia Local Administrator",
       }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Access revoked");
-    expect(screen.queryByLabelText("Cambiar avatar")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Cambiar foto")).not.toBeInTheDocument();
   });
 
   it("retains the profile DOM after a transient session refresh failure", async () => {
@@ -376,7 +384,7 @@ describe("AccountPage", () => {
 
     render(<AccountPage apiUrl={apiUrl} />);
     const avatar = await screen.findByRole("img", {
-      name: "Avatar de Savia Local Administrator",
+      name: "Foto de perfil de Savia Local Administrator",
     });
     fetcher.mockResolvedValueOnce(
       Response.json(
@@ -391,7 +399,7 @@ describe("AccountPage", () => {
 
     expect(
       screen.getByRole("img", {
-        name: "Avatar de Savia Local Administrator",
+        name: "Foto de perfil de Savia Local Administrator",
       }),
     ).toBe(avatar);
     expect(await screen.findByText(/Refresh failed:/)).toBeVisible();

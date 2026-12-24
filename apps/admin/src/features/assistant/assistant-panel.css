@@ -1,0 +1,56 @@
+/* The keyboard can leave much less space than the device's media query suggests. */
+.assistant-panel {
+  container: assistant-panel / size;
+}
+
+@media (orientation: landscape) and (pointer: coarse) and (max-width: 1023px) and (max-height: 500px) {
+  .assistant-panel[data-slot="sheet-content"] {
+    max-width: none;
+  }
+
+  .assistant-panel [data-assistant-resize] {
+    display: none;
+  }
+}
+
+@container assistant-panel (height < 30rem) {
+  .assistant-panel [data-slot="sheet-header"] {
+    padding-block: 0.25rem;
+  }
+
+  .assistant-panel [data-sync-idle],
+  .assistant-panel .assistant-keyboard-hint {
+    display: none;
+  }
+
+  .assistant-recording-context,
+  .assistant-workspace-choice {
+    padding-block: 0.25rem;
+  }
+
+  .assistant-recording-context > p:first-child {
+    display: none;
+  }
+
+  .assistant-recording-context > p:last-child {
+    margin-top: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .assistant-message-list {
+    padding-block: 0.375rem;
+  }
+
+  .assistant-composer {
+    padding: 0.5rem;
+  }
+
+  .assistant-composer > details {
+    margin-bottom: 0.25rem;
+  }
+
+  .assistant-composer textarea {
+    min-height: 2.75rem;
+    max-height: max(2.75rem, 22cqh);
+  }
+}

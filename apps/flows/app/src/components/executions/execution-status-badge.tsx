@@ -8,6 +8,7 @@ import Zap from "lucide-react/icons/zap";
 
 import { Badge, badgeVariants } from "@/components/ui/badge";
 import { cn } from "@/utils/utils";
+import { useFlowsMessages } from "@/savia/messages";
 
 // Define the structure for status information
 type StatusInfo = {
@@ -57,13 +58,14 @@ type ExecutionStatusBadgeProps = {
 };
 
 export function ExecutionStatusBadge({ status }: ExecutionStatusBadgeProps) {
+  const t = useFlowsMessages();
   const statusInfo = statusMap[status] ?? statusMap["submitted"];
   const Icon = statusInfo.icon;
 
   const iconClasses = cn(
     "size-3",
     "mr-0.5",
-    status === "executing" && "animate-spin"
+    status === "executing" && "animate-spin",
   );
 
   return (
@@ -72,7 +74,7 @@ export function ExecutionStatusBadge({ status }: ExecutionStatusBadgeProps) {
       className="capitalize flex items-center space-x-1 w-fit"
     >
       <Icon className={iconClasses} />
-      <span>{status}</span>
+      <span>{t(status.charAt(0).toUpperCase() + status.slice(1))}</span>
     </Badge>
   );
 }

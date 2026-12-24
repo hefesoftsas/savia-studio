@@ -289,7 +289,7 @@ export function OfficePage({
               e.preventDefault();
           }}
         >
-          ← Savia
+          <span aria-hidden="true">←</span> Volver a Savia
         </a>
         <div className="office-title">
           <span className="office-suite-label">Suite de ofimática</span>
@@ -341,7 +341,9 @@ export function OfficePage({
                   Reintentar apertura
                 </button>
               )}
-              <a href={returnTo}>Volver a Savia</a>
+              <a href={returnTo}>
+                {returnTo === "/" ? "Ir al inicio" : "Ir a mis documentos"}
+              </a>
             </div>
           )}
         </div>

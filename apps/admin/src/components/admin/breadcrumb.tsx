@@ -7,7 +7,7 @@ import {
   Breadcrumb as BaseBreadcrumb,
   BreadcrumbEllipsis,
   BreadcrumbItem,
-  BreadcrumbPage,
+  BreadcrumbPage as CurrentPage,
   BreadcrumbList,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
@@ -22,8 +22,16 @@ import {
   DrawerTitle,
   DrawerTrigger,
 } from "@/components/ui/drawer";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useWorkspaceViewport } from "@/hooks/use-workspace-viewport";
 import { Translate } from "ra-core";
+
+function BreadcrumbPage(props: React.ComponentProps<typeof CurrentPage>) {
+  return (
+    <BreadcrumbItem className="min-w-0">
+      <CurrentPage {...props} />
+    </BreadcrumbItem>
+  );
+}
 
 /**
  * A breadcrumb navigation component with mobile drawer support.
@@ -59,7 +67,7 @@ import { Translate } from "ra-core";
 export const Breadcrumb = ({ children, ref }: BreadcrumbProps) => {
   const t = useMessages(adminShellMessages);
   const breadcrumbPortal = document.getElementById("breadcrumb");
-  const isMobile = useIsMobile();
+  const compact = useWorkspaceViewport() !== "desktop";
   const [open, setOpen] = React.useState(false);
   if (!breadcrumbPortal) return null;
   return createPortal(
@@ -70,12 +78,15 @@ export const Breadcrumb = ({ children, ref }: BreadcrumbProps) => {
         className="data-[orientation=vertical]:h-4 mr-4"
       />
       <BaseBreadcrumb ref={ref} className="min-w-0 max-w-full">
-        <BreadcrumbList className="max-sm:flex-nowrap max-sm:[&>[aria-current=page]]:truncate">
-          {isMobile && React.Children.count(children) > 2 ? (
+        <BreadcrumbList className="max-sm:flex-nowrap max-sm:[&_[aria-current=page]]:truncate">
+          {compact && React.Children.count(children) > 2 ? (
             <React.Fragment>
               <BreadcrumbItem>
                 <Drawer open={open} onOpenChange={setOpen}>
-                  <DrawerTrigger aria-label={t("Toggle Menu")}>
+                  <DrawerTrigger
+                    className="grid size-11 place-items-center rounded-md focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={t("Previous pages")}
+                  >
                     <BreadcrumbEllipsis className="h-4 w-4" />
                   </DrawerTrigger>
                   <DrawerContent>
@@ -91,7 +102,7 @@ export const Breadcrumb = ({ children, ref }: BreadcrumbProps) => {
                         </Translate>
                       </DrawerDescription>
                     </DrawerHeader>
-                    <ol className="grid gap-1 px-4">
+                    <ol className="grid gap-1 px-4 [&_a]:flex [&_a]:min-h-11 [&_a]:w-full [&_a]:items-center [&_a]:[overflow-wrap:anywhere]">
                       {React.Children.toArray(children)
                         .slice(0, -1)
                         .map((item) => item)}

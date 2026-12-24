@@ -22,7 +22,8 @@
   }
 }
 
-@media (width < 48rem) {
+@media (width < 48rem),
+  (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
   [data-stack-on-mobile],
   [data-stack-on-mobile] > tbody {
     display: block;
@@ -33,10 +34,24 @@
     display: none;
   }
 
+  [data-stack-on-mobile] > tbody {
+    container: stacked-rows / inline-size;
+  }
+
+  /* A table inside a panel can be narrower than the phone itself. */
+  @container stacked-rows (width < 21rem) {
+    [data-stack-on-mobile] > tbody > tr {
+      --field-columns: minmax(0, 1fr);
+      --field-gap: 0.125rem;
+    }
+  }
+
   [data-stack-on-mobile] > tbody > tr {
     display: grid;
-    gap: 0.375rem;
-    padding: 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+    padding: 1rem 0.75rem;
+    font-size: 0.9375rem;
     border-bottom: 1px solid var(--border);
   }
 
@@ -58,10 +73,15 @@
   }
 
   [data-stack-on-mobile] > tbody > tr > td:first-child {
+    font-size: 1rem;
     font-weight: 600;
   }
 
-  [data-stack-on-mobile] > tbody > tr > td:first-child > .stacked-table-label {
+  [data-stack-on-mobile]:not([data-label-first-column])
+    > tbody
+    > tr
+    > td:is(:first-child, .stacked-table-subtitle)
+    > .stacked-table-label {
     position: absolute;
     display: block;
     width: 1px;
@@ -76,17 +96,25 @@
   [data-stack-on-mobile]
     > tbody
     > tr
-    > td:where(:not(.hidden, [hidden])):not(:first-child):has(
-      > .stacked-table-label
-    ):has(> .stacked-table-value:not(:empty)) {
+    > td:where(:not(.hidden, [hidden], .stacked-table-subtitle)):not(
+      :first-child
+    ):has(> .stacked-table-label):has(> .stacked-table-value:not(:empty)) {
     display: grid;
-    grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
-    gap: 0.5rem;
+    grid-template-columns: var(--field-columns, minmax(0, 38%) minmax(0, 1fr));
+    gap: var(--field-gap, 0.5rem);
     align-items: baseline;
   }
 
-  [data-stack-on-mobile] td:not(:first-child) > .stacked-table-label {
+  [data-stack-on-mobile] td > .stacked-table-label {
     display: block;
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+    font-weight: 400;
+  }
+
+  [data-stack-on-mobile] td.stacked-table-subtitle {
+    margin-top: -0.25rem;
+    margin-bottom: 0.25rem;
     color: var(--muted-foreground);
   }
 

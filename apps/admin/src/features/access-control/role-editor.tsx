@@ -131,9 +131,7 @@ export function RoleEditor({
   const saveContent = (
     <>
       <Save aria-hidden="true" />
-      <span className="sr-only sm:not-sr-only">
-        {t(busy ? "Saving…" : "Save role")}
-      </span>
+      <span>{t(busy ? "Saving…" : "Save role")}</span>
     </>
   );
   return (
@@ -169,7 +167,6 @@ export function RoleEditor({
             form={roleEditorFormId}
             size="sm"
             disabled={writeBlocked}
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
           >
             {saveContent}
           </Button>,
@@ -356,11 +353,7 @@ export function RoleEditor({
           })}
         </div>
         {!role?.protected && (
-          <Button
-            type="submit"
-            disabled={writeBlocked}
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-          >
+          <Button type="submit" disabled={writeBlocked}>
             {saveContent}
           </Button>
         )}
@@ -377,7 +370,6 @@ export function RoleEditor({
           <Button
             type="button"
             variant="destructive"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             disabled={writeBlocked}
             onClick={async () => {
               if (writeBlocked) return;
@@ -397,7 +389,7 @@ export function RoleEditor({
             }}
           >
             <Trash2 aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
+            <span>
               {confirmDelete ? t("Confirm delete role") : t("Delete role")}
             </span>
           </Button>
@@ -405,13 +397,10 @@ export function RoleEditor({
             <Button
               type="button"
               variant="ghost"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               onClick={() => setConfirmDelete(false)}
             >
               <X aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">
-                {t("Cancel deletion")}
-              </span>
+              <span>{t("Cancel deletion")}</span>
             </Button>
           )}
         </div>

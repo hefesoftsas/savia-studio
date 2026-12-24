@@ -221,6 +221,27 @@ function createServices() {
 }
 
 describe("PersonalIntegrationsPage", () => {
+  it("shows a single empty state without headings for unavailable groups", async () => {
+    const services = createServices();
+    vi.mocked(services.personalIntegrations.listProviders).mockResolvedValue(
+      [],
+    );
+    render(
+      <MemoryRouter initialEntries={["/integrations?tab=connections"]}>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByText("No hay cuentas disponibles para conectar."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: /^(Google|Microsoft|Zoom)$/ }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Analítica y BI" }),
+    ).toBeVisible();
+  });
+
   it("shows authenticated Companion Runner status in personal connections", async () => {
     const apiClient = {
       get: vi.fn().mockResolvedValue({
@@ -636,7 +657,7 @@ describe("PersonalIntegrationsPage", () => {
       screen.getAllByRole("button", { name: "No disponible" }),
     ).toHaveLength(12);
     expect(
-      screen.queryByText("No hay integraciones disponibles."),
+      screen.queryByText("No hay cuentas disponibles para conectar."),
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Reintentar" }));

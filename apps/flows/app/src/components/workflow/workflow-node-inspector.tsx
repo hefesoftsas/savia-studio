@@ -5,6 +5,7 @@ import { createElement, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useFlowsMessages } from "@/savia/messages";
 
 import { PropertyField } from "./fields";
 import { registry } from "./widgets";
@@ -32,6 +33,7 @@ export function WorkflowNodeInspector({
   createObjectUrl,
   disabled = false,
 }: WorkflowNodeInspectorProps) {
+  const t = useFlowsMessages();
   const {
     updateNodeData: contextUpdateNodeData,
     edges = [],
@@ -65,7 +67,7 @@ export function WorkflowNodeInspector({
   // Inputs are always targets, so we only check targetHandle
   const isInputConnected = (inputId: string): boolean => {
     return edges.some(
-      (edge) => edge.target === node.id && edge.targetHandle === inputId
+      (edge) => edge.target === node.id && edge.targetHandle === inputId,
     );
   };
 
@@ -73,7 +75,7 @@ export function WorkflowNodeInspector({
   // Inputs are always targets, so we find the source node's output value
   const getConnectedValue = (inputId: string): unknown => {
     const connectedEdge = edges.find(
-      (edge) => edge.target === node.id && edge.targetHandle === inputId
+      (edge) => edge.target === node.id && edge.targetHandle === inputId,
     );
 
     if (!connectedEdge) return undefined;
@@ -82,7 +84,7 @@ export function WorkflowNodeInspector({
     if (!sourceNode) return undefined;
 
     const output = sourceNode.data.outputs.find(
-      (out) => out.id === connectedEdge.sourceHandle
+      (out) => out.id === connectedEdge.sourceHandle,
     );
     return output?.value;
   };
@@ -104,7 +106,7 @@ export function WorkflowNodeInspector({
     if (disabled || !updateNodeData) return;
 
     const updatedInputs = inputs.map((input) =>
-      input.id === inputId ? { ...input, hidden: !input.hidden } : input
+      input.id === inputId ? { ...input, hidden: !input.hidden } : input,
     );
 
     updateNodeData(node.id, {
@@ -117,7 +119,7 @@ export function WorkflowNodeInspector({
     if (disabled || !updateNodeData) return;
 
     const updatedOutputs = outputs.map((output) =>
-      output.id === outputId ? { ...output, hidden: !output.hidden } : output
+      output.id === outputId ? { ...output, hidden: !output.hidden } : output,
     );
 
     updateNodeData(node.id, {
@@ -131,7 +133,7 @@ export function WorkflowNodeInspector({
 
     // Find all edges where this input is the target
     const connectedEdges = edges.filter(
-      (edge) => edge.target === node.id && edge.targetHandle === inputId
+      (edge) => edge.target === node.id && edge.targetHandle === inputId,
     );
 
     // Delete all connected edges
@@ -168,10 +170,11 @@ export function WorkflowNodeInspector({
         <div className="border-b border-border">
           <button
             onClick={() => setPropertiesExpanded(!propertiesExpanded)}
+            aria-expanded={propertiesExpanded}
             className="group w-full px-4 py-3 flex items-center justify-between"
           >
             <h2 className="text-base font-semibold text-foreground">
-              Node Properties
+              {t("Node Properties")}
             </h2>
             <ChevronDownIcon
               className={`h-4 w-4 ${
@@ -182,7 +185,7 @@ export function WorkflowNodeInspector({
           {propertiesExpanded && (
             <div className="px-4 pb-4 space-y-3">
               <p className="text-sm text-muted-foreground">
-                Configure the name and type for this node.
+                {t("Configure the name and type for this node.")}
               </p>
               {/* Name Section */}
               <div>
@@ -190,7 +193,7 @@ export function WorkflowNodeInspector({
                   htmlFor="node-name"
                   className="text-sm font-medium text-muted-foreground"
                 >
-                  Name
+                  {t("Name")}
                 </Label>
                 <Input
                   id="node-name"
@@ -203,8 +206,11 @@ export function WorkflowNodeInspector({
 
               {/* Type Section */}
               <div>
-                <Label className="text-sm font-medium text-muted-foreground">
-                  Type
+                <Label
+                  htmlFor="node-type"
+                  className="text-sm font-medium text-muted-foreground"
+                >
+                  {t("Type")}
                 </Label>
                 <Input
                   id="node-type"
@@ -221,9 +227,12 @@ export function WorkflowNodeInspector({
         <div className="border-b border-border">
           <button
             onClick={() => setInputsExpanded(!inputsExpanded)}
+            aria-expanded={inputsExpanded}
             className="group w-full px-4 py-3 flex items-center justify-between"
           >
-            <h2 className="text-base font-semibold text-foreground">Inputs</h2>
+            <h2 className="text-base font-semibold text-foreground">
+              {t("Inputs")}
+            </h2>
             <ChevronDownIcon
               className={`h-4 w-4 ${
                 inputsExpanded ? "rotate-0" : "-rotate-90"
@@ -280,14 +289,14 @@ export function WorkflowNodeInspector({
                       onChange={(value) => {
                         const typedValue = convertValueByType(
                           value as string,
-                          input.type || "string"
+                          input.type || "string",
                         );
                         updateNodeInput(
                           node.id,
                           input.id,
                           typedValue,
                           inputs,
-                          updateNodeData
+                          updateNodeData,
                         );
                       }}
                       onClear={() => handleClearValue(input.id)}
@@ -302,7 +311,9 @@ export function WorkflowNodeInspector({
                   );
                 })
               ) : (
-                <div className="text-sm text-muted-foreground">No inputs</div>
+                <div className="text-sm text-muted-foreground">
+                  {t("No inputs")}
+                </div>
               )}
             </div>
           )}
@@ -312,9 +323,12 @@ export function WorkflowNodeInspector({
         <div className="border-b border-border">
           <button
             onClick={() => setOutputsExpanded(!outputsExpanded)}
+            aria-expanded={outputsExpanded}
             className="group w-full px-4 py-3 flex items-center justify-between"
           >
-            <h2 className="text-base font-semibold text-foreground">Outputs</h2>
+            <h2 className="text-base font-semibold text-foreground">
+              {t("Outputs")}
+            </h2>
             <ChevronDownIcon
               className={`h-4 w-4 text-neutral-400 dark:text-neutral-500 ${
                 outputsExpanded ? "rotate-0" : "-rotate-90"
@@ -339,7 +353,9 @@ export function WorkflowNodeInspector({
                   />
                 ))
               ) : (
-                <div className="text-sm text-muted-foreground">No outputs</div>
+                <div className="text-sm text-muted-foreground">
+                  {t("No outputs")}
+                </div>
               )}
             </div>
           )}
@@ -350,9 +366,12 @@ export function WorkflowNodeInspector({
           <div className="border-b border-border">
             <button
               onClick={() => setErrorExpanded(!errorExpanded)}
+              aria-expanded={errorExpanded}
               className="group w-full px-4 py-3 flex items-center justify-between"
             >
-              <h2 className="text-base font-semibold text-foreground">Error</h2>
+              <h2 className="text-base font-semibold text-foreground">
+                {t("Error")}
+              </h2>
               <ChevronDownIcon
                 className={`h-4 w-4 text-neutral-400 dark:text-neutral-500 ${
                   errorExpanded ? "rotate-0" : "-rotate-90"

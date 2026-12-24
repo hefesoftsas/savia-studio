@@ -406,6 +406,328 @@ function literalCandidate(
   };
 }
 
+function namedImport(source: ts.SourceFile, module: string, name: string) {
+  const matches = source.statements.flatMap((statement) => {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      statement.moduleSpecifier.text !== module ||
+      statement.importClause?.isTypeOnly
+    )
+      return [];
+    const bindings = statement.importClause?.namedBindings;
+    return bindings && ts.isNamedImports(bindings)
+      ? bindings.elements.filter(
+          (item) =>
+            !item.isTypeOnly && !item.propertyName && item.name.text === name,
+        )
+      : [];
+  });
+  return matches.length === 1 ? matches[0].name : undefined;
+}
+
+function unshadowedImport(source: ts.SourceFile, imported: ts.Identifier) {
+  return !visit(source, (node) => {
+    if (
+      !ts.isVariableDeclaration(node) &&
+      !ts.isParameter(node) &&
+      !ts.isBindingElement(node) &&
+      !ts.isFunctionDeclaration(node) &&
+      !ts.isClassDeclaration(node) &&
+      !ts.isImportClause(node) &&
+      !ts.isImportSpecifier(node) &&
+      !ts.isNamespaceImport(node)
+    )
+      return false;
+    const name = node.name;
+    return (
+      !!name &&
+      ts.isIdentifier(name) &&
+      name.text === imported.text &&
+      name !== imported
+    );
+  }).length;
+}
+
+function identifierReferences(source: ts.Node, name: string) {
+  return visit(
+    source,
+    (item) =>
+      ts.isIdentifier(item) &&
+      item.text === name &&
+      !(
+        ts.isPropertyAccessExpression(item.parent) && item.parent.name === item
+      ) &&
+      !(ts.isJsxAttribute(item.parent) && item.parent.name === item),
+  );
+}
+
+function constDeclaration(source: ts.SourceFile, name: string) {
+  const matches = visit(
+    source,
+    (item) =>
+      ts.isVariableDeclaration(item) &&
+      ts.isIdentifier(item.name) &&
+      item.name.text === name,
+  ) as ts.VariableDeclaration[];
+  if (matches.length !== 1) return;
+  const declaration = matches[0];
+  const list = declaration.parent;
+  if (
+    !ts.isVariableDeclarationList(list) ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    !ts.isVariableStatement(list.parent) ||
+    list.parent.modifiers?.length
+  )
+    return;
+  return declaration;
+}
+
+function onlyReferences(
+  source: ts.SourceFile,
+  name: string,
+  ...allowed: ts.Node[]
+) {
+  const references = identifierReferences(source, name);
+  return (
+    references.length === allowed.length &&
+    allowed.every((node) => references.includes(node))
+  );
+}
+
+// Accept the localizer only in the exact, read-only memoization pattern used by
+// Tasks. Dynamic calls, spreads, aliases, reassignment and shadowing stay closed.
+function localizedConfigDeclaration(
+  source: ts.SourceFile,
+  declaration: ts.VariableDeclaration,
+) {
+  const memo = declaration.initializer;
+  const memoImport = namedImport(source, "react", "useMemo");
+  const localizeImport = namedImport(
+    source,
+    "@savia/plugin-ui",
+    "localizeWorkbenchConfig",
+  );
+  if (
+    !memoImport ||
+    !localizeImport ||
+    !memo ||
+    !ts.isCallExpression(memo) ||
+    !ts.isIdentifier(memo.expression) ||
+    memo.expression.text !== "useMemo" ||
+    memo.arguments.length !== 2 ||
+    memo.typeArguments?.length
+  )
+    return;
+  const [factory, dependencies] = memo.arguments;
+  if (
+    !ts.isArrowFunction(factory) ||
+    factory.parameters.length ||
+    factory.modifiers?.length ||
+    factory.typeParameters?.length ||
+    !ts.isCallExpression(factory.body) ||
+    !ts.isIdentifier(factory.body.expression) ||
+    factory.body.expression.text !== "localizeWorkbenchConfig" ||
+    factory.body.arguments.length !== 3 ||
+    factory.body.typeArguments?.length ||
+    !ts.isArrayLiteralExpression(dependencies) ||
+    dependencies.elements.length !== 1
+  )
+    return;
+  const [config, locale, messages] = factory.body.arguments;
+  if (
+    !ts.isIdentifier(config) ||
+    !ts.isIdentifier(locale) ||
+    !ts.isIdentifier(messages) ||
+    !ts.isIdentifier(dependencies.elements[0]) ||
+    dependencies.elements[0].text !== locale.text ||
+    !onlyReferences(source, "useMemo", memoImport, memo.expression) ||
+    !onlyReferences(
+      source,
+      "localizeWorkbenchConfig",
+      localizeImport,
+      factory.body.expression,
+    )
+  )
+    return;
+  const configDeclaration = constDeclaration(source, config.text);
+  const messagesDeclaration = constDeclaration(source, messages.text);
+  const localeDeclaration = constDeclaration(source, locale.text);
+  if (
+    !configDeclaration ||
+    !messagesDeclaration ||
+    !localeDeclaration ||
+    configDeclaration.parent.parent.parent !== source ||
+    messagesDeclaration.parent.parent.parent !== source ||
+    declaration.parent.parent.parent !==
+      localeDeclaration.parent.parent.parent ||
+    !onlyReferences(source, config.text, configDeclaration.name, config) ||
+    !onlyReferences(
+      source,
+      messages.text,
+      messagesDeclaration.name,
+      messages,
+    ) ||
+    !onlyReferences(
+      source,
+      locale.text,
+      localeDeclaration.name,
+      locale,
+      dependencies.elements[0],
+    )
+  )
+    return;
+  const localeValue = localeDeclaration.initializer;
+  if (
+    !localeValue ||
+    !ts.isBinaryExpression(localeValue) ||
+    localeValue.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken ||
+    !ts.isStringLiteral(localeValue.right) ||
+    localeValue.right.text !== "es" ||
+    !ts.isPropertyAccessExpression(localeValue.left) ||
+    localeValue.left.name.text !== "locale" ||
+    !ts.isPropertyAccessExpression(localeValue.left.expression) ||
+    localeValue.left.expression.name.text !== "i18n" ||
+    !ts.isIdentifier(localeValue.left.expression.expression) ||
+    localeValue.left.expression.expression.text !== "savia"
+  )
+    return;
+  const initializer = messagesDeclaration.initializer;
+  const catalog =
+    initializer &&
+    ts.isAsExpression(initializer) &&
+    initializer.type.getText(source) === "const"
+      ? initializer.expression
+      : initializer;
+  if (!catalog || !ts.isObjectLiteralExpression(catalog)) return;
+  const keys = new Set<string>();
+  for (const property of catalog.properties) {
+    if (
+      !ts.isPropertyAssignment(property) ||
+      !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ||
+      !ts.isArrayLiteralExpression(property.initializer) ||
+      property.initializer.elements.length !== 3 ||
+      !property.initializer.elements.every(ts.isStringLiteral) ||
+      keys.has(property.name.text)
+    )
+      return;
+    keys.add(property.name.text);
+  }
+  return configDeclaration;
+}
+
+function workbenchRendererBinding(
+  element: ts.JsxElement,
+  source: ts.SourceFile,
+  property: string,
+): ts.JsxExpression | undefined {
+  const children = element.children.filter(
+    (child) => !ts.isJsxText(child) || !!child.text.trim(),
+  );
+  if (children.length !== 1 || !ts.isJsxExpression(children[0])) return;
+  const child = children[0];
+  let access = child.expression;
+  if (access && ts.isCallExpression(access)) {
+    if (
+      !ts.isIdentifier(access.expression) ||
+      access.expression.text !== "t" ||
+      access.arguments.length !== 1 ||
+      access.typeArguments?.length
+    )
+      return;
+    const translator = constDeclaration(source, "t");
+    const hook = translator?.initializer;
+    const hookImport = namedImport(
+      source,
+      "./localization",
+      "useWorkbenchMessages",
+    );
+    let scope: ts.Node | undefined = element.parent;
+    while (scope && !ts.isFunctionDeclaration(scope)) {
+      if (ts.isFunctionLike(scope)) return;
+      scope = scope.parent;
+    }
+    if (
+      !translator ||
+      !hook ||
+      !ts.isCallExpression(hook) ||
+      !ts.isIdentifier(hook.expression) ||
+      hook.expression.text !== "useWorkbenchMessages" ||
+      hook.arguments.length !== 1 ||
+      hook.typeArguments?.length ||
+      !ts.isPropertyAccessExpression(hook.arguments[0]) ||
+      !ts.isIdentifier(hook.arguments[0].expression) ||
+      hook.arguments[0].expression.text !== "config" ||
+      hook.arguments[0].name.text !== "messages" ||
+      !hookImport ||
+      !onlyReferences(
+        source,
+        "useWorkbenchMessages",
+        hookImport,
+        hook.expression,
+      ) ||
+      !scope ||
+      !ts.isFunctionDeclaration(scope) ||
+      translator.parent.parent.parent !== scope.body ||
+      visit(
+        scope.body!,
+        (node) =>
+          (ts.isVariableDeclaration(node) ||
+            ts.isParameter(node) ||
+            ts.isBindingElement(node) ||
+            ts.isFunctionDeclaration(node)) &&
+          !!node.name &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === "config",
+      ).length ||
+      !scope.parameters.some(
+        (param) =>
+          ts.isObjectBindingPattern(param.name) &&
+          param.name.elements.some(
+            (item) =>
+              !item.propertyName &&
+              ts.isIdentifier(item.name) &&
+              item.name.text === "config",
+          ),
+      )
+    )
+      return;
+    access = access.arguments[0];
+  }
+  return access &&
+    ts.isPropertyAccessExpression(access) &&
+    ts.isIdentifier(access.expression) &&
+    access.expression.text === "config" &&
+    access.name.text === property
+    ? child
+    : undefined;
+}
+
+function workbenchButton(element: ts.JsxElement, source: ts.SourceFile) {
+  if (element.openingElement.tagName.getText(source) !== "PluginButton")
+    return false;
+  const imported = namedImport(source, "./button", "PluginButton");
+  if (!imported || !unshadowedImport(source, imported)) return false;
+  const attrs = element.openingElement.attributes.properties;
+  return (
+    attrs.every(
+      (attr) =>
+        ts.isJsxAttribute(attr) &&
+        attr.name.getText(source) !== visualAttribute,
+    ) &&
+    ["action", "type"].every((name) =>
+      attrs.some(
+        (attr) =>
+          ts.isJsxAttribute(attr) &&
+          attr.name.getText(source) === name &&
+          attr.initializer &&
+          ts.isStringLiteral(attr.initializer) &&
+          attr.initializer.text === (name === "action" ? "add" : "button"),
+      ),
+    )
+  );
+}
+
 // A retained graph can contain any plugin entry or auxiliary module. A shared
 // Workbench marker is safe only when exactly one imported Workbench is used.
 function workbenchCandidates(modules: Record<string, string>): Candidate[] {
@@ -486,25 +808,24 @@ function workbenchCandidates(modules: Record<string, string>): Candidate[] {
   )
     return [];
   const name = binding.expression.text;
-  const declarations = visit(
-    source,
-    (item) =>
-      ts.isVariableDeclaration(item) &&
-      ts.isIdentifier(item.name) &&
-      item.name.text === name,
-  ) as ts.VariableDeclaration[];
-  if (declarations.length !== 1) return [];
-  const declaration = declarations[0];
+  const boundDeclaration = constDeclaration(source, name);
   if (
-    !ts.isVariableDeclarationList(declaration.parent) ||
-    !(declaration.parent.flags & ts.NodeFlags.Const) ||
-    !ts.isVariableStatement(declaration.parent.parent) ||
+    !boundDeclaration ||
+    !onlyReferences(source, name, boundDeclaration.name, binding.expression)
+  )
+    return [];
+  const declaration =
+    boundDeclaration.initializer &&
+    ts.isObjectLiteralExpression(boundDeclaration.initializer)
+      ? boundDeclaration
+      : localizedConfigDeclaration(source, boundDeclaration);
+  if (
+    !declaration ||
     declaration.parent.parent.parent !== source ||
     !declaration.initializer ||
     !ts.isObjectLiteralExpression(declaration.initializer)
   )
     return [];
-  if (declaration.parent.parent.modifiers?.length) return [];
   const properties = declaration.initializer.properties;
   if (
     properties.some(
@@ -516,19 +837,6 @@ function workbenchCandidates(modules: Record<string, string>): Candidate[] {
     (prop as ts.PropertyAssignment).name.getText(source),
   );
   if (new Set(propertyNames).size !== propertyNames.length) return [];
-  const references = visit(
-    source,
-    (item) =>
-      ts.isIdentifier(item) &&
-      item.text === name &&
-      !(ts.isJsxAttribute(item.parent) && item.parent.name === item),
-  );
-  if (
-    references.length !== 2 ||
-    !references.includes(declaration.name) ||
-    !references.includes(binding.expression)
-  )
-    return [];
   const result: Candidate[] = [];
   for (const [property, tag] of [
     ["title", "h1"],
@@ -548,29 +856,13 @@ function workbenchCandidates(modules: Record<string, string>): Candidate[] {
     const text = prop.initializer.text;
     if (text.length > maxText) continue;
     const elements = visit(renderer, (item) => {
-      if (
-        !ts.isJsxElement(item) ||
-        !safeElement(item, renderer) ||
-        inRepeatedExpression(item)
-      )
-        return false;
-      if (item.openingElement.tagName.getText(renderer) !== tag) return false;
-      const children = item.children.filter(
-        (child) => !ts.isJsxText(child) || !!child.text.trim(),
-      );
-      if (children.length !== 1) return false;
-      const child = children[0];
-      if (
-        !ts.isJsxExpression(child) ||
-        !child.expression ||
-        !ts.isPropertyAccessExpression(child.expression)
-      )
-        return false;
-      const access = child.expression;
+      if (!ts.isJsxElement(item) || inRepeatedExpression(item)) return false;
+      const actualTag = item.openingElement.tagName.getText(renderer);
+      const native = actualTag === tag && safeElement(item, renderer);
+      const button = tag === "button" && workbenchButton(item, renderer);
       return (
-        ts.isIdentifier(access.expression) &&
-        access.expression.text === "config" &&
-        access.name.text === property
+        !!(native || button) &&
+        !!workbenchRendererBinding(item, renderer, property)
       );
     }) as ts.JsxElement[];
     if (elements.length !== 1) continue;
@@ -584,8 +876,10 @@ function workbenchCandidates(modules: Record<string, string>): Candidate[] {
       text,
       property,
       binding: (() => {
-        const child = elements[0].children.find((item) =>
-          ts.isJsxExpression(item),
+        const child = workbenchRendererBinding(
+          elements[0],
+          renderer,
+          property,
         )!;
         return { start: child.getStart(renderer), end: child.end };
       })(),

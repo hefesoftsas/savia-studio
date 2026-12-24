@@ -79,6 +79,9 @@ export function createChatDOM(document) {
     input.addEventListener("keydown", (event) => {
       if (
         event.key !== "Enter" ||
+        document.defaultView?.matchMedia?.(
+          "(max-width: 767px), (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px)",
+        ).matches ||
         event.shiftKey ||
         event.isComposing ||
         event.keyCode === 229

@@ -89,19 +89,21 @@ export function packPersonalPlugins(outputDir) {
 export function workspaceReleases() {
   const db = new DatabaseSync(":memory:");
   try {
-    for (const filename of [
-      "0124_workspace_module_releases.sql",
-      "0127_office_module_opt_in.sql",
-    ]) {
-      const sql = readFileSync(
-        new URL("../packages/db/migrations/" + filename, import.meta.url),
-        "utf8",
-      ).split("--> statement-breakpoint");
-      db.exec(sql[0]);
-      if (filename.startsWith("0127_")) db.exec(sql[2]);
-    }
+    const sql = readFileSync(
+      new URL(
+        "../packages/db/migrations/0133_personal_workspace_mobile_releases.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    )
+      .split("--> statement-breakpoint")
+      .find((statement) =>
+        statement.includes("CREATE VIEW workspace_module_release_v3("),
+      );
+    if (!sql) throw new Error("Missing workspace release snapshot");
+    db.exec(sql);
     return db
-      .prepare("SELECT * FROM personal_screen_defaults ORDER BY id")
+      .prepare("SELECT * FROM workspace_module_release_v3 ORDER BY id")
       .all();
   } finally {
     db.close();

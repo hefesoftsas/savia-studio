@@ -366,10 +366,17 @@ describe("tenant-admin user pages", () => {
     );
     await renderApp(appServices);
 
-    expect(await screen.findByLabelText("Tenant")).toHaveValue(101);
-    expect(screen.getByLabelText("Tenant")).toHaveAttribute("readonly");
+    expect(await screen.findByText(/North workspace/)).toBeVisible();
+    expect(screen.queryByDisplayValue("101")).toBeNull();
+    expect(screen.queryByLabelText("Tenant")).toBeNull();
+    expect(
+      screen.getByRole("combobox", { name: /Rol principal/ }),
+    ).toHaveTextContent("Solo lectura");
+    expect(
+      screen.queryByRole("button", { name: "Limpiar selección" }),
+    ).toBeNull();
     expect(screen.queryByLabelText("Administrador de plataforma")).toBeNull();
-    expect(screen.queryByLabelText("Tenant comercial")).toBeNull();
+    expect(screen.queryByLabelText("Espacio de trabajo")).toBeNull();
     const identityFields = screen.getAllByRole("textbox");
     fireEvent.change(identityFields[0], {
       target: { value: "Ari" },
@@ -384,12 +391,14 @@ describe("tenant-admin user pages", () => {
     await waitFor(() =>
       expect(identityFields[1]).toHaveAttribute("aria-invalid", "true"),
     );
+    expect(identityFields[1]).toHaveAccessibleDescription(/\S/);
     expect(appServices.dataProvider.create).not.toHaveBeenCalled();
 
     fireEvent.change(identityFields[1], { target: { value: "Rios" } });
     await waitFor(() =>
       expect(identityFields[1]).toHaveAttribute("aria-invalid", "false"),
     );
+    expect(identityFields[1]).not.toHaveAttribute("aria-describedby");
     const password = screen.getByLabelText("Contraseña temporal");
     const save = screen.getByRole("button", { name: "Guardar" });
     fireEvent.change(password, { target: { value: "too-short" } });
@@ -484,7 +493,9 @@ describe("tenant-admin user pages", () => {
           await screen.findByText("North workspace", { selector: "td span" }),
         ).toBeVisible();
       } else {
-        expect(await screen.findByText("Usuarios del tenant")).toBeVisible();
+        expect(
+          await screen.findByText("Usuarios del espacio de trabajo"),
+        ).toBeVisible();
       }
       expect(screen.queryByText(/#101/)).not.toBeInTheDocument();
     },
@@ -498,7 +509,11 @@ describe("tenant-admin user pages", () => {
     expect(
       await screen.findByText("Usuarios de North workspace"),
     ).toBeVisible();
-    expect(screen.queryByLabelText("Tenant comercial")).toBeNull();
+    const search = await screen.findByRole("textbox", {
+      name: "Buscar por usuario o correo…",
+    });
+    expect(search).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByLabelText("Espacio de trabajo")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Ver todos los usuarios" }),
     ).toBeNull();

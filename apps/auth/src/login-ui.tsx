@@ -258,8 +258,8 @@ function LoginContent({
     ? `Espacio de trabajo · ${tenantSlug}`
     : "Acceso a Savia";
   const workspaceSubtitle = tenantSlug
-    ? `Autentícate para ingresar a ${tenantSlug}.`
-    : "Autentícate para continuar con la autorización solicitada.";
+    ? `Usa tu cuenta para entrar en ${tenantSlug}.`
+    : "Usa tu cuenta de Savia para continuar.";
 
   return (
     <Shell screen="login" branding={branding}>
@@ -451,8 +451,7 @@ function LoginContent({
             <div className="oauth-heading oauth-heading-compact">
               <h2>Acceso de tu organización</h2>
               <p>
-                Ingresa tu correo de trabajo para encontrar la conexión de tu
-                organización.
+                Escribe tu correo de trabajo para entrar con tu organización.
               </p>
             </div>
             <form
@@ -507,7 +506,7 @@ function LoginContent({
               >
                 <path d="M4 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M2 21h20M9 21v-4h4v4M8 7h.01M14 7h.01M8 11h.01M14 11h.01" />
               </svg>
-              <span>Ingresar con SSO</span>
+              <span>Usar mi cuenta de trabajo</span>
               <svg
                 width="16"
                 height="16"
@@ -663,10 +662,10 @@ function EnrollmentContent({ branding }: { branding?: TenantBranding }) {
     <Shell screen="enroll" branding={branding}>
       <div className="oauth-heading">
         <p className="oauth-kicker">Protección de cuenta</p>
-        <h1 data-oauth-enrollment-heading>Configura tu segundo factor</h1>
+        <h1 data-oauth-enrollment-heading>Verificación en dos pasos</h1>
         <p data-oauth-enrollment-intro>
-          Las cuentas administradoras deben activar MFA antes de autorizar una
-          aplicación.
+          Para autorizar una aplicación con tu cuenta de administrador, confirma
+          tu contraseña y configura la verificación en dos pasos.
         </p>
       </div>
       <form
@@ -691,16 +690,13 @@ function EnrollmentContent({ branding }: { branding?: TenantBranding }) {
       </form>
       <section className="oauth-enrollment" data-oauth-enrollment hidden>
         <div data-oauth-enrollment-setup>
-          <p>Escanea este código QR con tu aplicación autenticadora:</p>
-          <img
-            className="oauth-totp-qr"
-            data-oauth-totp-qr
-            alt="Código QR para configurar MFA en Savia"
-            hidden
-          />
+          <div data-oauth-totp-qr />
           <details className="oauth-manual-setup">
             <summary>Configurar manualmente</summary>
-            <p>Agrega esta URI a tu aplicación autenticadora:</p>
+            <p>
+              Usa este enlace de configuración en tu aplicación de
+              autenticación.
+            </p>
             <code data-oauth-totp-uri />
           </details>
           <p>Guarda estos códigos de recuperación en un lugar seguro:</p>
@@ -729,7 +725,7 @@ function EnrollmentContent({ branding }: { branding?: TenantBranding }) {
             size="lg"
             data-oauth-enrollment-submit
           >
-            Activar MFA y continuar
+            Activar y continuar
           </Button>
         </form>
       </section>
@@ -811,19 +807,22 @@ export function renderOAuthSurface(
           <p role="status">{options.verification.notice}</p>
         )}
         <form
+          className="oauth-form"
           method="post"
           action={`/api/auth/${screen === "chatgpt-verification" ? "chatgpt" : "microsoft"}-email-verification/send`}
         >
           <input type="hidden" name="id" value={options?.verification?.id} />
-          <Label htmlFor="verification-email">Correo electrónico</Label>
-          <Input
-            id="verification-email"
-            name="email"
-            type="email"
-            defaultValue={options?.verification?.email}
-            autoComplete="email"
-            required
-          />
+          <div className="oauth-field">
+            <Label htmlFor="verification-email">Correo electrónico</Label>
+            <Input
+              id="verification-email"
+              name="email"
+              type="email"
+              defaultValue={options?.verification?.email}
+              autoComplete="email"
+              required
+            />
+          </div>
           <Button type="submit">Enviar enlace de verificación</Button>
         </form>
         <a className="oauth-action-link" href="/api/auth/login">

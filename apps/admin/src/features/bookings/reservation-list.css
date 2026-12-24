@@ -5,7 +5,7 @@
 /* The shared table already stacks below 48rem. A sidebar can leave less
    room than the eight columns require even on a larger display. */
 @media (width >= 48rem) {
-  @container reservations (width < 54rem) {
+  @container reservations (width < 72rem) {
     .reservation-list [data-stack-on-mobile],
     .reservation-list tbody {
       display: block;
@@ -37,5 +37,65 @@
       display: block;
       min-width: 0;
     }
+  }
+}
+
+/* Two labeled fields fit in a medium panel. Keep meeting actions on their
+   own line and use one field per row again inside a narrow split view. */
+@container reservations (34rem <= width < 72rem) {
+  .reservation-list tbody tr {
+    --field-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem 1.25rem;
+  }
+
+  .reservation-list tbody tr > td:has(.stacked-table-label) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 0.25rem;
+  }
+
+  .reservation-list tbody tr > td:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .reservation-list tbody tr > td:last-child .stacked-table-value:not(:empty) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    gap: 0.75rem;
+  }
+}
+
+@container reservations (46rem <= width < 58rem) {
+  .reservation-list tbody tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .reservation-list tbody tr > td:last-child {
+    grid-column: 2 / -1;
+  }
+}
+
+@container reservations (58rem <= width < 72rem) {
+  .reservation-list tbody tr {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* Reserve full words for status values. Only user-provided text like
+   customer email addresses should need to wrap within a word. */
+@container reservations (width >= 72rem) {
+  .reservation-list tbody td:nth-child(n + 5) {
+    overflow-wrap: normal;
+  }
+  .reservation-list tbody td:last-child {
+    width: 16rem;
+  }
+  .reservation-list tbody td:last-child button {
+    white-space: normal;
+    height: auto;
+    min-height: 2.75rem;
+    max-width: 100%;
   }
 }

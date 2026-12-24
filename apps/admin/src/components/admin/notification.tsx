@@ -141,7 +141,7 @@ export const Notification = (props: ToasterProps) => {
     return (
       <div
         role="alert"
-        className="fixed bottom-4 inset-x-4 z-50 mx-auto w-fit rounded-md border bg-popover p-3 text-popover-foreground shadow-md"
+        className="fixed bottom-4 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] inset-x-4 z-50 mx-auto w-fit rounded-md border bg-popover p-3 text-popover-foreground shadow-md"
       >
         {typeof message === "string"
           ? translate(message, notificationOptions?.messageArgs)

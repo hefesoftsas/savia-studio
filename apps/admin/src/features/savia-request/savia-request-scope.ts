@@ -90,7 +90,9 @@ export function resolveScope(input: {
 }
 
 export function scopeLabel(scope: string | undefined): string {
-  return scope ?? "Selecciona un tenant";
+  if (!scope) return "Elige un espacio de trabajo";
+  if (scope === "tenant:0") return "Savia Local";
+  return scope.replace(/^tenant:(\d+)$/, "Espacio $1");
 }
 
 export type TenantOption = { id: number; name: string; scope: string };
@@ -227,6 +229,7 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
   const tenantId = readSaviaRequestTenantId(requestSearch);
 
   let dedicatedTenantId: number | null = null;
+  let dedicatedTenantName: string | undefined;
   let isDedicated = false;
   let tenantIsPlatformAdmin = false;
   try {
@@ -235,6 +238,7 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
     isDedicated = current.isDedicated;
     dedicatedTenantId =
       current.isDedicated && current.kind === "commercial" ? current.id : null;
+    if (dedicatedTenantId != null) dedicatedTenantName = current.name;
     tenantIsPlatformAdmin = current.isPlatformAdmin;
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
   } catch (error) {
@@ -295,7 +299,12 @@ export function useSaviaRequestScope(): SaviaRequestScopeState {
 
   return {
     scope,
-    label: scope === "tenant:0" ? "Savia Local" : scopeLabel(scope),
+    label:
+      dedicatedTenantId != null &&
+      scope === scopeForTenantId(dedicatedTenantId) &&
+      dedicatedTenantName
+        ? dedicatedTenantName
+        : scopeLabel(scope),
     ready: scope !== undefined,
     isPlatformAdmin,
     canOverride,

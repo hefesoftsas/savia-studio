@@ -236,7 +236,7 @@ export default function ScreenAdministration({
       visible: objects.length > 0,
     },
     {
-      label: t("Historial del tenant"),
+      label: t("Historial del espacio de trabajo"),
       icon: History,
       view: "audit",
       primary: false,

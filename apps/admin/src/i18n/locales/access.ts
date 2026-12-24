@@ -112,22 +112,25 @@ export const accessMessages = {
     "Permissions changed elsewhere. Reload before saving.",
     "As permissões mudaram em outra sessão. Recarregue antes de salvar.",
   ],
-  "Tenant roles": ["Roles del tenant", "Tenant roles", "Papéis do tenant"],
-  "Select roles created in Roles and permissions for this tenant. They add access to the base role.":
-    [
-      "Selecciona los roles creados en Roles y permisos para este tenant. Suman permisos al rol base.",
-      "Select roles created in Roles and permissions for this tenant. They add access to the base role.",
-      "Selecione os papéis criados em Papéis e permissões para este tenant. Eles adicionam acesso ao papel base.",
-    ],
-  "Select a tenant to see its roles.": [
-    "Selecciona un tenant para ver sus roles.",
-    "Select a tenant to see its roles.",
-    "Selecione um tenant para ver seus papéis.",
+  "Additional roles": [
+    "Roles adicionales",
+    "Additional roles",
+    "Funções adicionais",
+  ],
+  "Choose other roles only if this person needs more access.": [
+    "Elige otros roles solo si la persona necesita más permisos.",
+    "Choose other roles only if this person needs more access.",
+    "Escolha outras funções apenas se esta pessoa precisar de mais acesso.",
+  ],
+  "Select a workspace to see its roles.": [
+    "Selecciona un espacio de trabajo para ver sus roles.",
+    "Select a workspace to see its roles.",
+    "Selecione um espaço de trabalho para ver suas funções.",
   ],
   "Unable to load tenant roles.": [
-    "No se pudieron cargar los roles del tenant.",
-    "Unable to load tenant roles.",
-    "Não foi possível carregar os papéis do tenant.",
+    "No se pudieron cargar los roles del espacio de trabajo.",
+    "Unable to load workspace roles.",
+    "Não foi possível carregar as funções do espaço de trabalho.",
   ],
   "Some selected roles are no longer available and were removed.": [
     "Algunos roles seleccionados dejaron de estar disponibles y se quitaron de la selección.",
@@ -150,12 +153,11 @@ export const accessMessages = {
       "You can assign up to %{count} custom roles per user. Deselect a role to choose another.",
       "Você pode atribuir até %{count} papéis personalizados por usuário. Desmarque um papel para escolher outro.",
     ],
-  "No enabled custom roles in this tenant. Roles from other tenants are not available here.":
-    [
-      "Este tenant no tiene roles personalizados activos. Los roles de otros tenants no están disponibles aquí.",
-      "No enabled custom roles in this tenant. Roles from other tenants are not available here.",
-      "Este tenant não tem papéis personalizados ativos. Papéis de outros tenants não estão disponíveis aqui.",
-    ],
+  "No additional roles are available in this workspace.": [
+    "No hay roles adicionales en este espacio de trabajo.",
+    "No additional roles are available in this workspace.",
+    "Não há funções adicionais neste espaço de trabalho.",
+  ],
   "The policy or membership changed. Reload before saving.": [
     "Los permisos o la membresía cambiaron. Recarga la página antes de guardar.",
     "The policy or membership changed. Reload before saving.",
@@ -235,6 +237,11 @@ export const accessMessages = {
     ],
   User: ["Usuario", "User", "Usuário"],
   "Search members": ["Buscar miembros", "Search members", "Buscar membros"],
+  "No members are available in this workspace yet.": [
+    "Todavía no hay miembros disponibles en este espacio.",
+    "No members are available in this workspace yet.",
+    "Ainda não há membros disponíveis neste espaço.",
+  ],
   "No members match your search.": [
     "No hay miembros que coincidan con tu búsqueda.",
     "No members match your search.",

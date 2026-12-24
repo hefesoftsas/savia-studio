@@ -1759,6 +1759,14 @@ it("reopens a favorite from quick access and adjusts the split panel by keyboard
   });
   fireEvent.keyDown(divider, { key: "ArrowRight" });
   expect(divider).toHaveAttribute("aria-valuenow", "36");
+  fireEvent.keyDown(divider, { key: "End" });
+  expect(divider).toHaveAttribute("aria-valuenow", "70");
+  fireEvent.keyDown(divider, { key: "Home" });
+  expect(divider).toHaveAttribute("aria-valuenow", "25");
+  fireEvent.keyDown(divider, { key: "Enter" });
+  expect(divider).toHaveAttribute("aria-valuenow", "33");
+  fireEvent.keyDown(divider, { key: "ArrowLeft" });
+  expect(divider).toHaveAttribute("aria-valuenow", "30");
   fireEvent.doubleClick(divider);
   expect(divider).toHaveAttribute("aria-valuenow", "33");
 });

@@ -134,7 +134,7 @@ test("publishes independently built screen modules only with the operator-approv
     const manifest = JSON.parse(
       readFileSync(join(release, "manifest.json"), "utf8"),
     );
-    assert.equal(manifest.version, "2.0.0");
+    assert.equal(manifest.version, "2.1.0");
     assert.ok(manifest.assets.some((file) => file.name === "screen.js"));
     for (const asset of manifest.assets)
       assert.equal(

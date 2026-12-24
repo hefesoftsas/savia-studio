@@ -2,8 +2,23 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatQuestionForm, chatQuestions } from "@savia/plugin-ui/chat";
+import { PluginLocaleProvider } from "@savia/studio-shared/plugin-locale-react";
 
 afterEach(cleanup);
+it("localizes question controls while preserving the supplied prompts", () => {
+  render(
+    <PluginLocaleProvider locale="en">
+      <ChatQuestionForm questions={["What date?"]} onDraft={vi.fn()} />
+    </PluginLocaleProvider>,
+  );
+  expect(
+    screen.getByRole("button", { name: /Answer question ·/ }),
+  ).toBeTruthy();
+  expect(
+    document.querySelector("textarea")?.closest("label")?.textContent,
+  ).toContain("What date?");
+  expect(screen.getByText("Add to message")).toBeTruthy();
+});
 it("groups numbered follow-ups and ignores quotations and code", () => {
   expect(
     chatQuestions(

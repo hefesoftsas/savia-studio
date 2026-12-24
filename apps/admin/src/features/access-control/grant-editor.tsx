@@ -254,7 +254,6 @@ export function PredicateEditor({
               <Button
                 type="button"
                 variant="ghost"
-                className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                 onClick={() => {
                   const children = (
                     "and" in value ? value.and : value.or
@@ -269,16 +268,13 @@ export function PredicateEditor({
                 }}
               >
                 <Trash2 aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">
-                  {t("Remove condition")}
-                </span>
+                <span>{t("Remove condition")}</span>
               </Button>
             </div>
           ))}
           <Button
             type="button"
             variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             onClick={() =>
               onChange(
                 "and" in value
@@ -288,7 +284,7 @@ export function PredicateEditor({
             }
           >
             <Plus aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{t("Add condition")}</span>
+            <span>{t("Add condition")}</span>
           </Button>
         </div>
       )}

@@ -39,14 +39,11 @@ export function CancelButton({
       type="button"
       variant="ghost"
       onClick={() => navigate(-1)}
-      className={cn(
-        "cursor-pointer max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0",
-        className,
-      )}
+      className={cn("cursor-pointer", className)}
       {...props}
     >
       <CircleX aria-hidden="true" />
-      <span className="sr-only sm:not-sr-only">
+      <span>
         <Translate i18nKey="ra.action.cancel">Cancel</Translate>
       </span>
     </Button>

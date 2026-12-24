@@ -383,7 +383,6 @@ function AuditView({
       </p>
       <Button
         variant="outline"
-        className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
         disabled={query.isFetching}
         onClick={() => {
           if (rejectedCursor) return refresh();
@@ -394,9 +393,7 @@ function AuditView({
         }}
       >
         <RotateCcw aria-hidden="true" />
-        <span className="sr-only sm:not-sr-only">
-          {t(rejectedCursor ? "Show first page" : "Retry history")}
-        </span>
+        <span>{t(rejectedCursor ? "Show first page" : "Retry history")}</span>
       </Button>
     </div>
   ) : null;
@@ -709,14 +706,11 @@ function AuditView({
                       {!missingDetail && (
                         <Button
                           variant="outline"
-                          className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                           disabled={detail.isFetching}
                           onClick={() => void detail.refetch()}
                         >
                           <RotateCcw aria-hidden="true" />
-                          <span className="sr-only sm:not-sr-only">
-                            {t("Retry details")}
-                          </span>
+                          <span>{t("Retry details")}</span>
                         </Button>
                       )}
                     </div>

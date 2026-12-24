@@ -64,7 +64,10 @@ export const TextInput = (props: TextInputProps) => {
           />
         </FormLabel>
       )}
-      <FormControl>
+      <FormControl
+        hasDescription={Boolean(helperText)}
+        aria-label={label === false ? rest.placeholder : undefined}
+      >
         {multiline ? (
           <Textarea {...rest} {...field} className={inputClassName} />
         ) : (

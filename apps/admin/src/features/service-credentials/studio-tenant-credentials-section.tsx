@@ -1,6 +1,7 @@
 import { OfficeSettingsPanel } from "@/features/office-settings/office-settings-panel";
 import { officeSuiteMessages } from "@/features/office-suite/messages";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
+import { useWorkspaceViewport } from "@/hooks/use-workspace-viewport";
 import { useMessages, useAppLocale, intlLocale } from "@/i18n/core";
 import { settingsMessages } from "@/i18n/locales/settings";
 import { automationMessages } from "@/i18n/locales/automation";
@@ -64,6 +65,102 @@ type IntegrationSummary = {
   hasSecret?: boolean;
   created_at?: string;
 };
+
+function CredentialNavigation({
+  value,
+  onChange,
+  workspaceAvailable = false,
+  pending = 0,
+}: {
+  value: string;
+  onChange: (tab: string) => void;
+  workspaceAvailable?: boolean;
+  pending?: number;
+}) {
+  const compact = useWorkspaceViewport() !== "desktop";
+  const t = useMessages(settingsMessages);
+  const officeT = useMessages(officeSuiteMessages);
+  const emailT = useMessages(tenantEmailMessages);
+  const ssoT = useMessages(tenantSSOMessages);
+  const socialT = useMessages(tenantSocialMessages);
+  const registrationT = useMessages(tenantRegistrationMessages);
+  const pagesSearchT = useMessages(tenantPagesSearchMessages);
+  const sections = [
+    {
+      id: "global",
+      label: t("Services"),
+      tooltip: t("Service credentials, grouped by platform or workspace."),
+    },
+    {
+      id: "integrations",
+      label: t("Integraciones"),
+      tooltip: t(
+        "Cada OpenAPI externa guarda su URL y credencial por separado.",
+      ),
+      count: pending,
+    },
+    {
+      id: "sources",
+      label: t("Fuentes"),
+      tooltip: t("Los tokens JSON:API se configuran en cada fuente de datos."),
+      hidden: !workspaceAvailable,
+    },
+    { id: "email", label: emailT("Tenant email delivery") },
+    {
+      id: "office",
+      label: officeT("Office suite"),
+      hidden: !workspaceAvailable,
+    },
+    {
+      id: "pages-search",
+      label: pagesSearchT("Page search"),
+      tooltip: pagesSearchT("Page search settings description"),
+      hidden: !workspaceAvailable,
+    },
+    { id: "sso", label: ssoT("Tenant SAML SSO") },
+    { id: "social", label: socialT("Social sign-in") },
+    { id: "registration", label: registrationT("User registration") },
+  ].filter((item) => !item.hidden);
+
+  return (
+    <>
+      {compact && (
+        <label className="grid min-w-0 gap-2 text-sm font-medium">
+          {t("Sección")}
+          <select
+            className="w-full rounded-lg border border-input bg-background px-3 text-foreground"
+            value={value}
+            onChange={(event) => onChange(event.currentTarget.value)}
+            disabled={!workspaceAvailable}
+          >
+            {sections.map(({ id, label, count }) => (
+              <option key={id} value={id}>
+                {count ? `${label} (${count})` : label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <TabsList className={compact ? "hidden" : "credentials-tabs-list"}>
+        {sections.map(({ id, label, tooltip, count }) => (
+          <CredentialTab
+            key={id}
+            value={id}
+            tooltip={tooltip ?? label}
+            disabled={!workspaceAvailable && id !== "global"}
+          >
+            {label}
+            {count ? (
+              <Badge className="ml-1.5" variant="secondary">
+                {count}
+              </Badge>
+            ) : null}
+          </CredentialTab>
+        ))}
+      </TabsList>
+    </>
+  );
+}
 
 function CredentialTab({
   value,
@@ -181,12 +278,6 @@ export function StudioTenantCredentialsSection({
 }) {
   const t = useMessages(settingsMessages);
   const workspaceT = useMessages(automationMessages);
-  const officeT = useMessages(officeSuiteMessages);
-  const emailT = useMessages(tenantEmailMessages);
-  const ssoT = useMessages(tenantSSOMessages);
-  const socialT = useMessages(tenantSocialMessages);
-  const registrationT = useMessages(tenantRegistrationMessages);
-  const pagesSearchT = useMessages(tenantPagesSearchMessages);
   const signInT = useMessages(tenantSignInMessages);
   const platformConsole = usePlatformConsole();
   const locale = intlLocale(useAppLocale());
@@ -322,43 +413,7 @@ export function StudioTenantCredentialsSection({
         onValueChange={selectTab}
         className="credentials-tabs"
       >
-        <TabsList className="credentials-tabs-list">
-          <CredentialTab
-            value="global"
-            tooltip={t(
-              "Service credentials, grouped by platform or workspace.",
-            )}
-          >
-            {t("Services")}
-          </CredentialTab>
-          <CredentialTab value="integrations" tooltip="" disabled>
-            {t("Integraciones")}
-          </CredentialTab>
-          <CredentialTab
-            value="email"
-            tooltip={emailT("Tenant email delivery")}
-            disabled
-          >
-            {emailT("Tenant email delivery")}
-          </CredentialTab>
-          <CredentialTab value="sso" tooltip={ssoT("Tenant SAML SSO")} disabled>
-            {ssoT("Tenant SAML SSO")}
-          </CredentialTab>
-          <CredentialTab
-            value="social"
-            tooltip={socialT("Social sign-in")}
-            disabled
-          >
-            {socialT("Social sign-in")}
-          </CredentialTab>
-          <CredentialTab
-            value="registration"
-            tooltip={registrationT("User registration")}
-            disabled
-          >
-            {registrationT("User registration")}
-          </CredentialTab>
-        </TabsList>
+        <CredentialNavigation value="global" onChange={selectTab} />
         <TabsContent value="global" className="credentials-tabs-panel">
           <GlobalCredentialsPanel
             globalCredentials={globalCredentials}
@@ -419,47 +474,7 @@ export function StudioTenantCredentialsSection({
           onValueChange={selectTab}
           className="credentials-tabs"
         >
-          <TabsList className="credentials-tabs-list">
-            <CredentialTab
-              value="global"
-              tooltip={t(
-                "Service credentials, grouped by platform or workspace.",
-              )}
-            >
-              {t("Services")}
-            </CredentialTab>
-            <CredentialTab value="integrations" tooltip="" disabled>
-              {t("Integraciones")}
-            </CredentialTab>
-            <CredentialTab
-              value="email"
-              tooltip={emailT("Tenant email delivery")}
-              disabled
-            >
-              {emailT("Tenant email delivery")}
-            </CredentialTab>
-            <CredentialTab
-              value="sso"
-              tooltip={ssoT("Tenant SAML SSO")}
-              disabled
-            >
-              {ssoT("Tenant SAML SSO")}
-            </CredentialTab>
-            <CredentialTab
-              value="social"
-              tooltip={socialT("Social sign-in")}
-              disabled
-            >
-              {socialT("Social sign-in")}
-            </CredentialTab>
-            <CredentialTab
-              value="registration"
-              tooltip={registrationT("User registration")}
-              disabled
-            >
-              {registrationT("User registration")}
-            </CredentialTab>
-          </TabsList>
+          <CredentialNavigation value="global" onChange={selectTab} />
           <TabsContent value="global" className="credentials-tabs-panel">
             <GlobalCredentialsPanel
               globalCredentials={globalCredentials}
@@ -627,7 +642,6 @@ export function StudioTenantCredentialsSection({
         <div className="credentials-entry-actions">
           <Button
             variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             onClick={() =>
               navigate(
                 studioHref({
@@ -639,9 +653,7 @@ export function StudioTenantCredentialsSection({
               )
             }
           >
-            <span className="sr-only sm:not-sr-only">
-              {t("Administrar integraciones")}
-            </span>
+            <span>{t("Administrar integraciones")}</span>
             <ArrowUpRight size={15} aria-hidden="true" />
           </Button>
         </div>
@@ -666,7 +678,6 @@ export function StudioTenantCredentialsSection({
         <div className="credentials-entry-actions">
           <Button
             variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             onClick={() =>
               navigate(
                 studioHref({
@@ -677,9 +688,7 @@ export function StudioTenantCredentialsSection({
               )
             }
           >
-            <span className="sr-only sm:not-sr-only">
-              {t("Administrar fuentes de datos")}
-            </span>
+            <span>{t("Administrar fuentes de datos")}</span>
             <ArrowUpRight size={15} aria-hidden="true" />
           </Button>
         </div>
@@ -713,64 +722,12 @@ export function StudioTenantCredentialsSection({
         onValueChange={selectTab}
         className="credentials-tabs"
       >
-        <TabsList className="credentials-tabs-list">
-          <CredentialTab
-            value="global"
-            tooltip={t(
-              "Service credentials, grouped by platform or workspace.",
-            )}
-          >
-            {t("Services")}
-          </CredentialTab>
-          <CredentialTab
-            value="integrations"
-            tooltip={t(
-              "Cada OpenAPI externa guarda su URL y credencial por separado.",
-            )}
-          >
-            {t("Integraciones")}
-            {pendingIntegrations.length > 0 ? (
-              <Badge className="ml-1.5" variant="secondary">
-                {pendingIntegrations.length}
-              </Badge>
-            ) : null}
-          </CredentialTab>
-          <CredentialTab
-            value="sources"
-            tooltip={t(
-              "Los tokens JSON:API se configuran en cada fuente de datos.",
-            )}
-          >
-            {t("Fuentes")}
-          </CredentialTab>
-          <CredentialTab
-            value="email"
-            tooltip={emailT("Tenant email delivery")}
-          >
-            {emailT("Tenant email delivery")}
-          </CredentialTab>
-          <CredentialTab value="office" tooltip={officeT("Office suite")}>
-            {officeT("Office suite")}
-          </CredentialTab>
-          <CredentialTab
-            value="pages-search"
-            tooltip={pagesSearchT("Page search settings description")}
-          >
-            {pagesSearchT("Page search")}
-          </CredentialTab>
-          <CredentialTab value="sso" tooltip={ssoT("Tenant SAML SSO")}>
-            {ssoT("Tenant SAML SSO")}
-          </CredentialTab>
-          <CredentialTab value="social" tooltip={socialT("Social sign-in")}>
-            {socialT("Social sign-in")}
-          </CredentialTab>
-          <CredentialTab
-            value="registration"
-            tooltip={registrationT("User registration")}
-          >
-            {registrationT("User registration")}
-          </CredentialTab>
-        </TabsList>
+        <CredentialNavigation
+          value={activeTab}
+          onChange={selectTab}
+          workspaceAvailable
+          pending={pendingIntegrations.length}
+        />
 
         <TabsContent value="global" className="credentials-tabs-panel">
           <GlobalCredentialsPanel

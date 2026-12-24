@@ -1014,7 +1014,7 @@ export function SaviaRequestWorkspace() {
             />
           </div>
           <RemoteChangesNotice {...remote} />
-          <header className="py-2">
+          <header className="@container/flow-tools py-2">
             <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
               <Folder className="size-3.5" aria-hidden />
               <input
@@ -1062,7 +1062,7 @@ export function SaviaRequestWorkspace() {
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-              <div className="flex min-w-0 flex-1 items-center gap-1 max-sm:basis-full">
+              <div className="flex min-w-0 flex-1 items-center gap-1 @max-[46rem]/flow-tools:basis-full">
                 <h1 className="sr-only">{flow.name}</h1>
                 <div
                   className="group relative -ml-1 min-w-0"
@@ -1075,7 +1075,7 @@ export function SaviaRequestWorkspace() {
                   <ActionTip label="Editar nombre del flow">
                     <input
                       placeholder="Nombre del flow"
-                      className="min-w-0 w-full truncate rounded-md border border-transparent! bg-transparent pl-1 pr-7 py-0.5 text-xl font-semibold tracking-tight hover:border-border! focus:border-ring! focus:outline-none sm:text-2xl"
+                      className="min-w-0 w-full truncate rounded-md border border-transparent! bg-transparent pl-1 pr-7 py-0.5 @max-[67rem]/flow-tools:min-h-11 pointer-coarse:min-h-11 text-xl font-semibold tracking-tight hover:border-border! focus:border-ring! focus:outline-none sm:text-2xl"
                       aria-label="Nombre del flow"
                       disabled={working}
                       onChange={(event) =>
@@ -1090,7 +1090,7 @@ export function SaviaRequestWorkspace() {
                   />
                 </div>
                 <ActionTip label="Cambiar de flow">
-                  <div className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-md hover:bg-muted focus-within:ring-2 focus-within:ring-ring">
+                  <div className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-md hover:bg-muted focus-within:ring-2 focus-within:ring-ring @max-[67rem]/flow-tools:size-11 pointer-coarse:size-11">
                     <ChevronDown className="size-4" aria-hidden />{" "}
                     <label
                       className="sr-only"
@@ -1114,7 +1114,7 @@ export function SaviaRequestWorkspace() {
                   </div>
                 </ActionTip>
               </div>
-              <div className="flex flex-wrap items-center gap-1 max-sm:w-full [&_button]:pointer-coarse:min-h-11">
+              <div className="flex flex-wrap items-center gap-1 @max-[46rem]/flow-tools:w-full [&_button]:pointer-coarse:min-h-11">
                 <div className="mr-auto flex items-center sm:mr-2 sm:border-r sm:pr-2">
                   <ActionTip
                     label={
@@ -1514,7 +1514,7 @@ export function SaviaRequestWorkspace() {
                 hidden={tab === "integrations"}
                 className="group/assistant text-sm open:pb-3 open:border-b"
               >
-                <summary className="flex w-fit cursor-pointer items-center gap-2 font-medium text-primary">
+                <summary className="flex w-fit cursor-pointer items-center gap-2 font-medium text-primary min-h-11">
                   <Sparkles className="size-4" /> Asistente IA{" "}
                   <ChevronDown className="size-3.5 group-open/assistant:rotate-180" />
                 </summary>
@@ -1985,7 +1985,7 @@ export function SaviaRequestWorkspace() {
                 />
               ) : null}
               {(tab !== "integrations" || privateMode || autosave) && (
-                <div className="flex flex-wrap border-t pt-3 gap-x-6 gap-y-2 text-xs text-muted-foreground max-sm:[&_label]:min-h-9">
+                <div className="flex flex-wrap border-t pt-3 gap-x-6 gap-y-2 text-xs text-muted-foreground max-md:[&_label]:min-h-11">
                   <label className="flex cursor-pointer items-center gap-2">
                     <input
                       className="size-4 shrink-0 accent-primary"
@@ -2089,11 +2089,11 @@ function StepsEditor({
   };
   return (
     <SplitPanel initial={33} collapsible="secuencia">
-      <aside className="min-h-0 min-w-0 lg:pr-2">
+      <aside className="min-h-0 min-w-0 @min-[52rem]/panels:pr-2">
         <div className="flex items-center justify-between gap-2">
           <select
             aria-label="Paso activo"
-            className="h-10 min-w-0 flex-1 truncate rounded-md border bg-muted/30 px-2 text-sm font-medium lg:hidden"
+            className="h-10 min-w-0 flex-1 truncate rounded-md border bg-muted/30 px-2 text-sm font-medium @min-[52rem]/panels:hidden"
             value={selectedIndex}
             onChange={(e) => onSelectStep(Number(e.target.value))}
           >
@@ -2103,7 +2103,7 @@ function StepsEditor({
               </option>
             ))}
           </select>
-          <div className="hidden lg:block">
+          <div className="hidden @min-[52rem]/panels:block">
             <h2 className="text-sm font-semibold">Secuencia</h2>
             <p className="mt-1 text-xs text-muted-foreground">
               {flow.steps.length === 1
@@ -2122,7 +2122,7 @@ function StepsEditor({
             <Plus />
           </Button>
         </div>
-        <div className="mt-3 hidden space-y-1.5 lg:block">
+        <div className="mt-3 hidden space-y-1.5 @min-[52rem]/panels:block">
           {flow.steps.map((candidate, index) => (
             <Button
               className="h-auto w-full justify-start border-l-2 border-transparent! py-3 text-left aria-current:border-primary!"
@@ -2152,7 +2152,7 @@ function StepsEditor({
         </div>
       </aside>
       <div className="@container/request min-w-0">
-        <div className="mb-3 grid grid-cols-2 gap-2 rounded-md bg-muted/40 p-2 @min-[30rem]/request:grid-cols-[7rem_minmax(0,1fr)_8rem]">
+        <div className="mb-3 grid grid-cols-2 gap-2 rounded-md bg-muted/40 p-2 @min-[38rem]/request:grid-cols-[7rem_minmax(0,1fr)_8rem]">
           <label className="grid gap-1.5 text-sm font-medium">
             Método
             <select
@@ -2176,7 +2176,7 @@ function StepsEditor({
               )}
             </select>
           </label>
-          <label className="col-span-2 row-start-2 min-w-0 [&_input]:font-mono [&_input]:text-sm @min-[30rem]/request:col-span-1 @min-[30rem]/request:row-start-auto grid gap-1.5 text-sm font-medium">
+          <label className="col-span-2 row-start-2 min-w-0 [&_input]:font-mono [&_input]:text-sm @min-[38rem]/request:col-span-1 @min-[38rem]/request:row-start-auto grid gap-1.5 text-sm font-medium">
             Endpoint
             <VariableInput
               aria-label="Endpoint"
@@ -2285,8 +2285,8 @@ function StepsEditor({
             }}
           />
         </div>
-        <details className="mt-3 rounded-md border p-2 text-sm">
-          <summary className="cursor-pointer font-medium">
+        <details className="mt-3 rounded-md border px-3 text-sm open:pb-3">
+          <summary className="min-h-11 cursor-pointer py-3 font-medium">
             Editor visual de parámetros, cabeceras y cuerpo
           </summary>
           <VisualEditor
@@ -2897,12 +2897,16 @@ function RunPanel({
           La entrada es temporal. Usa Guardar para conservarla en el flow.
         </p>
       </section>
-      <section className={activeRun ? "min-w-0 max-lg:order-first" : "min-w-0"}>
+      <section
+        className={
+          activeRun ? "min-w-0 @max-[52rem]/panels:order-first" : "min-w-0"
+        }
+      >
         <div className="flex flex-wrap items-center justify-between gap-1">
           <h2 className="text-base font-semibold">Resultado de la ejecución</h2>
           {activeRun && (
             <Button
-              className="lg:hidden"
+              className="@min-[52rem]/panels:hidden"
               type="button"
               size="sm"
               variant="ghost"

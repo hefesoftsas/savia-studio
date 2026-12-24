@@ -1,5 +1,15 @@
-import type { ComponentProps } from "react";
-import Markdown from "react-markdown";
+import { createContext, useContext, type ComponentProps } from "react";
+import {
+  Table,
+  TableHeader,
+  TableRow,
+  TableHead,
+  TableBody,
+  TableCell,
+} from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { useAppLocale, useMessages, intlLocale } from "@/i18n/core";
+import Markdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { BarChart3, Table as TableIcon, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -149,31 +159,107 @@ export function presentationFrom(value: unknown): AssistantPresentation | null {
   return null;
 }
 
-function formatCell(value: string | number | null): string {
+const presentationMessages = {
+  row: ["1 fila", "1 row", "1 linha"],
+  rows: ["%{count} filas", "%{count} rows", "%{count} linhas"],
+  bar: ["Gráfico de barras", "Bar chart", "Gráfico de barras"],
+  line: ["Tendencia", "Trend", "Tendência"],
+} as const;
+
+function formatCell(
+  value: string | number | null,
+  numbers: Intl.NumberFormat,
+): string {
   return value === null
     ? "—"
     : typeof value === "number"
-      ? new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(
-          value,
-        )
+      ? numbers.format(value)
       : value;
+}
+
+type MarkdownElement = NonNullable<ExtraProps["node"]>;
+const MarkdownLabels = createContext<ReadonlyMap<
+  MarkdownElement,
+  string
+> | null>(null);
+
+function elements(parent: MarkdownElement | undefined, tag: string) {
+  return (
+    parent?.children.filter(
+      (node): node is MarkdownElement =>
+        node.type === "element" && node.tagName === tag,
+    ) ?? []
+  );
+}
+
+function headerText(element: MarkdownElement): string {
+  return element.children
+    .map((child) =>
+      child.type === "text"
+        ? child.value
+        : child.type === "element"
+          ? headerText(child)
+          : "",
+    )
+    .join("");
+}
+
+// React Markdown passes the corresponding source node to every cell. Keep
+// rich content in the cell and repeat only the plain text of its column name.
+function markdownLabels(table: MarkdownElement) {
+  const [head] = elements(table, "thead");
+  const [row] = elements(head, "tr");
+  const columns = elements(row, "th").map((th) => headerText(th).trim());
+  const labels = new Map<MarkdownElement, string>();
+  for (const body of elements(table, "tbody")) {
+    for (const record of elements(body, "tr")) {
+      elements(record, "td").forEach((cell, index) => {
+        if (columns[index]) labels.set(cell, columns[index]);
+      });
+    }
+  }
+  return labels;
 }
 
 function MarkdownTable({
   className,
-  node: _node,
+  node,
   ...props
-}: ComponentProps<"table"> & { node?: unknown }) {
+}: ComponentProps<"table"> & ExtraProps) {
+  const mobile = useIsMobile();
   return (
-    <div className="my-3.5 w-full overflow-x-auto rounded-xl border border-border/70 bg-card/40 shadow-2xs">
-      <table
-        className={cn(
-          "w-full min-w-max border-collapse text-left text-sm",
-          className,
-        )}
-        {...props}
-      />
+    <div className="my-3.5 w-full min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card/40 shadow-2xs">
+      <MarkdownLabels.Provider
+        value={mobile && node ? markdownLabels(node) : null}
+      >
+        <Table
+          stackOnMobile={mobile}
+          data-label-first-column={mobile || undefined}
+          className={cn(
+            "border-collapse text-left",
+            !mobile && "min-w-max",
+            className,
+          )}
+          {...props}
+        />
+      </MarkdownLabels.Provider>
     </div>
+  );
+}
+
+function MarkdownCell({ children, node }: ComponentProps<"td"> & ExtraProps) {
+  const labels = useContext(MarkdownLabels);
+  return (
+    <TableCell
+      className={
+        labels
+          ? "text-foreground/90"
+          : "border-b border-border/40 px-3.5 py-2 align-middle text-sm whitespace-normal text-foreground/90 last:border-b-0"
+      }
+      mobileLabel={node && labels?.get(node)}
+    >
+      {children}
+    </TableCell>
   );
 }
 
@@ -182,7 +268,9 @@ export function AssistantMarkdown({ text }: { text: string }) {
     <Markdown
       remarkPlugins={[remarkGfm]}
       components={{
-        p: ({ children }) => <p className="mb-2.5 leading-relaxed last:mb-0">{children}</p>,
+        p: ({ children }) => (
+          <p className="mb-2.5 leading-relaxed last:mb-0">{children}</p>
+        ),
         strong: ({ children }) => (
           <strong className="font-semibold text-foreground">{children}</strong>
         ),
@@ -203,6 +291,10 @@ export function AssistantMarkdown({ text }: { text: string }) {
           </a>
         ),
         table: MarkdownTable,
+        tr: ({ children }) => (
+          <TableRow className="border-0">{children}</TableRow>
+        ),
+        tbody: ({ children }) => <TableBody>{children}</TableBody>,
         thead: ({ children }) => (
           <thead className="border-b border-border/80 bg-muted/60 text-xs font-semibold uppercase tracking-wider text-foreground">
             {children}
@@ -213,11 +305,7 @@ export function AssistantMarkdown({ text }: { text: string }) {
             {children}
           </th>
         ),
-        td: ({ children }) => (
-          <td className="border-b border-border/40 px-3.5 py-2 align-middle text-sm text-foreground/90 last:border-b-0">
-            {children}
-          </td>
-        ),
+        td: MarkdownCell,
         code: ({ children }) => (
           <code className="rounded-md border border-border/50 bg-muted/80 px-1.5 py-0.5 font-mono text-xs text-primary">
             {children}
@@ -230,21 +318,80 @@ export function AssistantMarkdown({ text }: { text: string }) {
   );
 }
 
-function chartDescription(presentation: ChartPresentation): string {
+function chartDescription(
+  presentation: ChartPresentation,
+  numbers: Intl.NumberFormat,
+): string {
   const values = presentation.series
-    .map(({ label, value }) => `${label} ${formatCell(value)}`)
+    .map(({ label, value }) => `${label} ${formatCell(value, numbers)}`)
     .join(", ");
   return `${presentation.title}. ${presentation.valueLabel}: ${values}.`;
 }
 
-function ChartGraphic({ presentation }: { presentation: ChartPresentation }) {
+function ChartGraphic({
+  presentation,
+  mobile,
+  numbers,
+}: {
+  presentation: ChartPresentation;
+  mobile: boolean;
+  numbers: Intl.NumberFormat;
+}) {
   const { kind, series } = presentation;
   const values = series.map((point) => point.value);
   const minimum = Math.min(0, ...values);
   const maximum = Math.max(0, ...values);
   const range = maximum - minimum || 1;
+  if (mobile && kind === "bar") {
+    const zero = (-minimum / range) * 100;
+    return (
+      <dl className="space-y-4">
+        {series.map(({ label, value }, index) => {
+          const end = ((value - minimum) / range) * 100;
+          return (
+            <div
+              key={index}
+              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[0.9375rem]"
+            >
+              <dt className="min-w-0 flex-1 basis-32">{label}</dt>
+              <dd className="contents">
+                <span className="font-semibold tabular-nums">
+                  {numbers.format(value)}
+                </span>
+                <svg
+                  aria-hidden="true"
+                  className="h-2.5 w-full rounded-sm bg-muted"
+                  viewBox="0 0 100 10"
+                  preserveAspectRatio="none"
+                >
+                  <rect
+                    className="fill-primary"
+                    x={Math.min(zero, end)}
+                    y={0}
+                    height={10}
+                    width={Math.abs(end - zero)}
+                  />
+                  <line
+                    className="stroke-muted-foreground"
+                    x1={zero}
+                    x2={zero}
+                    y1={0}
+                    y2={10}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    );
+  }
   const baseline = 112 - ((0 - minimum) / range) * 96;
-  const x = (index: number) => (index / Math.max(1, series.length - 1)) * 300;
+  const x = (index: number) =>
+    mobile
+      ? ((index + 0.5) / series.length) * 300
+      : (index / Math.max(1, series.length - 1)) * 300;
   const y = (value: number) => 112 - ((value - minimum) / range) * 96;
   const points = series
     .map((point, index) => `${x(index)},${y(point.value)}`)
@@ -252,7 +399,9 @@ function ChartGraphic({ presentation }: { presentation: ChartPresentation }) {
 
   return (
     <svg
-      aria-label={chartDescription(presentation)}
+      aria-label={
+        mobile ? presentation.title : chartDescription(presentation, numbers)
+      }
       className="h-36 w-full overflow-visible"
       preserveAspectRatio="none"
       role="img"
@@ -304,23 +453,24 @@ function ChartGraphic({ presentation }: { presentation: ChartPresentation }) {
                 x={x(index)}
                 y={Math.max(10, top - 3)}
               >
-                {formatCell(point.value)}
+                {numbers.format(point.value)}
               </text>
             </g>
           );
         })
       )}
-      {series.map((point, index) => (
-        <text
-          className="fill-muted-foreground text-[9px]"
-          key={`${point.label}-${index}`}
-          textAnchor="middle"
-          x={x(index)}
-          y="137"
-        >
-          {point.label}
-        </text>
-      ))}
+      {!mobile &&
+        series.map((point, index) => (
+          <text
+            className="fill-muted-foreground text-[9px]"
+            key={`${point.label}-${index}`}
+            textAnchor="middle"
+            x={x(index)}
+            y="137"
+          >
+            {point.label}
+          </text>
+        ))}
     </svg>
   );
 }
@@ -331,12 +481,17 @@ export function AssistantPresentationCard({
   presentation: AssistantPresentation;
 }) {
   const { title, description } = presentation;
+  const t = useMessages(presentationMessages);
+  const numbers = new Intl.NumberFormat(intlLocale(useAppLocale()), {
+    maximumFractionDigits: 2,
+  });
+  const mobile = useIsMobile();
   return (
     <section
-      className="mt-3.5 overflow-hidden rounded-xl border border-border/70 bg-card/60 shadow-2xs backdrop-blur-xs"
+      className="mt-3.5 min-w-0 overflow-hidden rounded-xl [overflow-wrap:anywhere] border border-border/70 bg-card/60 shadow-2xs backdrop-blur-xs"
       data-testid="assistant-presentation"
     >
-      <header className="flex items-center justify-between border-b border-border/60 bg-muted/30 px-3.5 py-2.5">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           {presentation.kind === "table" ? (
             <TableIcon className="size-4 shrink-0 text-primary" />
@@ -350,68 +505,99 @@ export function AssistantPresentationCard({
               {title}
             </h3>
             {description ? (
-              <p className="text-[11px] text-muted-foreground">{description}</p>
+              <p className="text-sm text-muted-foreground">{description}</p>
             ) : null}
           </div>
         </div>
-        <span className="rounded-md border border-border/40 bg-background/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+        <span className="rounded-md border border-border/40 bg-background/60 px-2 py-0.5 text-xs font-medium text-muted-foreground">
           {presentation.kind === "table"
-            ? `${presentation.rows.length} ${presentation.rows.length === 1 ? "fila" : "filas"}`
-            : presentation.kind === "bar"
-              ? "Gráfico de barras"
-              : "Tendencia"}
+            ? presentation.rows.length === 1
+              ? t("row")
+              : t("rows", { count: presentation.rows.length })
+            : t(presentation.kind)}
         </span>
       </header>
       {presentation.kind === "table" ? (
-        <div className="overflow-x-auto">
-          <table
-            aria-label={title}
-            className="w-full min-w-max text-left text-sm"
-          >
-            <thead className="border-b border-border/60 bg-muted/40 text-xs font-medium text-muted-foreground">
-              <tr>
-                {presentation.columns.map((column) => (
-                  <th
-                    className="px-3.5 py-2 font-medium"
-                    key={column}
-                    scope="col"
-                  >
-                    {column}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {presentation.rows.map((row, rowIndex) => (
-                <tr
-                  className="border-b border-border/30 transition-colors last:border-b-0 hover:bg-muted/20"
-                  key={rowIndex}
+        <Table
+          stackOnMobile={mobile}
+          data-label-first-column={mobile || undefined}
+          aria-label={title}
+          className={mobile ? "text-left" : "min-w-max text-left"}
+        >
+          <TableHeader className="border-b border-border/60 bg-muted/40 text-xs font-medium text-muted-foreground">
+            <TableRow>
+              {presentation.columns.map((column) => (
+                <TableHead
+                  className="px-3.5 py-2 font-medium"
+                  key={column}
+                  scope="col"
                 >
-                  {row.map((cell, cellIndex) => (
-                    <td
-                      className={cn(
-                        "px-3.5 py-2",
-                        typeof cell === "number" && "text-right font-mono",
-                      )}
-                      key={`${rowIndex}-${cellIndex}`}
-                    >
-                      {formatCell(cell)}
-                    </td>
-                  ))}
-                </tr>
+                  {column}
+                </TableHead>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {presentation.rows.map((row, rowIndex) => (
+              <TableRow
+                className="border-b border-border/30 transition-colors last:border-b-0 hover:bg-muted/20"
+                key={rowIndex}
+              >
+                {row.map((cell, cellIndex) => (
+                  <TableCell
+                    mobileLabel={presentation.columns[cellIndex]}
+                    className={cn(
+                      "px-3.5 py-2",
+                      typeof cell === "number" &&
+                        (mobile ? "tabular-nums" : "text-right font-mono"),
+                    )}
+                    key={`${rowIndex}-${cellIndex}`}
+                  >
+                    {formatCell(cell, numbers)}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       ) : (
-        <figure className="px-3 pt-3 pb-2">
-          <ChartGraphic presentation={presentation} />
-          <figcaption className="sr-only">
-            {chartDescription(presentation)}
+        <figure
+          className="px-3 pt-3 pb-3"
+          aria-label={mobile ? title : undefined}
+        >
+          <figcaption
+            className={
+              mobile
+                ? "mb-2 text-sm font-medium text-muted-foreground"
+                : "sr-only"
+            }
+          >
+            {mobile
+              ? presentation.valueLabel
+              : chartDescription(presentation, numbers)}
           </figcaption>
+          <ChartGraphic
+            presentation={presentation}
+            mobile={mobile}
+            numbers={numbers}
+          />
+          {mobile && presentation.kind === "line" && (
+            <dl className="divide-y">
+              {presentation.series.map(({ label, value }, index) => (
+                <div
+                  key={index}
+                  className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 text-[0.9375rem]"
+                >
+                  <dt className="min-w-0 flex-1 basis-32">{label}</dt>
+                  <dd className="font-semibold tabular-nums">
+                    {numbers.format(value)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
         </figure>
       )}
     </section>
   );
 }
-

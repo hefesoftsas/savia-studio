@@ -65,7 +65,7 @@ export function ConnectionSelector({
     <div className="space-y-2">
       <button
         type="button"
-        className="group mt-1 inline-flex min-h-9 max-w-full items-center gap-2 rounded-md text-left text-sm text-primary [overflow-wrap:anywhere] hover:underline disabled:opacity-50"
+        className="group mt-1 inline-flex min-h-11 max-w-full items-center gap-2 rounded-md text-left text-sm text-primary [overflow-wrap:anywhere] hover:underline disabled:opacity-50"
         aria-expanded={open}
         onClick={show}
         disabled={disabled}

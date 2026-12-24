@@ -1,5 +1,4 @@
 import "@/i18n/locales/administration";
-import { KeyRound } from "lucide-react";
 import { usePermissions, useTranslate } from "ra-core";
 import type { AuthPermissions } from "@/auth/auth-session";
 import { useMessages } from "@/i18n/core";
@@ -26,15 +25,9 @@ export function ServiceCredentialsPage({
   const workspace = useCurrentTenant();
   return (
     <main className="mx-auto w-full max-w-6xl pb-12">
-      <header className="py-6">
-        <div className="flex items-center gap-2 text-sm font-medium text-primary">
-          <KeyRound className="size-4" aria-hidden="true" />{" "}
-          {translate("savia.serviceCredentials.category", {
-            _: "Administración",
-          })}
-        </div>
-        <div className="mt-2 flex items-center gap-2">
-          <h1 className="text-3xl font-semibold tracking-tight">
+      <header className="py-4 md:py-6">
+        <div className="flex items-center gap-2">
+          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
             {translate("savia.serviceCredentials.title", {
               _: "Claves y servicios",
             })}

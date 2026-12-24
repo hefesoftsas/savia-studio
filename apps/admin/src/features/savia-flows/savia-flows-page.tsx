@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import type { AppServices } from "@/app-services";
 import { RouteLoading } from "@/components/admin/route-loading";
 import { useMessages } from "@/i18n/core";
+import { defaultAppLocale, isAppLocale } from "@/i18n/app-locale";
 import { flowsHostMessages } from "@/i18n/locales/flows-host";
 import {
   listStudioTenants,
@@ -51,7 +52,9 @@ const forwardedTokens = [
 export function readSaviaFlowsTheme(): FlowsTheme {
   const root = document.documentElement;
   const style = getComputedStyle(root);
+  const locale = root.lang.split("-")[0];
   return {
+    locale: isAppLocale(locale) ? locale : defaultAppLocale,
     mode: root.classList.contains("dark") ? "dark" : "light",
     colorTheme: root.dataset.colorTheme ?? "emerald",
     variables: Object.fromEntries(
@@ -136,7 +139,7 @@ function SaviaFlowsEditor({ services }: { services: AppServices }) {
     const observer = new MutationObserver(update);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "style", "data-color-theme"],
+      attributeFilter: ["class", "style", "data-color-theme", "lang"],
     });
     update();
     return () => observer.disconnect();
@@ -196,17 +199,17 @@ function SaviaFlowsEditor({ services }: { services: AppServices }) {
 
   return (
     <main className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-5 py-3">
-        <div className="min-w-0">
+      <header className="flows-workspace-heading flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card px-5 py-3">
+        <div className="min-w-0 wrap-anywhere">
           <h1 className="text-lg font-semibold">Savia Flows</h1>
           <p className="text-xs text-muted-foreground">{tenantLabel}</p>
         </div>
         {tenants.length > 1 ? (
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex min-w-0 max-w-full items-center gap-2 text-sm">
             <span>{t("Tenant")}</span>
             <select
               aria-label={t("Tenant")}
-              className="h-9 rounded-md border bg-background px-2"
+              className="h-9 min-w-0 max-w-full rounded-md border bg-background px-2"
               value={selected ? String(selected.tenantId) : ""}
               onChange={(event) => {
                 const next = new URLSearchParams(params);

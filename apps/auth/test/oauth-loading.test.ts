@@ -23,6 +23,11 @@ async function loadingHarness(
       selector === 'input[name="code"]' ? { focus: focusCode } : null,
   };
   const status = { textContent: "" };
+  const qrPanel = {
+    textContent: "",
+    append: vi.fn(),
+    replaceChildren: vi.fn(),
+  };
   const button = {
     disabled: false,
     textContent: "Verificar código",
@@ -77,6 +82,7 @@ async function loadingHarness(
     "[data-oauth-resume]": resume,
     "[data-oauth-two-factor]": secondFactor,
     "[data-oauth-enrollment]": enrollment,
+    "[data-oauth-totp-qr]": qrPanel,
     "[data-sso-complete]": ssoComplete,
     "#oauth-status": status,
     "#email": discoverHome ? email : null,
@@ -99,6 +105,7 @@ async function loadingHarness(
     },
     {
       body: { dataset: { oauthRestartUrl: restartUrl } },
+      createElement: (tagName: string) => ({ tagName }),
       querySelector: (selector: string) => targets[selector] ?? null,
       querySelectorAll: () => [form],
     },
@@ -132,6 +139,7 @@ async function loadingHarness(
     resume,
     secondFactor,
     enrollment,
+    qrPanel,
     form,
     focusCode,
     status,
@@ -226,7 +234,7 @@ describe("shared authentication loading", () => {
   it("focuses the authenticator field after returning from SSO", async () => {
     const h = await loadingHarness("sign-in", undefined, "?mode=sso-mfa");
     expect(h.secondFactor.hidden).toBe(false);
-    expect(h.status.textContent).toContain("Ingresa tu segundo factor");
+    expect(h.status.textContent).toContain("Escribe tu código de verificación");
     expect(h.focusCode).toHaveBeenCalledOnce();
     expect(h.requestSignal()).toBeUndefined();
   });
@@ -428,7 +436,30 @@ describe("shared authentication loading", () => {
 
     expect(h.form.hidden).toBe(true);
     expect(h.enrollment.hidden).toBe(false);
+    expect(h.qrPanel.append).not.toHaveBeenCalled();
+    expect(h.qrPanel.textContent).toContain("Configurar manualmente");
     expect(h.focusCode).toHaveBeenCalledOnce();
+  });
+
+  it("shows the QR instructions with the setup image only when one is provided", async () => {
+    const h = await loadingHarness("enable-totp");
+    const submission = h.submit({ preventDefault() {} });
+    const totpQrDataUrl = "data:image/svg+xml;base64,PHN2Zy8+";
+    h.resolve(
+      Response.json({ totpURI: "otpauth://totp/Savia:fixture", totpQrDataUrl }),
+    );
+    await submission;
+    expect(h.qrPanel.append).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        tagName: "p",
+        textContent: expect.stringContaining("Escanea"),
+      }),
+      expect.objectContaining({
+        tagName: "img",
+        alt: "Código QR para activar la verificación en dos pasos",
+        src: totpQrDataUrl,
+      }),
+    );
   });
 
   it("keeps the MFA setup form available when the setup URI is missing", async () => {

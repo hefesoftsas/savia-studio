@@ -164,11 +164,10 @@ export function TenantSSOSettingsPanel({
             <Button
               type="button"
               variant="outline"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               onClick={() => setAttempt((value) => value + 1)}
             >
               <RotateCcw aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">{t("Retry")}</span>
+              <span>{t("Retry")}</span>
             </Button>
           </div>
         ) : (
@@ -274,27 +273,18 @@ export function TenantSSOSettingsPanel({
                 </p>
               ) : null}
               <div className="flex flex-wrap gap-2">
-                <Button
-                  type="submit"
-                  disabled={busy || loading}
-                  className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-                >
+                <Button type="submit" disabled={busy || loading}>
                   <Save aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">
-                    {t("Save SSO settings")}
-                  </span>
+                  <span>{t("Save SSO settings")}</span>
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   disabled={busy || !configured}
-                  className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                   onClick={() => void remove()}
                 >
                   <Trash2 aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">
-                    {t("Remove SSO settings")}
-                  </span>
+                  <span>{t("Remove SSO settings")}</span>
                 </Button>
               </div>
             </form>

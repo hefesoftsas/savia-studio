@@ -1,0 +1,150 @@
+/* The results can be narrow on a large desktop with a widened sidebar. */
+.user-directory {
+  container: user-directory / inline-size;
+  width: 100%;
+  min-width: 0;
+  padding-top: 0.5rem;
+}
+
+.user-directory-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  margin-block: 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.user-directory-scope > section {
+  border: none;
+  margin-bottom: 0;
+  padding: 0;
+  width: auto;
+}
+
+.user-directory-scope > section:last-child {
+  flex: 1 1 auto;
+}
+
+.user-directory-table .user-actions .savia-button {
+  min-height: 2.75rem;
+}
+
+.user-directory-table .user-status [data-slot="badge"] {
+  min-height: 1.5rem;
+  width: fit-content;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container user-directory (width >= 64rem) {
+  .user-directory-sort {
+    display: none;
+  }
+
+  .user-directory-table th button {
+    margin-inline: -0.375rem;
+    padding-inline: 0.375rem;
+    min-height: 2.75rem;
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+
+  .user-directory-table th button svg {
+    margin-inline-start: 0;
+  }
+
+  .user-directory-table .user-actions .flex {
+    width: max-content;
+  }
+
+  .user-directory-table .user-actions .savia-button {
+    padding-inline: 0.625rem;
+  }
+
+  .user-directory-table th.user-verification button {
+    width: 9.5rem;
+    height: auto;
+    white-space: normal;
+    text-align: left;
+  }
+}
+
+/* Keep every field and action visible without squeezing the table headers.
+   The same sort control stays available above the results. */
+@container user-directory (width < 64rem) {
+  .user-directory:not([data-phone]) .user-directory-table {
+    [data-stack-on-mobile],
+    tbody {
+      display: block;
+    }
+
+    thead {
+      display: none;
+    }
+
+    tbody > tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.375rem 1rem;
+      padding: 0.875rem 1rem;
+    }
+
+    td {
+      width: auto;
+      min-width: 0;
+      padding: 0;
+    }
+
+    .user-name {
+      flex: 1;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    .user-status {
+      order: 1;
+    }
+
+    .user-email {
+      order: 2;
+      flex-basis: 100%;
+      color: var(--muted-foreground);
+    }
+
+    :is(.user-access, .user-verification) {
+      display: flex;
+      order: 3;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.375rem;
+    }
+
+    :is(.user-access, .user-verification) .stacked-table-label {
+      display: inline;
+      color: var(--muted-foreground);
+    }
+
+    .user-actions {
+      order: 4;
+      margin-inline-start: auto;
+    }
+
+    .user-actions .savia-button {
+      padding-inline: 0.625rem;
+    }
+  }
+}
+
+@container user-directory (width < 48rem) {
+  .user-directory:not([data-phone]) .user-actions svg {
+    display: none;
+  }
+
+  .user-directory-scope {
+    gap: 0.375rem 1rem;
+  }
+}

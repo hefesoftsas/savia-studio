@@ -104,11 +104,10 @@ export function TenantPagesSearchSettingsPanel({
           <Button
             type="button"
             variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             onClick={() => setAttempt((value) => value + 1)}
           >
             <RotateCcw aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">{t("Retry")}</span>
+            <span>{t("Retry")}</span>
           </Button>
         </div>
       ) : settings ? (

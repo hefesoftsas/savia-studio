@@ -14,6 +14,28 @@ Pass a localized `placeholder` to `RecordPicker` when its accessible label
 already describes the search action. Otherwise the picker builds a search
 prompt from the field label.
 
+## Phone and tablet behavior
+
+In a narrow frame, Workbench keeps search and the create action visible.
+The collection summary, filters and secondary actions expand on demand.
+Use short localized column labels and put an identifying field first. Each
+card shows that value as its heading and keeps the remaining field labels with
+their values. The record editor keeps save and cancel reachable while fields
+scroll. On phones the chat composer accepts multiple lines with Enter and
+uses the send button for submission.
+
+On a tablet the Workbench uses its available content width. It reserves
+128 CSS pixels for actions and 112 per configured column. If that space
+is unavailable, each record keeps its labels in a card. The editor can
+use two columns when its own container has at least 42 rem. Keep long
+fields and attachments full width.
+
+Test the plugin inside its frame at 320, 390, 700, 820, 1024 and 1366 CSS
+pixels and in touch landscape at 844 × 390. Include a long field value, a
+translated action and a keyboard-only edit. Resize the panel independently
+of the browser and check the wider table. For the behavior of installed versions see
+[phone layouts and existing installations](../plugin-store.md#phone-layouts-and-existing-installations).
+
 ## Create and run a plugin
 
 From the repository root:
@@ -325,6 +347,9 @@ should contain only source and synthetic preview data you want in the draft.
 The inspector considers up to 80 locations, 500 characters per text edit
 and 256 Ki UTF-16 code units per module. It supports static JSX labels and
 unambiguous Workbench bindings for `title`, `description` and `createLabel`.
+The localized Tasks example keeps its captions in a static configuration.
+Editing one of them changes the source caption. Supply a matching translation
+in its message catalog to show a different caption for each language.
 A container can expose styles while keeping dynamic content read-only.
 Reordering works for contiguous sibling labels and static blocks. Select
 a parent to move a section and its nested labels as a unit.

@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createMemoryRouter, MemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import * as loader from "./workflows-loader";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardPage } from "./dashboard-page";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -97,7 +97,17 @@ vi.mock("@/components/workflow/create-workflow-dialog", () => {
   };
 });
 
+beforeEach(() => {
+  // Only the prefetch test controls the connection and timer. Other tests
+  // must not import the lazy modules while rendering the dashboard.
+  Object.defineProperty(navigator, "connection", {
+    value: { saveData: true, effectiveType: "4g" },
+    configurable: true,
+  });
+});
+
 afterEach(() => {
+  Reflect.deleteProperty(navigator, "connection");
   state.role = "admin";
   state.orgId = "tenant:101";
   state.billingUnavailable = true;

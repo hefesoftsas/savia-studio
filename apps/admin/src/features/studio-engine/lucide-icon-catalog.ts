@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 
 const lucideIconLoaders = import.meta.glob<{ default: LucideIcon }>(
-  ["@lucide-icon-dist/*.mjs", "!@lucide-icon-dist/index.mjs"],
+  ["@lucide-icon-dist/*.mjs", "!**/index.mjs"],
   // Keep configurable lookups lazy when an icon is also used by the app shell.
   { query: "?savia-configurable-icon" },
 );

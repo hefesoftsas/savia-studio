@@ -4,6 +4,7 @@ import {
   queryAccessFields,
   policyFor,
 } from "./access-authorization";
+import { pluginFrameMobileCss } from "@savia/studio-shared/plugin-frame-mobile";
 import { resolvePublishedPluginFiles } from "./plugin-development-snapshot";
 import { connectPluginPanelHost } from "@savia/studio-shared/plugin-panels";
 import { PLUGIN_STORE_MAX_BULK_PLUGINS } from "@savia/studio-shared/plugin-store-limits";
@@ -2230,7 +2231,8 @@ function storeFrameHtml({
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 ${preload}
 <title>${safeLabel}</title>
-<style>:root{${initialTheme}}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5;background:var(--background);color:var(--foreground)}#root{padding:${rootPadding}}.plugin-error{color:#b91c1c;white-space:pre-wrap}</style>
+<style>:root{${initialTheme}}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5;background:var(--background);color:var(--foreground)}#root{padding:${rootPadding}}.plugin-error{color:#b91c1c;white-space:pre-wrap}
+${pluginFrameMobileCss}</style>
 </head>
 <body>
 <div id="root"></div>

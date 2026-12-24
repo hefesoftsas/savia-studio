@@ -17,6 +17,9 @@ function fixture(status = 200, enabled = false, globalRoles: string[] = []) {
     Response.json({
       data: {
         pages: enabled,
+        "my-day": false,
+        moduleVersions: { pages: "2.0.0" },
+        bookingModuleVersions: { 42: "2.0.0" },
         bookingTenantIds: [42],
         "companion-recordings": true,
         extra: "ignored",
@@ -209,6 +212,9 @@ it("hands off only verified current-host options once, preserving disabled Pages
   expect(session.takeInitialOfficeAvailability()).toBeUndefined();
   expect(session.takeInitialPagesAvailability()).toEqual({
     pages: false,
+    "my-day": false,
+    moduleVersions: { pages: "2.0.0" },
+    bookingModuleVersions: { 42: "2.0.0" },
     bookingTenantIds: [42],
     "companion-recordings": true,
   });
@@ -260,10 +266,18 @@ it("skips document links, actions and tenant overrides and rejects incomplete op
   }
   history.replaceState({}, "", "/#/pages");
   expect(initialPagesRead("https://other.example")).toBeUndefined();
+  const base = {
+    pages: true,
+    bookingTenantIds: [],
+    "companion-recordings": true,
+  };
   for (const data of [
     { pages: true },
-    { pages: true, bookingTenantIds: ["42"], "companion-recordings": true },
-    { pages: "false", bookingTenantIds: [], "companion-recordings": true },
+    { ...base, bookingTenantIds: ["42"] },
+    { ...base, pages: "false" },
+    { ...base, "my-day": "false" },
+    { ...base, moduleVersions: ["2.0.0"] },
+    { ...base, bookingModuleVersions: { 42: 2 } },
   ]) {
     const read = initialPagesRead(location.origin)!;
     await read.start(async () => Response.json({ data }), "test");

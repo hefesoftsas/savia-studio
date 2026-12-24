@@ -39,6 +39,33 @@ async function refreshMemberships() {
   });
 }
 
+it("distinguishes an empty roster from a search with no matches", async () => {
+  const client = {
+    getMembers: vi.fn().mockResolvedValue([]),
+  } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AssignmentEditor
+        scope="tenant:101"
+        client={client}
+        roles={[]}
+        onSaved={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByText("No members are available in this workspace yet."),
+  ).toBeVisible();
+  expect(screen.queryByLabelText("User")).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search members" }), {
+    target: { value: "Alex" },
+  });
+  expect(
+    await screen.findByText("No members match your search."),
+  ).toBeVisible();
+  expect(screen.queryByLabelText("User")).toBeNull();
+});
+
 it.each(["member list", "assignments"] as const)(
   "clears the member editor after access is denied by the %s read",
   async (deniedRead) => {

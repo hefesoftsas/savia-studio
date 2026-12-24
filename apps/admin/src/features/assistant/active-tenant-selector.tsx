@@ -11,9 +11,29 @@ import { useMessages } from "@/i18n/core";
 
 const messages = {
   loadFailed: [
-    "No fue posible cargar los tenants.",
+    "No se pudieron cargar los espacios de trabajo.",
     "Could not load workspaces.",
     "Não foi possível carregar os espaços de trabalho.",
+  ],
+  current: [
+    "Espacio de trabajo activo",
+    "Active workspace",
+    "Espaço de trabalho ativo",
+  ],
+  choose: [
+    "Elige un espacio de trabajo",
+    "Choose a workspace",
+    "Escolha um espaço de trabalho",
+  ],
+  saving: [
+    "Guardando el espacio de trabajo",
+    "Saving workspace",
+    "Salvando espaço de trabalho",
+  ],
+  updateFailed: [
+    "No se pudo cambiar el espacio de trabajo.",
+    "Could not switch workspaces.",
+    "Não foi possível mudar de espaço de trabalho.",
   ],
   retry: ["Reintentar", "Retry", "Tentar novamente"],
   retrying: ["Reintentando…", "Retrying…", "Tentando novamente…"],
@@ -69,7 +89,7 @@ export function ActiveTenantSelector({
 
   const updateActive = (tenantId: number) => {
     if (client.setActiveTenant) return client.setActiveTenant(tenantId);
-    return Promise.reject(new Error("No setActiveTenant method"));
+    return Promise.reject(new Error(t("updateFailed")));
   };
 
   useEffect(() => {
@@ -136,9 +156,7 @@ export function ActiveTenantSelector({
     } catch (exception) {
       if (isCurrent())
         setError(
-          exception instanceof Error
-            ? exception.message
-            : "No fue posible actualizar el tenant activo.",
+          exception instanceof Error ? exception.message : t("updateFailed"),
         );
     } finally {
       if (isCurrent()) {
@@ -150,23 +168,23 @@ export function ActiveTenantSelector({
   };
 
   return (
-    <div className="border-b bg-muted/30 px-4 py-3">
+    <div className="assistant-workspace-choice border-b bg-muted/30 px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <label
           className="text-xs font-medium text-muted-foreground"
           htmlFor="assistant-active-tenant"
         >
-          Tenant activo
+          {t("current")}
         </label>
         <select
           id="assistant-active-tenant"
-          className="border-input focus-visible:border-ring focus-visible:ring-ring/50 h-8 min-w-44 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50"
+          className="border-input focus-visible:border-ring focus-visible:ring-ring/50 h-8 min-w-0 max-w-full flex-auto rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50"
           value={activeTenantId ?? ""}
           onChange={(event) => void selectTenant(Number(event.target.value))}
           disabled={saving}
         >
           <option value="" disabled>
-            Elige un tenant
+            {t("choose")}
           </option>
           {tenants.map((tenant) => (
             <option key={tenant.id} value={tenant.id}>
@@ -177,7 +195,7 @@ export function ActiveTenantSelector({
         {saving ? (
           <LoaderCircle
             className="size-4 animate-spin text-muted-foreground"
-            aria-label="Guardando tenant activo"
+            aria-label={t("saving")}
           />
         ) : null}
       </div>

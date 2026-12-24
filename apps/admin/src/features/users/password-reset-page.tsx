@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useTranslate } from "ra-core";
 import { Building2, CheckCircle2, KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -50,7 +56,7 @@ export function PasswordResetPage({ apiUrl }: { apiUrl: string }) {
     window.history.replaceState(window.history.state, "", url);
   }, [token]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (complete) heading.current?.focus();
   }, [complete]);
 

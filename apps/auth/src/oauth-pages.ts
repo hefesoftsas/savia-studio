@@ -35,12 +35,11 @@ function page(
 <html lang="es">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <title>${htmlAttribute(title)}</title>
     <link rel="stylesheet" href="/api/auth/oauth-ui.css">
   </head>
   <body${restartAttribute}>
-    <!-- THESIS: Login opens on Savia's identity in motion while keeping access steps clear. OWN-WORLD: the light workspace meets a deep-navy stage with teal accents. STORY: visitors see the animated logo, enter credentials and continue through standard authentication. FIRST VIEWPORT: desktop places the form left and the logo right; mobile puts the logo above the form. FORM: Shadcn login-02 split; MFA and consent retain their assurance panel. -->
     <div data-oauth-content>${content}</div>
     ${saviaLoadingHtml}
     <script src="/api/auth/oauth-ui.js" defer></script>
@@ -106,7 +105,7 @@ function mfaEnrollmentPage(
 ): Response {
   return htmlResponse(
     page(
-      `Configura MFA | ${branding?.displayName ?? "Savia"}`,
+      `Verificación en dos pasos | ${branding?.displayName ?? "Savia"}`,
       renderOAuthSurface("enroll", { branding }),
       restartUrl,
     ),
@@ -260,7 +259,13 @@ const oauthUiScript = String.raw`(() => {
   let ssoEnabled = false;
 
   function startLoginAnimation() {
-    if (!window.lottie?.loadAnimation) return;
+    if (!loginAnimation || !window.lottie?.loadAnimation) return;
+    // Start artwork only when its panel becomes visible, even if the script
+    // loads after sign-in is ready or the user rotates their phone.
+    if (loginAnimation.getClientRects && !loginAnimation.getClientRects().length) {
+      window.addEventListener("resize", startLoginAnimation, { once: true });
+      return;
+    }
     const frame = loginAnimation.querySelector("[data-oauth-login-animation-frame]");
     const robot = loginAnimation.querySelector("[data-oauth-login-robot]");
     const robotFrame = loginAnimation.querySelector("[data-oauth-login-robot-frame]");
@@ -404,7 +409,6 @@ const oauthUiScript = String.raw`(() => {
       else if (!reducedMotion) animation.play();
     });
   }
-
   function signedOAuthQuery() {
     const source = new URLSearchParams(window.location.search);
     if (!source.has("sig")) return undefined;
@@ -730,7 +734,7 @@ const oauthUiScript = String.raw`(() => {
     if (result.twoFactorRedirect === true) {
       form.hidden = true;
       if (twoFactor) twoFactor.hidden = false;
-      setStatus("Ingresa tu segundo factor para continuar.");
+      setStatus("Escribe tu código de verificación para continuar.");
       return twoFactor;
     }
     if (!redirectFromServer(result)) await continueAfterEnrollment();
@@ -919,15 +923,20 @@ const oauthUiScript = String.raw`(() => {
       throw new Error("No se pudo generar el código de configuración. Inténtalo de nuevo.");
     const uri = document.querySelector("[data-oauth-totp-uri]");
     if (uri) uri.textContent = setupUri;
-    const qr = document.querySelector("[data-oauth-totp-qr]");
-    if (qr) {
+    const qrPanel = document.querySelector("[data-oauth-totp-qr]");
+    if (qrPanel) {
+      qrPanel.replaceChildren();
       const qrDataUrl = typeof result.totpQrDataUrl === "string" ? result.totpQrDataUrl : "";
       if (qrDataUrl.startsWith("data:image/svg+xml;base64,")) {
+        const instructions = document.createElement("p");
+        instructions.textContent = "Escanea este código QR con tu aplicación de autenticación.";
+        const qr = document.createElement("img");
+        qr.className = "oauth-totp-qr";
+        qr.alt = "Código QR para activar la verificación en dos pasos";
         qr.src = qrDataUrl;
-        qr.hidden = false;
+        qrPanel.append(instructions, qr);
       } else {
-        qr.removeAttribute("src");
-        qr.hidden = true;
+        qrPanel.textContent = "Elige «Configurar manualmente» para añadir tu cuenta a la aplicación de autenticación.";
       }
     }
     const codes = document.querySelector("[data-oauth-backup-codes]");
@@ -941,7 +950,7 @@ const oauthUiScript = String.raw`(() => {
     }
     form.hidden = true;
     if (enrollment) enrollment.hidden = false;
-    setStatus("Escanea el código QR y confirma el código de tu aplicación autenticadora.");
+    setStatus("Escribe el código que muestra tu aplicación de autenticación.");
     return enrollment;
   }
 
@@ -951,7 +960,7 @@ const oauthUiScript = String.raw`(() => {
     const setup = enrollment.querySelector("[data-oauth-enrollment-setup]");
     if (setup) setup.hidden = true;
     const heading = document.querySelector("[data-oauth-enrollment-heading]");
-    if (heading) heading.textContent = "Verifica tu segundo factor";
+    if (heading) heading.textContent = "Verificación en dos pasos";
     const intro = document.querySelector("[data-oauth-enrollment-intro]");
     if (intro) intro.textContent = "Ingresa el código de tu aplicación autenticadora para continuar.";
     const submit = enrollment.querySelector("[data-oauth-enrollment-submit]");
@@ -1066,7 +1075,7 @@ const oauthUiScript = String.raw`(() => {
   if (new URLSearchParams(window.location.search).get("mode") === "sso-mfa" && twoFactor) {
     if (loginPanel) loginPanel.hidden = true;
     twoFactor.hidden = false;
-    setStatus("Ingresa tu segundo factor para completar el acceso.");
+    setStatus("Escribe tu código de verificación para completar el acceso.");
     twoFactor.querySelector('input[name="code"]')?.focus();
   }
 

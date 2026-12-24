@@ -1,4 +1,5 @@
 import type { ApiClient } from "@/api/api-client";
+import type { AppLocale } from "@/i18n/app-locale";
 
 const NS = "savia-flows";
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -6,6 +7,7 @@ const MAX_PATH = 4096;
 const MAX_IN_FLIGHT = 64;
 
 export type FlowsTheme = {
+  locale?: AppLocale;
   mode: "light" | "dark";
   colorTheme: string;
   variables: Record<string, string>;

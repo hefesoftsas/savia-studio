@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import {
   CalendarDays,
   Files,
@@ -10,6 +10,7 @@ import { ApiClientError, type ApiClient } from "@/api/api-client";
 import { readWidgetCatalogCapabilities } from "@/api/tenant-workspaces-client";
 import { useSessionReadsPaused } from "@/auth/logout-progress";
 import { useSessionGeneration } from "@/auth/session-scope";
+import { useWorkspaceViewport } from "@/hooks/use-workspace-viewport";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
 import {
@@ -163,7 +164,25 @@ export function AddWidgetDialog({
     title[locale] ?? title.es;
   const sessionGeneration = useSessionGeneration();
   const readsPaused = useSessionReadsPaused();
-  const [source, setSource] = useState<Source>("collection");
+  const compact = useWorkspaceViewport() !== "desktop";
+  const hasMail = existingKinds.includes("mail");
+  const hasAgenda = existingKinds.includes("agenda");
+  const hasQuickTask = existingKinds.includes("quick_task");
+  const hasOfficeDocuments = existingKinds.includes("office_documents");
+  const firstPersonal = !hasAgenda
+    ? "agenda"
+    : !hasQuickTask
+      ? "quick_task"
+      : !hasOfficeDocuments
+        ? "office_documents"
+        : mailAvailable && !hasMail
+          ? "mail"
+          : undefined;
+  const initialSource = compact && firstPersonal ? "system" : "collection";
+  const sourceOrder: Source[] = compact
+    ? ["system", "collection"]
+    : ["collection", "system"];
+  const [source, setSource] = useState<Source>(initialSource);
   const [workspaceSelection, setWorkspaceSelection] = useState<{
     scope: WorkspacePickerScope;
     path: string;
@@ -173,25 +192,23 @@ export function AddWidgetDialog({
     name: string;
   }>();
   const [preferredKind, setKind] = useState("summary");
-  const [systemKind, setSystemKind] = useState<string>("agenda");
+  const [systemKind, setSystemKind] = useState<string>(
+    firstPersonal ?? "agenda",
+  );
   const [statusField, setStatusField] = useState(AUTO);
   const [amountField, setAmountField] = useState(AUTO);
   const [limit, setLimit] = useState("5");
   const [feedback, setFeedback] = useState<WidgetMessageKey | null>(null);
 
-  const hasMail = existingKinds.includes("mail");
-  const hasAgenda = existingKinds.includes("agenda");
-  const hasQuickTask = existingKinds.includes("quick_task");
-  const hasOfficeDocuments = existingKinds.includes("office_documents");
-
-  useEffect(() => {
-    if (!open) return;
+  // Keep an in-progress choice on a resize or a connection refresh.
+  const resetOnOpen = useEffectEvent(() => {
     setFeedback(null);
-    setSource("collection");
-    if (!hasAgenda) setSystemKind("agenda");
-    else if (!hasQuickTask) setSystemKind("quick_task");
-    else if (!hasOfficeDocuments) setSystemKind("office_documents");
-  }, [open, hasAgenda, hasQuickTask, hasOfficeDocuments]);
+    setSource(initialSource);
+    setSystemKind(firstPersonal ?? "agenda");
+  });
+  useEffect(() => {
+    if (open) resetOnOpen();
+  }, [open]);
 
   const workspaceScope = useMemo(
     () =>
@@ -326,7 +343,7 @@ export function AddWidgetDialog({
       return;
     }
     if (!tenantApiBasePath || !collection) {
-      setFeedback("Choose a tenant and a collection.");
+      setFeedback("Choose a workspace and a collection.");
       return;
     }
     if (!canSaveCollection) return;
@@ -378,11 +395,9 @@ export function AddWidgetDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{t("Add widget")}</DialogTitle>
+          <DialogTitle>{t("Add to my day")}</DialogTitle>
           <DialogDescription>
-            {t(
-              "Combine your agenda with collection summaries in one dashboard. Everything is saved automatically, and you can reorder it by dragging.",
-            )}
+            {t("Choose what to show here. You can change it later.")}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
@@ -391,32 +406,34 @@ export function AddWidgetDialog({
               {t(feedback)}
             </p>
           ) : null}
-          <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted/60 p-1.5">
-            <Button
-              type="button"
-              variant={source === "collection" ? "default" : "ghost"}
-              size="sm"
-              className="gap-1.5"
-              onClick={() => setSource("collection")}
-            >
-              <TableProperties className="size-4" aria-hidden="true" />
-              {t("Collection")}
-            </Button>
-            <Button
-              type="button"
-              variant={source === "system" ? "default" : "ghost"}
-              size="sm"
-              className="gap-1.5"
-              onClick={() => setSource("system")}
-            >
-              <CalendarDays className="size-4" aria-hidden="true" />
-              {t("Personal")}
-            </Button>
+          <div className="@container grid grid-cols-2 gap-2 rounded-xl bg-muted/60 p-1.5">
+            {sourceOrder.map((option) => {
+              const Icon = option === "system" ? CalendarDays : TableProperties;
+              return (
+                <Button
+                  key={option}
+                  type="button"
+                  variant={source === option ? "default" : "ghost"}
+                  size="sm"
+                  className="gap-1.5"
+                  aria-pressed={source === option}
+                  onClick={() => setSource(option)}
+                >
+                  <Icon
+                    className="size-4 @max-[16rem]:hidden"
+                    aria-hidden="true"
+                  />
+                  {t(option === "system" ? "Personal" : "Collection")}
+                </Button>
+              );
+            })}
           </div>
 
           {source === "system" ? (
             <div className="space-y-2">
-              <Label htmlFor="widget-system">{t("System widget")}</Label>
+              <Label htmlFor="widget-system">
+                {t("What would you like to add?")}
+              </Label>
               <Select value={systemKind} onValueChange={setSystemKind}>
                 <SelectTrigger id="widget-system" className="w-full">
                   <SelectValue />
@@ -478,7 +495,7 @@ export function AddWidgetDialog({
                 refreshing={workspaces.loading}
                 error={
                   workspaces.failed
-                    ? t("Could not load the list of tenants.")
+                    ? t("Could not load the list of workspaces.")
                     : undefined
                 }
                 onRetry={workspaces.retry}
@@ -487,14 +504,14 @@ export function AddWidgetDialog({
                 refreshing={capabilities.loading}
                 error={
                   capabilities.failed
-                    ? t("Could not check collection access for this tenant.")
+                    ? t("Could not check collection access for this workspace.")
                     : undefined
                 }
                 onRetry={capabilities.retry}
               />
               {tenants.length !== 1 ? (
                 <div className="space-y-2">
-                  <Label htmlFor="widget-tenant">{t("Tenant")}</Label>
+                  <Label htmlFor="widget-tenant">{t("Workspace")}</Label>
                   <Select
                     value={tenantApiBasePath}
                     onValueChange={(path) => {
@@ -504,7 +521,7 @@ export function AddWidgetDialog({
                     disabled={tenants.length === 0}
                   >
                     <SelectTrigger id="widget-tenant" className="w-full">
-                      <SelectValue placeholder={t("Choose a tenant")} />
+                      <SelectValue placeholder={t("Choose a workspace")} />
                     </SelectTrigger>
                     <SelectContent>
                       {tenants.map((entry) => (
@@ -518,9 +535,7 @@ export function AddWidgetDialog({
                     </SelectContent>
                   </Select>
                   <p className="text-xs leading-5 text-muted-foreground">
-                    {t(
-                      "A tenant is the source data space. You will only see collections your user is allowed to access.",
-                    )}
+                    {t("You can only see collections you have access to.")}
                   </p>
                 </div>
               ) : null}
@@ -549,7 +564,7 @@ export function AddWidgetDialog({
                   refreshing={objects.loading}
                   error={
                     objects.failed
-                      ? t("Could not load this tenant's collections.")
+                      ? t("Could not load this workspace's collections.")
                       : undefined
                   }
                   onRetry={objects.retry}
@@ -558,13 +573,13 @@ export function AddWidgetDialog({
                 !capabilities.data.canReadWidgetCollections ? (
                   <p className="text-xs leading-5 text-muted-foreground">
                     {t(
-                      "You do not have access to collection widgets in this tenant.",
+                      "You do not have access to collections in this workspace.",
                     )}
                   </p>
                 ) : null}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="widget-kind">{t("Widget type")}</Label>
+                <Label htmlFor="widget-kind">{t("Show as")}</Label>
                 <Select value={kind} onValueChange={setKind}>
                   <SelectTrigger id="widget-kind" className="w-full">
                     <SelectValue />
@@ -595,7 +610,7 @@ export function AddWidgetDialog({
                 <ReadRefreshStatus
                   error={
                     plugins.failed
-                      ? t("Could not load this tenant's plugin widgets.")
+                      ? t("Could not load the add-ons for this workspace.")
                       : undefined
                   }
                   onRetry={plugins.retry}
@@ -725,7 +740,7 @@ export function AddWidgetDialog({
             }
           >
             {saving ? <LoaderCircle className="animate-spin" /> : null}
-            {t("Add widget")}
+            {t("Add to my day")}
           </Button>
         </DialogFooter>
       </DialogContent>

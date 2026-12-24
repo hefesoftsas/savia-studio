@@ -1,4 +1,20 @@
 export const pluginStoreMessages = {
+  Actualizaciones: ["Actualizaciones", "Updates", "Atualizações"],
+  "No hay actualizaciones pendientes.": [
+    "No hay actualizaciones pendientes.",
+    "There are no pending updates.",
+    "Não há atualizações pendentes.",
+  ],
+  "Ver todos los plugins": [
+    "Ver todos los plugins",
+    "View all plugins",
+    "Ver todos os plugins",
+  ],
+  "Actualizar y activar": [
+    "Actualizar y activar",
+    "Update and enable",
+    "Atualizar e ativar",
+  ],
   "No se pudieron cargar los ajustes.": [
     "No se pudieron cargar los ajustes.",
     "Unable to load settings.",

@@ -115,6 +115,44 @@ it("uses only the anonymous definition and requires captcha before posting allow
   expect(reset).toHaveBeenCalledWith("widget-id");
   await waitFor(() => expect(remove).toHaveBeenCalledWith("widget-id"));
 });
+it("wraps a long choice for display and submits only its option value", async () => {
+  const label = "Servicios para empresas y organizaciones comunitarias";
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      ...definition,
+      fields: [
+        {
+          name: "service",
+          label: "Servicio",
+          type: "select",
+          required: true,
+          options: [{ label, value: "org" }],
+        },
+      ],
+    }),
+  );
+  render(<PublicFormPage token="public-token" />);
+  const choice = await screen.findByRole("combobox", { name: /Servicio/ });
+  expect(choice).toBeInvalid();
+  fireEvent.change(choice, { target: { value: "org" } });
+  expect(choice).toBeValid();
+  expect(choice.nextElementSibling).toHaveAttribute("aria-hidden", "true");
+  expect(choice.nextElementSibling).toHaveTextContent(label);
+  await solve();
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ ok: true, reference: "received-456" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Enviar solicitud" }));
+  await screen.findByText("received-456");
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).values).toEqual({
+    service: "org",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Iniciar otro envío" }));
+  expect(await screen.findByRole("combobox", { name: /Servicio/ })).toHaveValue(
+    "",
+  );
+});
+
 it("clears the previous verification error when starting a new submission", async () => {
   render(<PublicFormPage token="public-token" />);
   await fill();
@@ -806,6 +844,7 @@ it("submits without a captcha widget when verification is disabled locally", asy
   const button = screen.getByRole("button", { name: "Enviar solicitud" });
   await waitFor(() => expect(button).toBeEnabled());
   expect(window.turnstile?.render).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("Verificación de seguridad")).toBeNull();
   fetchMock.mockResolvedValueOnce(
     new Response(JSON.stringify({ ok: true, reference: "local-123" })),
   );

@@ -104,11 +104,16 @@ function fixture(path) {
   return { data: [] };
 }
 
-for (const width of [390, 1440])
+for (const width of [390, 820, 1024, 1440])
   test.describe("Requests " + width, () => {
+    const tablet = width === 820 || width === 1024;
+    const touch = width === 390 || width === 820;
     test.use({
-      viewport: { width, height: width === 390 ? 844 : 1000 },
-      hasTouch: width === 390,
+      viewport: {
+        width,
+        height: width === 390 ? 844 : width === 1024 ? 768 : 1000,
+      },
+      hasTouch: touch,
     });
     test("toolbar, keyboard navigation and local diagnostics", async ({
       page,
@@ -163,14 +168,36 @@ for (const width of [390, 1440])
         .last();
       await page.evaluate(() => document.fonts.ready.then(() => true));
       const more = button("Más acciones del flow");
+      if (width === 390 || tablet) {
+        const title = toolbar.getByRole("textbox", { name: "Nombre del flow" });
+        await expect(title).toBeVisible();
+        expect((await title.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      }
       for (const theme of ["light", "dark"]) {
         await page.evaluate(
           (dark) => document.documentElement.classList.toggle("dark", dark),
           theme === "dark",
         );
-        await expect(toolbar).toHaveScreenshot(
-          "toolbar-" + width + "-" + theme + ".png",
-        );
+        if (tablet) {
+          await expect(page.locator(".workspace-tablet-rail")).toBeVisible();
+          const bar = await toolbar.boundingBox();
+          expect(bar.x).toBeGreaterThanOrEqual(100);
+          expect(bar.x + bar.width).toBeLessThanOrEqual(width + 1);
+          for (const control of [
+            more,
+            button("Ejecutar simulación"),
+            page.getByLabel("Modo de ejecución"),
+          ]) {
+            const box = await control.boundingBox();
+            expect(box.height).toBeGreaterThanOrEqual(44);
+            expect(box.width).toBeGreaterThanOrEqual(44);
+            expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+          }
+        } else {
+          await expect(toolbar).toHaveScreenshot(
+            "toolbar-" + width + "-" + theme + ".png",
+          );
+        }
         expect(
           await page.evaluate(() =>
             Math.max(
@@ -182,15 +209,30 @@ for (const width of [390, 1440])
             ),
           ),
         ).toBeLessThanOrEqual(1);
-        if (width === 390) await more.tap();
+        if (touch) await more.tap();
         else await more.press("Enter");
         await expect(
           page.getByRole("menuitem", { name: "Duplicar" }),
         ).toBeVisible();
         const menu = page.getByRole("menu");
-        await expect(menu).toHaveScreenshot(
-          "actions-" + width + "-" + theme + ".png",
-        );
+        if (tablet) {
+          const bounds = await menu.boundingBox();
+          expect(bounds.x).toBeGreaterThanOrEqual(0);
+          expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
+          expect(bounds.y + bounds.height).toBeLessThanOrEqual(
+            page.viewportSize().height + 1,
+          );
+          const items = await menu
+            .getByRole("menuitem")
+            .evaluateAll((elements) =>
+              elements.map((item) => item.offsetHeight),
+            );
+          expect(Math.min(...items)).toBeGreaterThanOrEqual(44);
+        } else {
+          await expect(menu).toHaveScreenshot(
+            "actions-" + width + "-" + theme + ".png",
+          );
+        }
         const contrast = await menu.evaluate((el) => {
           const ctx = document.createElement("canvas").getContext("2d");
           const luminance = (color) => {

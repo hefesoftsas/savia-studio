@@ -186,7 +186,7 @@ const decoderPath = fileURLToPath(
 export function encodeBrandIcon(packed: ReturnType<typeof packBrandIcon>) {
   const json = JSON.stringify(packed);
   const bytes = Buffer.byteLength(json);
-  if (bytes < 4096) return packed;
+  if (bytes < 2048) return packed;
   const encoded = deflateRawSync(json, { level: 9 }).toString("base64");
   // Leave room for the decoder import and call in each generated module.
   return encoded.length + 128 < bytes ? encoded : packed;

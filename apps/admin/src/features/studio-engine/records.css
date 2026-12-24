@@ -438,6 +438,297 @@
 .records-command-filter-trigger {
   position: relative;
 }
+.mobile-command-label {
+  display: none;
+}
+.mobile-record-cards {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mobile-record-list {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px 0;
+}
+.savia-crm .mobile-record-sort select,
+.savia-crm .mobile-record-sort button {
+  width: 100%;
+  min-height: 44px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: max(1rem, 16px);
+}
+.mobile-record-sort button {
+  margin-top: 8px;
+}
+.mobile-record-card {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--card-foreground);
+  overflow-wrap: anywhere;
+}
+.mobile-record-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.mobile-record-select {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  cursor: pointer;
+}
+.mobile-record-select input {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  accent-color: var(--primary);
+}
+.mobile-record-heading > strong,
+.savia-crm .mobile-record-open {
+  flex: 1;
+  min-width: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.mobile-record-open {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  text-align: left;
+  color: var(--primary);
+}
+.mobile-record-open svg {
+  flex: none;
+}
+.mobile-record-fields {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 0;
+}
+.mobile-record-fields > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.mobile-record-fields dt {
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+.mobile-record-fields dd {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mobile-record-disclosure {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.mobile-record-sort > summary,
+.mobile-record-disclosure > summary {
+  display: list-item;
+  min-height: 44px;
+  padding: 11px 0;
+  color: var(--primary);
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+}
+.mobile-record-actions .records-table-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 0 8px;
+}
+.mobile-record-actions .records-table-row-actions button {
+  width: auto;
+  min-width: 44px;
+  height: auto;
+  min-height: 44px;
+  gap: 8px;
+  padding-inline: 12px;
+  font-size: 15px;
+}
+@media (max-width: 767px),
+  (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
+  .savia-crm .records-panel {
+    border: 0;
+    box-shadow: none;
+  }
+  .records-panel-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 0;
+  }
+  .records-panel-body {
+    padding: 0;
+  }
+  .mobile-record-list {
+    padding: 6px 0 12px;
+    gap: 8px;
+  }
+  .records-selection-toolbar {
+    position: sticky;
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    z-index: 10;
+  }
+  .records-selection-toolbar [data-slot="card"] {
+    position: static;
+    width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    background: var(--card);
+    box-shadow: 0 4px 20px rgb(0 0 0 / 0.12);
+  }
+  .records-selection-toolbar [data-slot="card"] > div {
+    flex: 1 0 100%;
+  }
+  .records-selection-toolbar [data-slot="card"] > button {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+  }
+  .records-selection-toolbar button {
+    min-height: 44px;
+  }
+  .savia-crm .records-panel-toolbar .view-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 8px;
+    padding-top: 4px;
+    overflow: visible;
+    white-space: normal;
+  }
+  .savia-crm .records-panel-toolbar .view-tabs > select {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    font-size: max(1rem, 16px);
+  }
+  .savia-crm .records-panel-toolbar .view-tabs button {
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px 4px;
+    font-size: 15px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .records-panel-toolbar .save-view-trigger {
+    gap: 6px;
+  }
+  .records-command-more {
+    min-width: 0;
+  }
+  .records-command-more[open] {
+    flex: 1 1 100%;
+  }
+  .records-command-more > summary {
+    display: list-item;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--foreground);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .records-command-more-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 8px;
+  }
+  .records-panel .records-command-search .search-wrap input {
+    height: 44px;
+    font-size: 16px;
+  }
+  .savia-crm .records-panel-body .records-list {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .records-command-toolbar {
+    align-items: stretch;
+    gap: 12px;
+  }
+  .records-command-search {
+    flex-basis: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .records-command-search .records-command-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .records-command-field .view-config-sr-only {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+    font-size: 14px;
+  }
+  .savia-crm .records-panel .records-command-field .select-input,
+  .records-command-search input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .records-command-actions {
+    width: 100%;
+    margin-left: 0;
+    gap: 8px;
+  }
+  .records-command-actions button,
+  #header-actions button:has(.mobile-command-label) {
+    min-height: 44px;
+    width: auto;
+    min-width: 44px;
+    gap: 6px;
+    padding-inline: 12px;
+    font-size: 14px;
+  }
+  .mobile-command-label {
+    display: inline;
+  }
+  .records-filters-popover {
+    max-height: min(80dvh, 42rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .records-filters-popover input,
+  .records-filters-popover select {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .records-filters-popover-footer button {
+    min-height: 44px;
+  }
+}
 .records-filters-popover-footer {
   display: flex;
   justify-content: flex-end;
@@ -536,8 +827,8 @@
   font-size: 13px;
 }
 .records-table input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
+  width: 20px;
+  height: 20px;
   accent-color: var(--primary);
 }
 .records-table-actions-column {
@@ -637,24 +928,91 @@
 .filter-row select {
   min-width: 110px;
 }
-@media (max-width: 700px) {
+@media (max-width: 767px),
+  (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
+  .view-config-drawer {
+    width: 100%;
+    max-width: 100%;
+    border: 0;
+  }
   .view-config-header {
-    padding: 18px 16px 12px;
+    gap: 10px;
+    padding: 16px 16px 12px;
+  }
+  .view-config-title-row [data-slot="drawer-description"],
+  .view-config-tabs button,
+  .view-config-actions button,
+  .view-column-visibility,
+  .view-config-advanced > label,
+  .view-config-empty,
+  .view-saved-list li > button:first-child {
+    font-size: 0.875rem;
+  }
+  .view-config-count,
+  .view-config-search-hint,
+  .view-column-source,
+  .view-saved-list h4,
+  .view-config-save-status {
+    font-size: 0.8125rem;
   }
   .view-config {
     padding: 16px 16px 20px;
+    overscroll-behavior: contain;
+  }
+  .view-config input,
+  .view-config select {
+    min-height: 44px;
+    font-size: max(16px, 1rem);
+  }
+  .view-config-actions {
+    flex-wrap: wrap;
+    margin: 0;
+    gap: 6px;
+  }
+  .view-config-actions button {
+    flex: 1 1 auto;
+    padding-inline: 4px;
+  }
+  .view-config-tabs button,
+  .view-config-actions button,
+  .view-saved-list li > button:first-child {
+    height: auto;
+    min-height: 44px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .view-config-footer {
+    flex-wrap: wrap;
+    gap: 8px;
     padding: 12px 16px 16px;
   }
+  .view-config-footer button {
+    flex: 1 0 auto;
+  }
   .view-column-item {
-    grid-template-columns: 32px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 12px;
+  }
+  .view-column-details {
+    grid-row: 1;
+    grid-column: 1 / -1;
   }
   .view-column-visibility {
-    grid-column: 2;
+    grid-row: 2;
+    grid-column: 1;
     justify-self: start;
-    padding: 0 0 3px;
+    min-height: 44px;
+    gap: 8px;
+    padding: 0;
   }
+  .view-column-moves {
+    display: flex;
+    grid-row: 2;
+    grid-column: 2;
+    gap: 8px;
+  }
+}
+@media (max-width: 700px) {
   .filter-row,
   .save-view-row {
     flex-wrap: wrap;
@@ -674,4 +1032,292 @@
   .records-command-search {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* On a phone turned sideways, leave room for the results below the controls. */
+@media (pointer: coarse) and (orientation: landscape) and (min-width: 540px) and (max-width: 1023px) and (max-height: 500px) {
+  .savia-crm .records-panel-toolbar .view-tabs:has(> select) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .savia-crm .records-panel-toolbar .view-tabs > select {
+    grid-column: auto;
+  }
+  .records-command-search {
+    flex-basis: 27rem;
+  }
+  .records-command-search:has(.records-command-field) {
+    grid-template-columns: minmax(0, 1fr) min(21rem, 60%);
+  }
+  .records-command-search .records-command-field {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+  .records-command-actions:not(:has(details[open])) {
+    width: auto;
+  }
+  .view-config-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    align-items: center;
+    padding-block: 8px;
+  }
+  .view-config-title-row {
+    display: contents;
+  }
+  .view-config-title-row [data-slot="drawer-description"] {
+    max-width: none;
+    margin-top: 0;
+  }
+  .view-config-title-row > button {
+    grid-area: 1 / 4;
+  }
+  .view-config-count,
+  .view-config-tabs {
+    align-self: center;
+  }
+  .view-config {
+    padding-block: 10px;
+  }
+  .view-config-columns {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 10px;
+  }
+  .view-config-columns > :not(.view-config-search, .view-config-actions) {
+    grid-column: 1 / -1;
+  }
+  .view-column-item {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    padding: 8px;
+  }
+  .view-column-details,
+  .view-column-visibility,
+  .view-column-moves {
+    grid-area: auto;
+  }
+  .view-config-footer {
+    padding-block: 8px;
+  }
+  .view-config-footer button {
+    flex-grow: 0;
+  }
+}
+
+/* Adapt the controls to the record panel, including narrow desktop panes. */
+.savia-crm .records-panel[data-labeled-controls] {
+  min-width: 0;
+  container: records-pane / inline-size;
+}
+.savia-crm .records-panel[data-labeled-controls] .mobile-command-label {
+  display: inline;
+}
+.savia-crm .records-panel[data-labeled-controls] .save-view-trigger,
+.savia-crm
+  .records-panel[data-labeled-controls]
+  .records-command-actions
+  button:has(.mobile-command-label) {
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  gap: 7px;
+  padding-inline: 11px;
+  font-size: 14px;
+}
+.savia-crm .records-panel[data-labeled-controls] .records-command-search input,
+.savia-crm .records-panel[data-labeled-controls] .records-command-field select {
+  min-height: 44px;
+  font-size: 16px;
+}
+.savia-crm
+  .records-panel[data-labeled-controls]:not([data-compact-pane])
+  .records-panel-toolbar {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: 12px;
+}
+.savia-crm
+  .records-panel[data-labeled-controls]:not([data-compact-pane])
+  .view-tabs {
+  min-width: 0;
+  gap: 10px;
+  align-items: center;
+}
+.savia-crm
+  .records-panel[data-labeled-controls]:not([data-compact-pane])
+  .view-tabs
+  > select {
+  width: min(13rem, 45%);
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+.savia-crm
+  .records-panel[data-labeled-controls]:not([data-compact-pane])
+  .records-history-action {
+  padding-bottom: 3px;
+}
+.savia-crm
+  .records-panel[data-labeled-controls]:not([data-compact-pane])
+  .records-command-toolbar {
+  grid-column: 1 / -1;
+  align-items: stretch;
+}
+.savia-crm .records-panel[data-labeled-controls] .records-command-search {
+  flex-basis: 100%;
+}
+.savia-crm .records-panel[data-labeled-controls] .records-command-actions {
+  margin-left: 0;
+}
+.savia-crm
+  .records-panel[data-labeled-controls]:not([data-compact-pane])
+  .view-tabs
+  button {
+  font-size: 14px;
+}
+.savia-crm
+  .records-panel[data-labeled-controls]
+  .records-history-action
+  button {
+  min-height: 44px;
+  font-size: 14px;
+}
+.savia-crm .records-panel[data-labeled-controls] .records-table table {
+  font-size: 14px;
+}
+.savia-crm .records-panel[data-labeled-controls] .records-table :is(th, td) {
+  padding-inline: 8px;
+}
+.savia-crm .records-panel[data-labeled-controls] .records-table th button {
+  max-width: 100%;
+  padding-inline: 4px;
+}
+.savia-crm
+  .records-panel
+  .records-table
+  :is(th, td):has(input[type="checkbox"]):first-child {
+  padding-inline: 0;
+  vertical-align: middle;
+}
+.savia-crm .records-panel[data-labeled-controls] .records-table-primary-column {
+  min-width: 0;
+}
+.savia-crm
+  .records-panel[data-labeled-controls]
+  .records-table-primary-column
+  button {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@container records-pane (min-width: 57rem) {
+  .savia-crm
+    .records-panel[data-labeled-controls]:not([data-compact-pane])
+    .records-command-search {
+    flex: 1 1 23rem;
+  }
+  .savia-crm
+    .records-panel[data-labeled-controls]:not([data-compact-pane])
+    .records-command-actions {
+    flex: 0 1 auto;
+  }
+}
+.savia-crm .records-panel[data-labeled-controls] .records-table-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.savia-crm .records-panel[data-labeled-controls] .records-table-shell::before,
+.savia-crm .records-panel[data-labeled-controls] .records-table-shell::after {
+  display: none;
+}
+.savia-crm
+  .records-panel[data-labeled-controls]
+  .records-table-scroll-controls {
+  position: static;
+  order: -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 0;
+  pointer-events: auto;
+}
+.savia-crm .records-panel[data-labeled-controls] .records-table-scroll-control {
+  position: static;
+  transform: none;
+  width: auto;
+  min-height: 44px;
+  height: auto;
+  gap: 6px;
+  padding: 8px 12px;
+  box-shadow: none;
+  font-size: 14px;
+}
+.savia-crm .records-panel[data-narrow-pane] .records-panel-toolbar {
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: 12px;
+}
+.savia-crm .records-panel[data-narrow-pane] .records-panel-body {
+  padding-inline: 12px;
+}
+.savia-crm .records-panel[data-narrow-pane] .view-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow: visible;
+  white-space: normal;
+}
+.savia-crm .records-panel[data-narrow-pane] .view-tabs > select {
+  flex: 1 1 12rem;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+.savia-crm .records-panel[data-narrow-pane] .records-command-search {
+  grid-template-columns: minmax(0, 1fr);
+}
+.savia-crm
+  .records-panel[data-narrow-pane]
+  .records-command-field
+  .view-config-sr-only {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
+  font-size: 14px;
+}
+.savia-crm .records-panel[data-narrow-pane] .records-command-search input,
+.savia-crm .records-panel[data-narrow-pane] .records-command-field select {
+  min-height: 44px;
+  font-size: 16px;
+}
+.savia-crm .records-panel[data-narrow-pane] .records-command-actions {
+  width: 100%;
+}
+.savia-crm .records-panel[data-compact-pane] .records-command-search input,
+.savia-crm .records-panel[data-compact-pane] .records-command-field select {
+  min-height: 44px;
+  font-size: 16px;
+}
+.view-config-drawer-touch .view-column-item {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  padding: 10px;
+}
+.view-config-drawer-touch .view-column-moves {
+  display: flex;
+  gap: 6px;
+}
+.view-config-drawer-touch .view-column-moves button,
+.view-config-drawer-touch .view-config-tabs button,
+.view-config-drawer-touch .view-config-actions button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.view-config-drawer-touch .view-config input,
+.view-config-drawer-touch .view-config select {
+  min-height: 44px;
+  font-size: 16px;
 }

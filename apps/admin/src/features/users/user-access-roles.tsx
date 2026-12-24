@@ -63,12 +63,12 @@ export function UserAccessRoles() {
   ]);
   return (
     <fieldset className="space-y-3 border-t pt-4 md:col-span-2">
-      <legend className="text-sm font-medium">{t("Tenant roles")}</legend>
-      <p className="text-sm text-muted-foreground">
-        {t(
-          "Select roles created in Roles and permissions for this tenant. They add access to the base role.",
-        )}
-      </p>
+      <legend className="text-sm font-medium">{t("Additional roles")}</legend>
+      {available.length > 0 && !roles.error && (
+        <p className="text-sm text-muted-foreground">
+          {t("Choose other roles only if this person needs more access.")}
+        </p>
+      )}
       {removedRoles && (
         <p role="status" className="text-sm">
           {t("Some selected roles are no longer available and were removed.")}
@@ -83,7 +83,7 @@ export function UserAccessRoles() {
         </p>
       )}
       {!scope ? (
-        <p className="text-sm">{t("Select a tenant to see its roles.")}</p>
+        <p className="text-sm">{t("Select a workspace to see its roles.")}</p>
       ) : roles.isPending ? (
         <p role="status">{t("Loading permissions…")}</p>
       ) : roles.error ? (
@@ -92,27 +92,25 @@ export function UserAccessRoles() {
           <Button
             type="button"
             variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             onClick={() => void roles.refetch()}
           >
             <RotateCcw aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
-              {t("Reload permissions")}
-            </span>
+            <span>{t("Reload permissions")}</span>
           </Button>
         </div>
       ) : available.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {t(
-            "No enabled custom roles in this tenant. Roles from other tenants are not available here.",
-          )}
+          {t("No additional roles are available in this workspace.")}
         </p>
       ) : (
         available.map((role) => (
-          <label key={role.id} className="flex items-start gap-3 text-sm">
+          <label
+            key={role.id}
+            className="flex min-h-11 cursor-pointer items-start gap-3 py-2 text-sm"
+          >
             <input
               type="checkbox"
-              className="mt-1"
+              className="mt-0.5 shrink-0"
               checked={selected.includes(role.id)}
               disabled={atRoleLimit && !selected.includes(role.id)}
               onBlur={field.onBlur}

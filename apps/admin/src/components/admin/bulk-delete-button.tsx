@@ -67,16 +67,10 @@ export const BulkDeleteButton = <
       disabled={isPending}
       aria-label={typeof label === "string" ? label : undefined}
       title={typeof label === "string" ? label : undefined}
-      className={cn(
-        "h-9",
-        icon && "max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0",
-        className,
-      )}
+      className={cn("h-9", className)}
     >
       {icon}
-      <span className={icon ? "sr-only sm:not-sr-only" : undefined}>
-        {label}
-      </span>
+      <span>{label}</span>
     </Button>
   );
 };

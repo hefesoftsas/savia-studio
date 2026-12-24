@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
+import { modules } from "../../apps/admin/scripts/personal-modules.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -311,6 +312,8 @@ async function installFixtures(
               }
             : null,
       });
+    } else if (path === "/api/notifications") {
+      response = fixtureResponse({ data: { items: [], nextCursor: null } });
     } else if (path === "/api/notifications/count") {
       response = fixtureResponse({ data: { count: 0 } });
     } else if (path === "/api/health") {
@@ -391,14 +394,12 @@ async function installFixtures(
           "my-day": !certify || screen === "my-day",
           pages: !certify || screen === "pages",
           "companion-recordings": !certify || screen === "companion-recordings",
-          moduleVersions: certify
-            ? { [screen]: "2.0.0" }
-            : {
-                bookings: "2.0.0",
-                pages: "2.0.0",
-                "companion-recordings": "2.0.0",
-                "my-day": "2.0.0",
-              },
+          moduleVersions: Object.fromEntries(
+            (certify
+              ? [screen]
+              : ["bookings", "pages", "companion-recordings", "my-day"]
+            ).map((key) => [key, modules[key].version]),
+          ),
         },
       });
     } else if (path === "/v1/office-settings") {
@@ -459,13 +460,21 @@ async function installFixtures(
         data: [
           {
             id: "google-calendar",
-            provider: "google_calendar",
-            status: "connected",
-            displayName: "Alex’s calendar",
-            capabilities: ["read-events"],
+            kind: "personal-integration-connection",
+            attributes: {
+              provider: "google_calendar",
+              status: "connected",
+              externalAccountLabel: "Alex’s calendar",
+              scopes: ["read-events"],
+              lastValidatedAt: "2026-12-01T12:00:00.000Z",
+              createdAt: "2026-12-01T12:00:00.000Z",
+              updatedAt: "2026-12-01T12:00:00.000Z",
+            },
           },
         ],
       });
+    } else if (path === "/v1/personal-integrations/events") {
+      response = fixtureResponse({ data: [] });
     } else if (path === "/v1/personal-integrations/providers") {
       response = fixtureResponse({ data: [] });
     } else if (path === "/v1/personal-integrations/calendars") {
@@ -853,12 +862,19 @@ try {
       const h1 = await page.locator("main h1").allTextContents();
       if (audit) {
         try {
-          audit.action = await (
-            await import("./audit.mjs")
-          ).keyboardAction(page, scenario.id);
+          const {
+            keyboardAction,
+            checkPhoneNavigation,
+            checkTabletNavigation,
+          } = await import("./audit.mjs");
+          if (scenario.id === "my-day") {
+            if (viewport.isMobile) await checkPhoneNavigation(page);
+            else await checkTabletNavigation(page, Boolean(viewport.hasTouch));
+          }
+          audit.action = await keyboardAction(page, scenario.id);
         } catch (error) {
           consoleErrors.push(
-            "Keyboard interaction failed: " + error.message.split("\n")[0],
+            "Screen interaction failed: " + error.message.split("\n")[0],
           );
         }
       }

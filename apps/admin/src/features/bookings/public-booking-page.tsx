@@ -663,7 +663,7 @@ function PublicBookingLink({ token }: { token: string }) {
         ? bookingLimitMessage(submissionLimit)
         : error;
   return (
-    <main className="mx-auto grid max-w-3xl gap-5 px-4 py-6 md:gap-7 md:py-12">
+    <main className="mx-auto grid max-w-3xl gap-5 px-4 max-md:pb-[calc(2rem+env(safe-area-inset-bottom))] py-6 md:gap-7 md:py-12">
       <header className="grid gap-3">
         <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
           {catalog.title}

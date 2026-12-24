@@ -1,5 +1,10 @@
 # Example Tasks
 
+The workbench shows a table on larger screens. On phones, tasks appear as
+individual entries with a labeled management action. Search stays visible,
+while the collection summary and secondary actions can be expanded as needed.
+The example provides Spanish, English, and Portuguese captions.
+
 Run from the repository root:
 
 ```sh

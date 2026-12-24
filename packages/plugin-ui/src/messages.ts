@@ -273,6 +273,57 @@ export const messages = {
     "Resumo da coleção",
   ],
   Prioridad: ["Prioridad", "Priority", "Prioridade"],
+  Mostrar: ["Mostrar", "Show", "Mostrar"],
+  Filtros: ["Filtros", "Filters", "Filtros"],
+  Activos: ["Activos", "Active", "Ativos"],
+  Opciones: ["Opciones", "Options", "Opções"],
+  "Grabar audio": ["Grabar audio", "Record audio", "Gravar áudio"],
+  "Responder pregunta": [
+    "Responder pregunta",
+    "Answer question",
+    "Responder pergunta",
+  ],
+  "Responder preguntas": [
+    "Responder preguntas",
+    "Answer questions",
+    "Responder perguntas",
+  ],
+  "%{count} de %{total}": [
+    "%{count} de %{total}",
+    "%{count} of %{total}",
+    "%{count} de %{total}",
+  ],
+  "Responde las que quieras. Podrás revisar el mensaje antes de enviarlo.": [
+    "Responde las que quieras. Podrás revisar el mensaje antes de enviarlo.",
+    "Answer any you like. You can review the message before sending it.",
+    "Responda às que quiser. Você poderá revisar a mensagem antes de enviá-la.",
+  ],
+  "Tu respuesta": ["Tu respuesta", "Your answer", "Sua resposta"],
+  "Grabar respuesta": ["Grabar respuesta", "Record answer", "Gravar resposta"],
+  "Grabar respuesta %{number}": [
+    "Grabar respuesta %{number}",
+    "Record answer %{number}",
+    "Gravar resposta %{number}",
+  ],
+  "Transcribiendo…": ["Transcribiendo…", "Transcribing…", "Transcrevendo…"],
+  "Grabando…": ["Grabando…", "Recording…", "Gravando…"],
+  "Autorizar y transcribir": [
+    "Autorizar y transcribir",
+    "Authorize and transcribe",
+    "Autorizar e transcrever",
+  ],
+  Descartar: ["Descartar", "Discard", "Descartar"],
+  "Añadir al mensaje": [
+    "Añadir al mensaje",
+    "Add to message",
+    "Adicionar à mensagem",
+  ],
+  "El mensaje supera el límite por %{count} caracteres. Acorta las respuestas o el borrador.":
+    [
+      "El mensaje supera el límite por %{count} caracteres. Acorta las respuestas o el borrador.",
+      "The message is %{count} characters over the limit. Shorten the answers or draft.",
+      "A mensagem excede o limite em %{count} caracteres. Encurte as respostas ou o rascunho.",
+    ],
   "Buscar registros": [
     "Buscar registros",
     "Search records",

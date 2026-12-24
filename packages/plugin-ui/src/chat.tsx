@@ -7,6 +7,8 @@ import {
   type Ref,
 } from "react";
 import "./chat.css";
+import { usePhoneLayout } from "./phone-layout";
+import { useWorkbenchMessages } from "./localization";
 
 type Slot = { children?: ReactNode; className?: string };
 
@@ -113,6 +115,7 @@ export function ChatComposer({
   className = "",
   sendClassName = "",
 }: ChatComposerProps) {
+  const phone = usePhoneLayout();
   const locked = useRef(false);
   const blocked =
     disabled ||
@@ -141,6 +144,7 @@ export function ChatComposer({
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (
+            phone ||
             e.key !== "Enter" ||
             e.shiftKey ||
             e.nativeEvent.isComposing ||
@@ -249,7 +253,7 @@ export function ChatVoiceButton({
   onVoice,
   onError,
   disabled,
-  label = "Grabar audio",
+  label,
   className,
 }: {
   record: (signal: AbortSignal) => Promise<File | null>;
@@ -259,6 +263,7 @@ export function ChatVoiceButton({
   label?: string;
   className?: string;
 }) {
+  const t = useWorkbenchMessages();
   const session = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => session.current?.abort(), []);
   async function start() {
@@ -284,7 +289,7 @@ export function ChatVoiceButton({
       disabled={disabled}
       onClick={() => void start()}
     >
-      {label}
+      {label ?? t("Grabar audio")}
     </button>
   );
 }
@@ -352,9 +357,10 @@ function QuestionDialog({
   draft = "",
   maxLength,
   disabled,
-  draftLabel = "Añadir al mensaje",
+  draftLabel,
   onDraft,
 }: ChatQuestionFormProps & { prompts: readonly string[] }) {
+  const t = useWorkbenchMessages();
   const dialog = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -460,8 +466,10 @@ function QuestionDialog({
         disabled={disabled}
         onClick={() => dialog.current?.showModal()}
       >
-        {prompts.length === 1 ? "Responder pregunta" : "Responder preguntas"} ·{" "}
-        {prompts.length}
+        {prompts.length === 1
+          ? t("Responder pregunta")
+          : t("Responder preguntas")}{" "}
+        · {prompts.length}
       </button>
       <dialog
         ref={dialog}
@@ -470,15 +478,19 @@ function QuestionDialog({
         className="sv-questions"
       >
         <header>
-          <strong id={title}>Responder preguntas</strong>
+          <strong id={title}>{t("Responder preguntas")}</strong>
           <span>
-            {completed.length} de {prompts.length}
+            {t("%{count} de %{total}", {
+              count: completed.length,
+              total: prompts.length,
+            })}
           </span>
         </header>
         <div ref={bodyRef} className="sv-questions-body">
           <p>
-            Responde las que quieras. Podrás revisar el mensaje antes de
-            enviarlo.
+            {t(
+              "Responde las que quieras. Podrás revisar el mensaje antes de enviarlo.",
+            )}
           </p>
           {prompts.map((prompt, i) => (
             <div key={i}>
@@ -489,7 +501,7 @@ function QuestionDialog({
                   </span>
                   <textarea
                     rows={2}
-                    placeholder="Tu respuesta"
+                    placeholder={t("Tu respuesta")}
                     value={answers[i] ?? ""}
                     onChange={(e) => {
                       const value = e.currentTarget.value;
@@ -505,8 +517,10 @@ function QuestionDialog({
                   <button
                     type="button"
                     className="sv-answer-mic"
-                    aria-label={"Grabar respuesta " + (i + 1)}
-                    title="Grabar respuesta"
+                    aria-label={t("Grabar respuesta %{number}", {
+                      number: i + 1,
+                    })}
+                    title={t("Grabar respuesta")}
                     disabled={disabled || !!clip}
                     onClick={() => void dictate(i)}
                   >
@@ -531,7 +545,7 @@ function QuestionDialog({
                   <span role={clip.error ? "alert" : "status"}>
                     {clip.error ||
                       clip.notice ||
-                      (clip.file ? "Transcribiendo…" : "Grabando…")}
+                      (clip.file ? t("Transcribiendo…") : t("Grabando…"))}
                   </span>
                   {clip.file && (clip.notice || clip.error) && (
                     <button
@@ -539,11 +553,13 @@ function QuestionDialog({
                       disabled={disabled}
                       onClick={() => void dictate(i, clip.file, !!clip.notice)}
                     >
-                      {clip.notice ? "Autorizar y transcribir" : "Reintentar"}
+                      {clip.notice
+                        ? t("Autorizar y transcribir")
+                        : t("Reintentar")}
                     </button>
                   )}
                   <button type="button" onClick={discard}>
-                    {clip.error || clip.notice ? "Descartar" : "Cancelar"}
+                    {clip.error || clip.notice ? t("Descartar") : t("Cancelar")}
                   </button>
                 </div>
               )}
@@ -553,8 +569,10 @@ function QuestionDialog({
         <footer>
           {excess > 0 && (
             <small role="alert">
-              El mensaje supera el límite por {excess} caracteres. Acorta las
-              respuestas o el borrador.
+              {t(
+                "El mensaje supera el límite por %{count} caracteres. Acorta las respuestas o el borrador.",
+                { count: excess },
+              )}
             </small>
           )}
           <button
@@ -562,7 +580,7 @@ function QuestionDialog({
             className="sv-questions-close"
             onClick={() => dialog.current?.close()}
           >
-            Cerrar
+            {t("Cerrar")}
           </button>
           <button
             type="button"
@@ -573,7 +591,7 @@ function QuestionDialog({
               setAnswers([]);
             }}
           >
-            {draftLabel}
+            {draftLabel ?? t("Añadir al mensaje")}
           </button>
         </footer>
       </dialog>

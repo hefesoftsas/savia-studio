@@ -417,6 +417,10 @@
     {
       "filename": "0132_public_quote_agents.sql",
       "sha256": "ea78ddb456b0a8f7eac36aa532a72e6efac479a660762a21a759db186604180e"
+    },
+    {
+      "filename": "0133_personal_workspace_mobile_releases.sql",
+      "sha256": "0a447b42a4821dad39249900a27f7a1bd7ae6771431582ff0a089fb3b92660bd"
     }
   ],
   "sqliteOnlyDerivedTables": [

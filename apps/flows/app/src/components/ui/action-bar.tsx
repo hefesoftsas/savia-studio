@@ -7,6 +7,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/utils/utils";
+import { useFlowsMessages } from "@/savia/messages";
 
 export interface ActionBarGroupProps {
   children: React.ReactNode;
@@ -60,6 +61,8 @@ export interface ActionBarButtonProps {
   className?: string;
   tooltip?: React.ReactNode;
   accessibleName?: string;
+  /** Show the accessible action name alongside its icon on touch screens. */
+  mobileLabel?: boolean;
   children: React.ReactNode;
   tooltipSide?: "top" | "bottom" | "left" | "right";
 }
@@ -70,15 +73,21 @@ export function ActionBarButton({
   className = "",
   tooltip,
   accessibleName,
+  mobileLabel = false,
   children,
   tooltipSide = "top",
 }: ActionBarButtonProps) {
+  const t = useFlowsMessages();
   const trigger = (
     <Button
       onClick={onClick}
       disabled={disabled}
       aria-label={
-        accessibleName ?? (typeof tooltip === "string" ? tooltip : undefined)
+        accessibleName
+          ? t(accessibleName)
+          : typeof tooltip === "string"
+            ? t(tooltip)
+            : undefined
       }
       className={cn(
         actionBarButtonBaseClassName,
@@ -89,7 +98,14 @@ export function ActionBarButton({
         },
       )}
     >
-      <span className={cn({ "opacity-50": disabled })}>{children}</span>
+      <span className={cn("flows-action-content", { "opacity-50": disabled })}>
+        {children}
+        {mobileLabel && (accessibleName || typeof tooltip === "string") && (
+          <span className="flows-action-mobile-label" aria-hidden="true">
+            {t(accessibleName || (typeof tooltip === "string" ? tooltip : ""))}
+          </span>
+        )}
+      </span>
     </Button>
   );
   if (!tooltip) {
@@ -99,7 +115,9 @@ export function ActionBarButton({
     <Tooltip delayDuration={0}>
       <div className="rounded-none overflow-hidden">
         <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-        <TooltipContent side={tooltipSide}>{tooltip}</TooltipContent>
+        <TooltipContent side={tooltipSide}>
+          {typeof tooltip === "string" ? t(tooltip) : tooltip}
+        </TooltipContent>
       </div>
     </Tooltip>
   );

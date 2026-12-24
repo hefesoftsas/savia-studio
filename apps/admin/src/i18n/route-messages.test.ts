@@ -24,7 +24,7 @@ it("loads administration copy on demand for existing and new providers", async (
     createAppI18nProvider("en").translate("savia.account.profile.avatarAlt", {
       name: "Ada",
     }),
-  ).toBe("Avatar of Ada");
+  ).toBe("Profile picture of Ada");
   expect(spanish.translate("savia.users.unknown", { _: "fallback" })).toBe(
     "fallback",
   );

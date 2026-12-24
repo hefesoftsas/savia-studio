@@ -1,3 +1,4 @@
+import "./assistant-panel.css";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
@@ -105,8 +106,15 @@ export default function AssistantPanel({
 
   return (
     <SheetContent
+      onOpenAutoFocus={(event) => {
+        // Focusing the expand control would open its tooltip and consume Escape.
+        if (event.currentTarget instanceof HTMLElement) {
+          event.preventDefault();
+          event.currentTarget.focus({ preventScroll: true });
+        }
+      }}
       className={cn(
-        "flex h-full w-full flex-col gap-0 p-0",
+        "assistant-panel flex h-full w-full flex-col gap-0 p-0",
         expanded
           ? "sm:w-[min(72rem,calc(100vw-2rem))] sm:max-w-none"
           : externalProvider
@@ -114,10 +122,10 @@ export default function AssistantPanel({
             : "sm:max-w-xl",
       )}
     >
-      <SheetHeader className="border-b border-border/60 bg-card/60 px-4 py-3 backdrop-blur-xs">
-        <div className="flex items-center justify-between gap-2 pr-8">
+      <SheetHeader className="border-b border-border/60 bg-card/60 px-4 py-3 backdrop-blur-xs max-sm:py-2">
+        <div className="flex items-center justify-between gap-2 pr-11 max-sm:grid max-sm:min-h-11 max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-1">
           {externalProvider ? (
-            <div>
+            <div className="min-w-0 wrap-anywhere">
               <SheetTitle className="break-words text-base font-semibold leading-snug text-foreground">
                 {externalProvider.title}
               </SheetTitle>
@@ -140,14 +148,14 @@ export default function AssistantPanel({
                 <SheetTitle className="text-sm font-semibold tracking-tight text-foreground">
                   {t("History")}
                 </SheetTitle>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="hidden text-[11px] text-muted-foreground sm:block">
                   {t("Previous conversations")}
                 </p>
               </div>
             </div>
           ) : (
             <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary shadow-2xs">
+              <div className="hidden size-8 items-center justify-center rounded-lg bg-primary/10 text-primary shadow-2xs sm:flex">
                 <Sparkles className="size-4" />
               </div>
               <div>
@@ -156,7 +164,7 @@ export default function AssistantPanel({
                     {t("Savia assistant")}
                   </SheetTitle>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="hidden text-[11px] text-muted-foreground sm:block">
                   {t("Answers to help you decide and act")}
                 </p>
               </div>
@@ -171,6 +179,7 @@ export default function AssistantPanel({
                   variant="ghost"
                   size="icon"
                   className="hidden sm:inline-flex"
+                  data-assistant-resize=""
                   aria-label={txExternal(
                     expanded ? "Restore chat size" : "Expand chat",
                   )}
@@ -198,14 +207,14 @@ export default function AssistantPanel({
                   size="sm"
                   onClick={handleOpenHistory}
                   disabled={isAssistantBusy || history.saving}
-                  className="relative h-8 gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                  className="relative h-8 gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/70 max-sm:flex-col max-sm:gap-0.5 max-sm:px-1!"
                   aria-label={t("Show history")}
                   title={t("Conversation history")}
                 >
                   <History className="size-3.5" />
-                  <span className="hidden sm:inline">{t("History")}</span>
+                  <span>{t("History")}</span>
                   {threads.length > 0 ? (
-                    <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-[10px] font-semibold text-primary">
+                    <span className="hidden h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-[10px] font-semibold text-primary sm:flex">
                       {threads.length}
                     </span>
                   ) : null}
@@ -216,11 +225,12 @@ export default function AssistantPanel({
                   size="icon"
                   onClick={handleNewThread}
                   disabled={isAssistantBusy || history.saving}
-                  className="size-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                  className="size-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/70 max-sm:w-auto max-sm:flex-col max-sm:gap-0.5 max-sm:px-1 max-sm:text-xs"
                   aria-label={t("New conversation")}
                   title={t("New conversation")}
                 >
                   <SquarePen className="size-4" />
+                  <span className="sm:hidden">{t("New")}</span>
                 </Button>
               </>
             ) : !externalProvider ? (

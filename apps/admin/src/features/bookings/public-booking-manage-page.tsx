@@ -8,6 +8,7 @@ import {
 import { useMessages, useAppLocale, intlLocale } from "@/i18n/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
+import { timeZoneCity } from "./booking-time-zone";
 import { bookingMessages } from "./booking-messages";
 import { PublicBookingAvailability } from "./public-booking-availability";
 import { PublicBookingSummary } from "./public-booking-summary";
@@ -631,7 +632,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
   };
 
   return (
-    <main className="mx-auto grid max-w-3xl gap-5 px-4 py-8 md:py-12">
+    <main className="mx-auto grid max-w-3xl gap-5 px-4 max-md:pb-[calc(2rem+env(safe-area-inset-bottom))] py-8 md:py-12">
       <header className="grid gap-2">
         <h1 className="text-2xl font-semibold">
           {t("Manage or cancel this appointment")}
@@ -645,7 +646,7 @@ function PublicBookingManagementLink({ token }: { token: string }) {
             bootstrap.timeZone,
             intlLocale(locale),
           )}{" "}
-          · {bootstrap.timeZone}
+          · {timeZoneCity(bootstrap.timeZone, locale)}
         </p>
         <p>
           {reservation.customerName} · {reservation.customerEmail}

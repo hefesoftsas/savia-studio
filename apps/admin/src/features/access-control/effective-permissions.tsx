@@ -1,4 +1,13 @@
 import { useState } from "react";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Input } from "@/components/ui/input";
 import { useMessages } from "@/i18n/core";
 import { accessMessages } from "@/i18n/locales/access";
@@ -23,6 +32,7 @@ export function EffectivePermissions({
   catalog?: AccessCatalog;
 }) {
   const t = useMessages(accessMessages);
+  const mobile = useIsMobile();
   const online = useOnlineStatus();
   const policy = useQuery({
     queryKey: ["access-control", "effective", scope, principalId, revision],
@@ -67,44 +77,65 @@ export function EffectivePermissions({
       />
       {policy.data && (
         <div
-          className="min-h-0 overflow-auto overscroll-contain rounded-md border"
+          className="min-h-0 overflow-auto overscroll-contain rounded-md border [&>[data-slot=table-container]]:overflow-visible"
           style={{ maxHeight: "55dvh" }}
           tabIndex={0}
         >
-          <table className="w-full text-left text-sm">
-            <thead className="sticky top-0 bg-muted">
-              <tr className="border-b">
-                <th className="px-2 py-2">{t("Resource")}</th>
-                <th className="py-2 pr-4">{t("Action")}</th>
-                <th className="py-2 pr-4">{t("Fields")}</th>
-                <th className="py-2">{t("Record scope")}</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table stackOnMobile={mobile} className="text-left">
+            <TableHeader className="sticky top-0 bg-muted">
+              <TableRow className="border-b">
+                <TableHead scope="col" className="whitespace-normal px-2 py-2">
+                  {t("Resource")}
+                </TableHead>
+                <TableHead scope="col" className="whitespace-normal py-2 pr-4">
+                  {t("Action")}
+                </TableHead>
+                <TableHead scope="col" className="whitespace-normal py-2 pr-4">
+                  {t("Fields")}
+                </TableHead>
+                <TableHead scope="col" className="whitespace-normal py-2">
+                  {t("Record scope")}
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {rows.map((g) => (
-                <tr key={g.id} className="border-b">
-                  <td className="px-2 py-2" title={g.resource}>
+                <TableRow key={g.id} className="border-b">
+                  <TableCell
+                    mobileLabel={t("Resource")}
+                    className="whitespace-normal px-2 py-2"
+                    title={g.resource}
+                  >
                     {labels.get(g.resource) ?? g.resource}
-                  </td>
-                  <td className="py-2 pr-4">
+                  </TableCell>
+                  <TableCell
+                    mobileLabel={t("Action")}
+                    className="whitespace-normal py-2 pr-4"
+                  >
                     {g.action in accessMessages
                       ? t(g.action as keyof typeof accessMessages)
                       : g.action}
-                  </td>
-                  <td className="py-2 pr-4">
+                  </TableCell>
+                  <TableCell
+                    mobileLabel={t("Fields")}
+                    className="whitespace-normal py-2 pr-4"
+                  >
                     {g.fields.join(", ") || t("None")}
-                  </td>
-                  <td className="py-2">
+                  </TableCell>
+                  <TableCell
+                    mobileLabel={t("Record scope")}
+                    className="whitespace-normal py-2"
+                  >
                     {"all" in g.predicate
                       ? t("All records")
                       : g.predicate.field === "$createdBy"
                         ? t("Created by user")
                         : t("Matching conditions")}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {!rows.length && policy.data.grants.length > 0 && (
             <p className="p-3 text-sm">{t("No matching access")}</p>
           )}

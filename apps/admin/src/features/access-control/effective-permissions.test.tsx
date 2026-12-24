@@ -1,3 +1,4 @@
+import { mockPhoneViewport } from "@/test/phone-viewport";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -74,3 +75,43 @@ it.each(["initial load", "background refresh"] as const)(
     expect(getEffective).toHaveBeenLastCalledWith("tenant:101", "member");
   },
 );
+
+it("pairs each phone permission with its fields and record scope", async () => {
+  mockPhoneViewport();
+  const client = {
+    getEffective: async () => ({
+      grants: [
+        {
+          id: "grant",
+          resource: "calendar",
+          action: "read",
+          fields: ["title", "date"],
+          predicate: { all: true },
+        },
+      ],
+    }),
+  } as unknown as AccessControlClient;
+  render(
+    <QueryClientProvider client={createAdminQueryClient()}>
+      <EffectivePermissions
+        client={client}
+        scope="tenant:101"
+        principalId="member"
+      />
+    </QueryClientProvider>,
+  );
+  const table = await screen.findByRole("table");
+  expect(table).toHaveAttribute("data-stack-on-mobile");
+  const labels = Array.from(
+    table.querySelectorAll(".stacked-table-label"),
+    (el) => el.textContent,
+  );
+  expect(labels).toEqual(["Resource", "Action", "Fields", "Record scope"]);
+  expect(table).toHaveTextContent("title, date");
+  expect(table).toHaveTextContent("All records");
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "absent" },
+  });
+  expect(screen.queryByText("calendar")).toBeNull();
+  expect(screen.getByText("No matching access")).toBeVisible();
+});

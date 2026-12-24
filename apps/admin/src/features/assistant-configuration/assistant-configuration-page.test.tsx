@@ -830,7 +830,7 @@ describe("AssistantConfigurationPage", () => {
     );
 
     const inherit = await screen.findByRole("checkbox", {
-      name: "Heredar modelos habilitados de global",
+      name: "Usar los modelos habilitados en la configuración general",
     });
     expect(inherit).toBeChecked();
     expect(screen.getByRole("checkbox", { name: /GPT-5 mini/ })).toBeDisabled();

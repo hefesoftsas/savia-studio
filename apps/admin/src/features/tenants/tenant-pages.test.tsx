@@ -11,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/app";
+import { mockPhoneViewport } from "@/test/phone-viewport";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
 import { invalidateTenantWorkspaces } from "@/api/tenant-workspaces-client";
@@ -107,6 +108,19 @@ async function renderApp(appServices: AppServices) {
     render(<App services={appServices} />);
   });
 }
+async function openWorkspaceAssignment(
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  // The assignment tab is available after the user and permissions load.
+  const tab = await screen.findByRole(
+    "tab",
+    { name: "Espacio asignado" },
+    { timeout: 5000 },
+  );
+  await user.click(tab);
+  expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
 function open(path: string) {
   window.history.replaceState({}, "", "/");
   window.location.hash = `#${path}`;
@@ -172,6 +186,7 @@ describe("generic tenant pages", () => {
       total: 2,
     });
     await renderApp(appServices);
+    await openWorkspaceAssignment(userEvent.setup());
     expect(await screen.findByText("Organización #101")).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Quitar" }),
@@ -211,12 +226,22 @@ describe("generic tenant pages", () => {
     Object.assign(appServices.dataProvider, { grantMembership });
     const user = userEvent.setup();
     await renderApp(appServices);
-    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
+    await openWorkspaceAssignment(user);
 
     const transfer = screen.getByRole("button", { name: "Transferir usuario" });
+    expect(screen.queryByRole("button", { name: "Guardar" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Identidad" }));
+    const firstName = await screen.findByDisplayValue("Persona");
+    await user.type(firstName, " A");
+    await openWorkspaceAssignment(user);
+    expect(
+      screen.getByRole("button", { name: "Guardar cambios de la ficha" }),
+    ).toBeEnabled();
     expect(transfer).toBeDisabled();
     expect(grantMembership).not.toHaveBeenCalled();
-    const destination = screen.getByRole("combobox", { name: "Tenant" });
+    const destination = screen.getByRole("combobox", {
+      name: "Espacio de trabajo",
+    });
     await user.click(destination);
     await user.click(await screen.findByRole("option", { name: "Destino" }));
     await user.click(transfer);
@@ -281,8 +306,10 @@ describe("generic tenant pages", () => {
       Object.assign(appServices.dataProvider, { grantMembership });
       const user = userEvent.setup();
       await renderApp(appServices);
-      await user.click(await screen.findByRole("tab", { name: /asignad/i }));
-      const destination = screen.getByRole("combobox", { name: "Tenant" });
+      await openWorkspaceAssignment(user);
+      const destination = screen.getByRole("combobox", {
+        name: "Espacio de trabajo",
+      });
       await user.click(destination);
       await user.click(await screen.findByRole("option", { name: "Destino" }));
 
@@ -307,7 +334,7 @@ describe("generic tenant pages", () => {
       const getUserReads = () =>
         getOne.mock.calls.filter(([resource]) => resource === "users").length;
       const readsBeforeTransfer = getUserReads();
-      const completionMessage = "Asignación de tenant actualizada.";
+      const completionMessage = "Se actualizó el espacio de trabajo asignado.";
       const previousNotices = new Set(screen.queryAllByText(completionMessage));
       const hasCompletionNotice = () =>
         screen
@@ -417,9 +444,14 @@ describe("generic tenant pages", () => {
     Object.assign(appServices.dataProvider, { grantMembership });
     const user = userEvent.setup();
     await renderApp(appServices);
-    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
-    await user.click(screen.getByRole("combobox", { name: "Tenant" }));
-    await user.type(screen.getByRole("combobox", { name: "" }), "zona-norte");
+    await openWorkspaceAssignment(user);
+    await user.click(
+      screen.getByRole("combobox", { name: "Espacio de trabajo" }),
+    );
+    await user.type(
+      screen.getByRole("combobox", { name: "Buscar espacios de trabajo" }),
+      "zona-norte",
+    );
     await user.click(await screen.findByRole("option", { name: "Norte" }));
     await user.click(
       screen.getByRole("button", { name: "Transferir usuario" }),
@@ -429,13 +461,18 @@ describe("generic tenant pages", () => {
       role: "viewer",
     });
     const capacityError = await screen.findByText(
-      "El tenant seleccionado alcanzó su límite de usuarios activos.",
+      "El espacio de trabajo alcanzó su límite de usuarios activos.",
     );
     expect(capacityError.closest('[role="alert"]')).toBeVisible();
-    const destination = screen.getByRole("combobox", { name: "Tenant" });
+    const destination = screen.getByRole("combobox", {
+      name: "Espacio de trabajo",
+    });
     expect(destination).toHaveTextContent("Norte");
     await user.click(destination);
-    await user.type(screen.getByRole("combobox", { name: "" }), "zona-norte");
+    await user.type(
+      screen.getByRole("combobox", { name: "Buscar espacios de trabajo" }),
+      "zona-norte",
+    );
     expect(
       screen.queryByRole("option", { name: "Norte inactivo" }),
     ).not.toBeInTheDocument();
@@ -477,16 +514,14 @@ describe("generic tenant pages", () => {
     });
     const user = userEvent.setup();
     await renderApp(appServices);
-    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
-    const destination = screen.getByRole("combobox", { name: "Tenant" });
+    await openWorkspaceAssignment(user);
+    const destination = screen.getByRole("combobox", {
+      name: "Espacio de trabajo",
+    });
     await user.click(destination);
     await user.click(await screen.findByRole("option", { name: "Destino" }));
     const role = screen.getByRole("combobox", { name: "Rol" });
-    role.focus();
-    await user.keyboard("{ArrowDown}");
-    const operator = await screen.findByRole("option", { name: "Operador" });
-    operator.focus();
-    await user.keyboard("{Enter}");
+    await user.selectOptions(role, "operator");
 
     const getOneCallsBeforeRefresh = vi.mocked(appServices.dataProvider.getOne)
       .mock.calls.length;
@@ -514,7 +549,7 @@ describe("generic tenant pages", () => {
     );
 
     expect(destination).toHaveTextContent("Destino");
-    expect(role).toHaveTextContent("Operador");
+    expect(role).toHaveDisplayValue("Operador");
     expect(
       await screen.findByText(
         "La asignación guardada cambió. Se conserva tu selección. Restablécela para revisar la asignación actual antes de transferir.",
@@ -528,7 +563,7 @@ describe("generic tenant pages", () => {
       screen.getByRole("button", { name: "Restablecer selección" }),
     );
     expect(destination).toHaveTextContent("Asignación actualizada");
-    expect(role).toHaveTextContent("Solo lectura");
+    expect(role).toHaveDisplayValue("Solo lectura");
     expect(
       screen.queryByText(
         "La asignación guardada cambió. Se conserva tu selección. Restablécela para revisar la asignación actual antes de transferir.",
@@ -571,8 +606,10 @@ describe("generic tenant pages", () => {
     });
     const user = userEvent.setup();
     await renderApp(appServices);
-    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
-    const destination = screen.getByRole("combobox", { name: "Tenant" });
+    await openWorkspaceAssignment(user);
+    const destination = screen.getByRole("combobox", {
+      name: "Espacio de trabajo",
+    });
     const role = screen.getByRole("combobox", { name: "Rol" });
     currentRecord = {
       ...currentRecord,
@@ -600,7 +637,7 @@ describe("generic tenant pages", () => {
     );
 
     expect(destination).toHaveTextContent("Asignación actualizada");
-    expect(role).toHaveTextContent("Operador");
+    expect(role).toHaveDisplayValue("Operador");
     expect(
       screen.queryByText(
         "La asignación guardada cambió. Se conserva tu selección. Restablécela para revisar la asignación actual antes de transferir.",
@@ -653,7 +690,7 @@ describe("generic tenant pages", () => {
       screen.getByRole("switch", { name: "Administrador de plataforma" }),
     );
     const target = screen.getByRole("combobox", {
-      name: /tenant comercial al retirar acceso global/i,
+      name: /espacio de trabajo al retirar el acceso global/i,
     });
     expect(target).not.toHaveTextContent("Comunidad");
     expect(appServices.dataProvider.getList).toHaveBeenCalledWith(
@@ -705,12 +742,12 @@ describe("generic tenant pages", () => {
       ),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "El tenant seleccionado alcanzó su límite de usuarios activos.",
+      "El espacio de trabajo alcanzó su límite de usuarios activos.",
     );
     expect(window.location.hash).toBe("#/users/principal-one");
     expect(
       screen.getByRole("combobox", {
-        name: /tenant comercial al retirar acceso global/i,
+        name: /espacio de trabajo al retirar el acceso global/i,
       }),
     ).toHaveTextContent("Comunidad");
     expect(
@@ -746,7 +783,7 @@ describe("generic tenant pages", () => {
     });
     const user = userEvent.setup();
     await renderApp(appServices);
-    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
+    await openWorkspaceAssignment(user);
 
     expect(await screen.findByText("Organización #0")).toBeVisible();
     expect(
@@ -754,10 +791,12 @@ describe("generic tenant pages", () => {
         "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.",
       ),
     ).toBeVisible();
-    expect(screen.queryByRole("combobox", { name: "Tenant" })).toBeNull();
+    expect(
+      screen.queryByRole("combobox", { name: "Espacio de trabajo" }),
+    ).toBeNull();
     expect(
       screen.queryByRole("button", {
-        name: /transferir usuario|asignar tenant/i,
+        name: /transferir usuario|asignar espacio/i,
       }),
     ).toBeNull();
     expect(
@@ -801,8 +840,8 @@ describe("generic tenant pages", () => {
     Object.assign(appServices.dataProvider, { grantMembership });
     const user = userEvent.setup();
     await renderApp(appServices);
-    await user.click(await screen.findByRole("tab", { name: /asignad/i }));
-    await user.click(screen.getByRole("button", { name: "Asignar tenant" }));
+    await openWorkspaceAssignment(user);
+    await user.click(screen.getByRole("button", { name: "Asignar espacio" }));
 
     expect(grantMembership).toHaveBeenCalledWith("principal-one", {
       tenantId: 101,
@@ -823,12 +862,12 @@ describe("generic tenant pages", () => {
     await reflectPlatformRole(true);
     await waitFor(() => {
       expect(
-        screen.queryByRole("button", { name: "Asignar tenant" }),
+        screen.queryByRole("button", { name: "Asignar espacio" }),
       ).not.toBeInTheDocument();
     });
     await reflectPlatformRole(false);
     expect(
-      await screen.findByRole("button", { name: "Asignar tenant" }),
+      await screen.findByRole("button", { name: "Asignar espacio" }),
     ).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -963,7 +1002,7 @@ describe("generic tenant pages", () => {
     );
     await user.click(screen.getByRole("button", { name: "Guardar" }));
     const tenantChoice = screen.getByRole("combobox", {
-      name: /^Tenant comercial/,
+      name: /^Espacio de trabajo/,
     });
     await waitFor(() =>
       expect(tenantChoice).toHaveAttribute("aria-invalid", "true"),
@@ -980,10 +1019,10 @@ describe("generic tenant pages", () => {
     await user.click(screen.getByRole("option", { name: "Destino" }));
     await user.click(screen.getByRole("button", { name: "Guardar" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "El tenant seleccionado alcanzó su límite de usuarios activos.",
+      "El espacio de trabajo alcanzó su límite de usuarios activos.",
     );
     expect(
-      screen.getByRole("combobox", { name: /^Tenant comercial/ }),
+      screen.getByRole("combobox", { name: /^Espacio de trabajo/ }),
     ).toHaveTextContent("Destino");
     expect(screen.getByDisplayValue("new-user@example.test")).toBeVisible();
     expect(window.location.hash).toBe("#/users/create");
@@ -1014,11 +1053,13 @@ describe("generic tenant pages", () => {
     await user.click(save);
     await waitFor(() =>
       expect(
-        screen.getByRole("combobox", { name: /^Tenant comercial/ }),
+        screen.getByRole("combobox", { name: /^Espacio de trabajo/ }),
       ).toHaveAttribute("aria-invalid", "true"),
     );
     expect(appServices.dataProvider.create).not.toHaveBeenCalled();
-    const choice = screen.getByRole("combobox", { name: /^Tenant comercial/ });
+    const choice = screen.getByRole("combobox", {
+      name: /^Espacio de trabajo/,
+    });
     await user.click(choice);
     await user.click(await screen.findByRole("option", { name: "Destino" }));
     const platform = screen.getByRole("switch", {
@@ -1026,14 +1067,14 @@ describe("generic tenant pages", () => {
     });
     await user.click(platform);
     expect(
-      screen.queryByRole("combobox", { name: /^Tenant comercial/ }),
+      screen.queryByRole("combobox", { name: /^Espacio de trabajo/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("combobox", { name: /^Rol en el tenant/ }),
+      screen.queryByRole("combobox", { name: /^Rol principal/ }),
     ).not.toBeInTheDocument();
     await user.click(platform);
     expect(
-      await screen.findByRole("combobox", { name: /^Tenant comercial/ }),
+      await screen.findByRole("combobox", { name: /^Espacio de trabajo/ }),
     ).toHaveTextContent("Destino");
     await user.click(platform);
     await user.click(save);
@@ -1056,13 +1097,7 @@ describe("generic tenant pages", () => {
   });
 
   it("keeps tenant details, sorting, and actions accessible on a phone", async () => {
-    const matchMedia = window.matchMedia.bind(window);
-    vi.spyOn(window, "matchMedia").mockImplementation((query) => {
-      const result = matchMedia(query);
-      if (query === "(max-width: 767px)")
-        Object.defineProperty(result, "matches", { value: true });
-      return result;
-    });
+    mockPhoneViewport();
     open("/tenants");
     const appServices = services();
     const user = userEvent.setup();

@@ -10,7 +10,7 @@ const saviaEnglish = {
       items: {
         "domain-sources": "Data sources",
         "domain-operations": "Automations",
-        "domain-history": "Tenant history",
+        "domain-history": "Workspace history",
         "domain-packages": "Packages and extensions",
         "plugin-studio": "Plugins",
         "savia-flows": "Savia Flows",
@@ -38,7 +38,7 @@ const saviaEnglish = {
       searchTerms: {
         "domain-sources": "collections tables data",
         "domain-operations": "operations automations rules workflows",
-        "domain-history": "audit activity history",
+        "domain-history": "audit activity history tenant",
         "domain-packages": "plugins extensions packages",
       },
       searchLabel: "Search menu",
@@ -230,8 +230,8 @@ const saviaEnglish = {
     errors: {
       tenantMismatchTitle: "Wrong workspace",
       tenantMismatchBody:
-        "You are in another tenant's workspace. Open your dedicated URL to continue.",
-      goToWorkspace: "Go to my workspace (%{host})",
+        "Open your organization’s workspace link to continue.",
+      goToWorkspace: "Open my workspace",
       unexpectedTitle: "An unexpected error occurred",
       retry: "Retry",
     },
@@ -288,7 +288,7 @@ const saviaSpanish = {
       items: {
         "domain-sources": "Fuentes de datos",
         "domain-operations": "Automatizaciones",
-        "domain-history": "Historial del tenant",
+        "domain-history": "Historial del espacio de trabajo",
         "domain-packages": "Paquetes y extensiones",
         "plugin-studio": "Plugins",
         "savia-flows": "Savia Flows",
@@ -316,7 +316,7 @@ const saviaSpanish = {
       searchTerms: {
         "domain-sources": "colecciones tablas datos",
         "domain-operations": "operaciones automatizaciones reglas flujos",
-        "domain-history": "auditoría actividad historial",
+        "domain-history": "auditoría actividad historial tenant",
         "domain-packages": "plugins extensiones paquetes",
       },
       searchLabel: "Buscar en el menú",
@@ -510,8 +510,8 @@ const saviaSpanish = {
     errors: {
       tenantMismatchTitle: "Espacio de trabajo incorrecto",
       tenantMismatchBody:
-        "Estás en el espacio de otro tenant. Abre tu URL dedicada para continuar.",
-      goToWorkspace: "Ir a mi espacio (%{host})",
+        "Para continuar, abre el enlace del espacio de trabajo de tu organización.",
+      goToWorkspace: "Abrir mi espacio",
       unexpectedTitle: "Ha ocurrido un error inesperado",
       retry: "Reintentar",
     },
@@ -568,7 +568,7 @@ const saviaPortuguese = {
       items: {
         "domain-sources": "Fontes de dados",
         "domain-operations": "Automações",
-        "domain-history": "Histórico do tenant",
+        "domain-history": "Histórico do espaço de trabalho",
         "domain-packages": "Pacotes e extensões",
         "plugin-studio": "Plugins",
         "savia-flows": "Savia Flows",
@@ -596,7 +596,7 @@ const saviaPortuguese = {
       searchTerms: {
         "domain-sources": "coleções tabelas dados",
         "domain-operations": "operações automações regras fluxos",
-        "domain-history": "auditoria atividade histórico",
+        "domain-history": "auditoria atividade histórico tenant",
         "domain-packages": "plugins extensões pacotes",
       },
       searchLabel: "Buscar no menu",
@@ -790,8 +790,8 @@ const saviaPortuguese = {
     errors: {
       tenantMismatchTitle: "Espaço de trabalho incorreto",
       tenantMismatchBody:
-        "Você está no espaço de outro tenant. Abra sua URL dedicada para continuar.",
-      goToWorkspace: "Ir para meu espaço (%{host})",
+        "Para continuar, abra o link do espaço de trabalho da sua organização.",
+      goToWorkspace: "Abrir meu espaço",
       unexpectedTitle: "Ocorreu um erro inesperado",
       retry: "Tentar novamente",
     },

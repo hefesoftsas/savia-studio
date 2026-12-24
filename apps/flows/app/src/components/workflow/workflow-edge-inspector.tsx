@@ -3,6 +3,7 @@ import ChevronDownIcon from "lucide-react/icons/chevron-down";
 import { useState } from "react";
 
 import { Label } from "@/components/ui/label";
+import { useFlowsMessages } from "@/savia/messages";
 
 import type { WorkflowEdgeType } from "./workflow-types";
 
@@ -16,6 +17,7 @@ export function WorkflowEdgeInspector({
   edge,
   disabled: _disabled = false,
 }: WorkflowEdgeInspectorProps) {
+  const t = useFlowsMessages();
   // Collapsible section state
   const [propertiesExpanded, setPropertiesExpanded] = useState(true);
 
@@ -29,10 +31,11 @@ export function WorkflowEdgeInspector({
         <div className="border-b border-border">
           <button
             onClick={() => setPropertiesExpanded(!propertiesExpanded)}
+            aria-expanded={propertiesExpanded}
             className="w-full px-4 py-3 flex items-center justify-between"
           >
             <h2 className="text-base font-semibold text-foreground">
-              Connection Properties
+              {t("Connection Properties")}
             </h2>
             <ChevronDownIcon
               className={`h-4 w-4 text-muted-foreground ${
@@ -45,9 +48,9 @@ export function WorkflowEdgeInspector({
               {/* Source Section */}
               <div>
                 <Label className="text-sm font-medium text-muted-foreground">
-                  Source
+                  {t("Source")}
                 </Label>
-                <div className="text-sm text-foreground mt-1 font-mono">
+                <div className="text-sm text-foreground mt-1 font-mono break-all">
                   {edge.source}
                 </div>
               </div>
@@ -55,9 +58,9 @@ export function WorkflowEdgeInspector({
               {/* Target Section */}
               <div>
                 <Label className="text-sm font-medium text-muted-foreground">
-                  Target
+                  {t("Target")}
                 </Label>
-                <div className="text-sm text-foreground mt-1 font-mono">
+                <div className="text-sm text-foreground mt-1 font-mono break-all">
                   {edge.target}
                 </div>
               </div>

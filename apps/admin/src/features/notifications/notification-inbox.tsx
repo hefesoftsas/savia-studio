@@ -52,7 +52,7 @@ function isoTime(createdAt: number): string | undefined {
 function NoticeIcon({ kind }: { kind: string }) {
   const Icon = kind === "admin-message" ? Megaphone : Bell;
   return (
-    <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+    <span className="mt-0.5 hidden size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground md:flex">
       <Icon className="size-4" aria-hidden="true" />
     </span>
   );
@@ -163,7 +163,7 @@ export function NotificationInbox({
     items.length === 0;
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 pb-10 sm:px-6">
+    <main className="mx-auto w-full max-w-3xl px-1 pb-10 md:px-6">
       <header className="flex flex-wrap items-start justify-between gap-4 py-6">
         <div className="flex items-start gap-3">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 ring-1 ring-primary/20">
@@ -182,7 +182,6 @@ export function NotificationInbox({
           type="button"
           variant="outline"
           size="sm"
-          className="max-sm:h-11 max-sm:min-w-11 max-sm:has-[>svg]:px-0"
           disabled={busyIds.size > 0 || inbox.data === undefined}
           onClick={() => void run("read-all", markAllRead)}
         >
@@ -191,14 +190,14 @@ export function NotificationInbox({
           ) : (
             <CheckCheck aria-hidden="true" />
           )}
-          <span className="sr-only sm:not-sr-only">{t("markAllRead")}</span>
+          <span>{t("markAllRead")}</span>
         </Button>
       </header>
 
       <div
         role="tablist"
         aria-label={t("title")}
-        className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/60 p-1"
+        className="grid w-full grid-cols-3 items-stretch gap-1 rounded-xl border border-border/60 bg-muted/60 p-1 sm:flex sm:w-fit sm:rounded-full"
       >
         {filterIds.map((id) => {
           const active = filter === id;
@@ -210,7 +209,7 @@ export function NotificationInbox({
               aria-selected={active}
               onClick={() => setFilter(id)}
               className={cn(
-                "min-h-11 rounded-full px-4 py-1.5 text-sm font-medium transition-colors",
+                "min-h-11 min-w-0 rounded-lg px-1 py-1.5 text-sm font-medium transition-colors wrap-anywhere sm:rounded-full sm:px-4",
                 active
                   ? "bg-primary text-primary-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground",
@@ -320,10 +319,10 @@ export function NotificationInbox({
                 <div className="flex items-start gap-3">
                   <NoticeIcon kind={item.source.kind} />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                       <p
                         className={cn(
-                          "flex min-w-0 items-start gap-2 text-sm leading-6",
+                          "flex min-w-0 items-start gap-2 text-base leading-6 md:text-sm",
                           unread ? "font-semibold" : "font-medium",
                         )}
                       >
@@ -341,7 +340,7 @@ export function NotificationInbox({
                       </p>
                       <time
                         dateTime={isoTime(item.createdAt)}
-                        className="shrink-0 text-xs tabular-nums text-muted-foreground"
+                        className="text-xs tabular-nums text-muted-foreground"
                       >
                         {formatTime(item.createdAt)}
                       </time>
@@ -358,13 +357,13 @@ export function NotificationInbox({
                       {item.actionState === "pending" ? (
                         <Badge variant="secondary">{t("pending")}</Badge>
                       ) : null}
-                      <div className="ml-auto flex flex-wrap gap-1">
+                      <div className="grid w-full grid-cols-2 gap-2 md:ml-auto md:flex md:w-auto md:flex-wrap md:gap-1">
                         {item.source.kind === "security-request" && (
                           <Button
                             asChild
                             variant="ghost"
                             size="sm"
-                            className="max-sm:min-h-11"
+                            className="col-span-2"
                           >
                             <Link to="/account">
                               <ShieldCheck aria-hidden="true" />
@@ -377,7 +376,11 @@ export function NotificationInbox({
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="max-sm:h-11 max-sm:min-w-11 max-sm:has-[>svg]:px-0"
+                            className={
+                              item.archivedAt === null
+                                ? undefined
+                                : "col-span-2"
+                            }
                             disabled={busyItem}
                             onClick={() =>
                               void run(item.id, () =>
@@ -393,9 +396,7 @@ export function NotificationInbox({
                             ) : (
                               <Check aria-hidden="true" />
                             )}
-                            <span className="sr-only sm:not-sr-only">
-                              {t("markRead")}
-                            </span>
+                            <span>{t("markRead")}</span>
                           </Button>
                         )}
                         {item.actionState === "pending" && (
@@ -403,7 +404,7 @@ export function NotificationInbox({
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="max-sm:h-11 max-sm:min-w-11 max-sm:has-[>svg]:px-0"
+                            className="col-span-2 max-md:order-first max-md:bg-accent max-md:text-accent-foreground"
                             disabled={busyItem}
                             onClick={() =>
                               void run(item.id, () => client.resolve(item.id))
@@ -417,7 +418,7 @@ export function NotificationInbox({
                             ) : (
                               <CircleCheck aria-hidden="true" />
                             )}
-                            <span className="sr-only sm:not-sr-only">
+                            <span>
                               {t(
                                 item.source.kind === "admin-message"
                                   ? "acknowledge"
@@ -431,7 +432,7 @@ export function NotificationInbox({
                             type="button"
                             variant="ghost"
                             size="sm"
-                            className="max-sm:h-11 max-sm:min-w-11 max-sm:has-[>svg]:px-0"
+                            className={unread ? undefined : "col-span-2"}
                             disabled={busyItem}
                             onClick={() =>
                               void run(item.id, () => client.archive(item.id))
@@ -445,9 +446,7 @@ export function NotificationInbox({
                             ) : (
                               <Archive aria-hidden="true" />
                             )}
-                            <span className="sr-only sm:not-sr-only">
-                              {t("archive")}
-                            </span>
+                            <span>{t("archive")}</span>
                           </Button>
                         )}
                       </div>

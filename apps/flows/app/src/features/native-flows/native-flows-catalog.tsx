@@ -9,6 +9,8 @@ import { useAuth } from "@/components/auth-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useCompactNavigation } from "@/hooks/use-compact-navigation";
+import { useFlowsMessages } from "@/savia/messages";
 import {
   fetchNativeWorkflowPage,
   type NativeWorkflow,
@@ -34,6 +36,19 @@ type NativeFlowsCatalogProps = {
   onWorkflowCountChange?: (count: number) => void;
 };
 
+const triggerLabels: Record<
+  NativeWorkflow["definition"]["trigger"]["type"],
+  string
+> = {
+  manual: "Manual",
+  created: "Record created",
+  updated: "Record updated",
+  created_or_updated: "Record created or updated",
+  deleted: "Record deleted",
+  schedule: "Scheduled",
+  webhook: "Webhook",
+};
+
 export function NativeFlowsCatalog(props: NativeFlowsCatalogProps) {
   const { organizationId } = useParams();
   const { organization } = useAuth();
@@ -48,7 +63,9 @@ function NativeFlowsCatalogForOrganization({
   searchTerm = "",
   onWorkflowCountChange,
 }: NativeFlowsCatalogProps & { orgId: string }) {
+  const t = useFlowsMessages();
   const navigate = useNavigate();
+  const mobile = useCompactNavigation();
   type PageKey = readonly ["native-workflows", string, string | null];
   const getPageKey: SWRInfiniteKeyLoader<NativeWorkflowPage, PageKey | null> = (
     index,
@@ -79,6 +96,7 @@ function NativeFlowsCatalogForOrganization({
     onWorkflowCountChange?.(workflows.length);
   }, [onWorkflowCountChange, workflows.length]);
   const [creating, setCreating] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [createError, setCreateError] = useState("");
@@ -136,19 +154,27 @@ function NativeFlowsCatalogForOrganization({
           <WorkflowIcon size={18} />
         </div>
         <div className="native-catalog-title">
-          <h2 id="native-flows-title">Savia data workflows</h2>
-          <p>Automate collection events, scheduled work, and assigned tasks.</p>
+          <h2 id="native-flows-title">{t("Savia data workflows")}</h2>
+          <p>
+            {t(
+              "Automate collection events, scheduled work, and assigned tasks.",
+            )}
+          </p>
         </div>
         <Button size="sm" onClick={() => setCreating((value) => !value)}>
-          <Plus size={16} /> New workflow
+          <Plus size={16} /> {t("New data workflow")}
         </Button>
       </div>
       {creating ? (
         <div className="native-create-row">
+          <label className="native-create-label" htmlFor="native-workflow-name">
+            {t("Workflow name")}
+          </label>
           <Input
-            aria-label="Workflow name"
+            id="native-workflow-name"
+            aria-label={t("Workflow name")}
             autoFocus
-            placeholder="Name this workflow"
+            placeholder={t("Name this workflow")}
             value={name}
             onChange={(event) => setName(event.target.value)}
             onKeyDown={(event) => {
@@ -159,10 +185,10 @@ function NativeFlowsCatalogForOrganization({
             disabled={!name.trim() || saving}
             onClick={() => void create()}
           >
-            {saving ? "Creating…" : "Create workflow"}
+            {t(saving ? "Creating…" : "Create workflow")}
           </Button>
           <Button variant="ghost" onClick={() => setCreating(false)}>
-            Cancel
+            {t("Cancel")}
           </Button>
         </div>
       ) : null}
@@ -173,7 +199,7 @@ function NativeFlowsCatalogForOrganization({
       ) : null}
       {isLoading ? (
         <p className="text-sm text-muted-foreground">
-          Loading Savia workflows…
+          {t("Loading Savia workflows…")}
         </p>
       ) : null}
       {error && !nextPageFailed ? (
@@ -188,38 +214,61 @@ function NativeFlowsCatalogForOrganization({
             <span>
               {searchTerm.trim()
                 ? hasMore
-                  ? "No loaded Savia data workflows match this search. Load more workflows to search more."
-                  : "No Savia data workflows match this search."
-                : "No Savia data workflows yet. Create one to automate collection events, scheduled work, and assigned tasks."}
+                  ? t(
+                      "No loaded Savia data workflows match this search. Load more workflows to search more.",
+                    )
+                  : t("No Savia data workflows match this search.")
+                : t(
+                    "No Savia data workflows yet. Create one to automate collection events, scheduled work, and assigned tasks.",
+                  )}
             </span>
           </CardContent>
         </Card>
       ) : null}
-      {visibleWorkflows.map((flow) => (
-        <button
-          key={flow.id}
-          className="native-catalog-row"
-          onClick={() => navigate(`/org/${orgId}/native-flows/${flow.id}`)}
-        >
-          <span className="native-catalog-row-icon">
-            <GitBranch size={16} />
-          </span>
-          <span className="native-catalog-row-copy">
-            <strong>{flow.name}</strong>
-            <small>
-              {flow.definition.trigger.type.replace(/_/g, " ")} · revision{" "}
-              {flow.revision}
-            </small>
-          </span>
-          <span
-            className={
-              flow.enabled ? "wf-badge wf-badge-ok" : "wf-badge wf-badge-muted"
-            }
+      <div
+        className="native-catalog-list"
+        data-expanded={expanded || !!searchTerm.trim()}
+      >
+        {visibleWorkflows.map((flow) => (
+          <button
+            type="button"
+            key={flow.id}
+            className="native-catalog-row"
+            onClick={() => navigate(`/org/${orgId}/native-flows/${flow.id}`)}
           >
-            {flow.enabled ? "Active" : "Inactive"}
-          </span>
-        </button>
-      ))}
+            <span className="native-catalog-row-icon">
+              <GitBranch size={16} />
+            </span>
+            <span className="native-catalog-row-copy">
+              <strong>{flow.name}</strong>
+              <small>
+                {t(triggerLabels[flow.definition.trigger.type])} ·{" "}
+                {t("revision %{revision}", { revision: flow.revision })}
+              </small>
+            </span>
+            <span
+              className={
+                flow.enabled
+                  ? "wf-badge wf-badge-ok"
+                  : "wf-badge wf-badge-muted"
+              }
+            >
+              {t(flow.enabled ? "Active" : "Inactive")}
+            </span>
+          </button>
+        ))}
+      </div>
+      {visibleWorkflows.length > (mobile ? 1 : 3) && !searchTerm.trim() && (
+        <Button
+          type="button"
+          variant="outline"
+          className="native-catalog-expand"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {t(expanded ? "Show fewer workflows" : "Show all loaded workflows")}
+        </Button>
+      )}
       {hasMore ? (
         <div className="mt-3 flex flex-col items-start gap-2">
           {nextPageFailed ? (
@@ -229,7 +278,7 @@ function NativeFlowsCatalogForOrganization({
           ) : null}
           {isLoadingMore ? (
             <p role="status" className="text-sm text-muted-foreground">
-              Loading more workflows…
+              {t("Loading more workflows…")}
             </p>
           ) : null}
           {nextPageFailed ? (
@@ -238,15 +287,18 @@ function NativeFlowsCatalogForOrganization({
               onClick={() => void mutate()}
               disabled={isValidating}
             >
-              Retry loading more workflows
+              {t("Retry loading more workflows")}
             </Button>
           ) : (
             <Button
               variant="outline"
-              onClick={() => void setSize(size + 1)}
+              onClick={() => {
+                setExpanded(true);
+                void setSize(size + 1);
+              }}
               disabled={isValidating}
             >
-              Load more workflows
+              {t("Load more workflows")}
             </Button>
           )}
         </div>

@@ -51,9 +51,23 @@ export async function measureSpaBuild(directory) {
   const sharedImports = new Map();
   const pagesModules = [];
   const officeModules = [];
+  // Previous immutable releases can be served alongside the default. A cold
+  // navigation loads one version per screen, never every retained version.
+  const currentReleases = new Map();
   for (const [name] of original) {
-    if (!/^workspace-modules\/[^/]+\/[^/]+\/manifest\.json$/.test(name))
-      continue;
+    const match = name.match(
+      /^workspace-modules\/([^/]+)\/(\d+\.\d+\.\d+)\/manifest\.json$/,
+    );
+    if (!match) continue;
+    const [, id, version] = match;
+    const previous = currentReleases.get(id);
+    if (
+      !previous ||
+      version.localeCompare(previous.version, "en", { numeric: true }) > 0
+    )
+      currentReleases.set(id, { version, name });
+  }
+  for (const { name } of currentReleases.values()) {
     const manifest = JSON.parse(await readFile(join(root, name), "utf8"));
     const officeRelease = name.includes("/custom.personal-office-suite/");
     const startup = manifest.access === "landing" || manifest.sidebar;

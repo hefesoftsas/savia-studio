@@ -1,3 +1,20 @@
+.integrations-page {
+  container: integrations / inline-size;
+}
+
+@container integrations (34rem <= width < 59rem) {
+  .integrations-tabs[data-slot="tabs-list"] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    height: auto;
+  }
+
+  .integrations-tabs [role="tab"] {
+    white-space: normal;
+    min-height: 2.75rem;
+  }
+}
+
 .integrations-page__header {
   margin-bottom: 1.75rem;
   max-width: 36rem;
@@ -83,5 +100,14 @@
   }
   .integrations-row__action {
     min-width: 44px;
+  }
+}
+
+@media (pointer: coarse) and (orientation: landscape) and (max-width: 1023px) and (max-height: 500px) {
+  .integrations-section-picker {
+    display: grid;
+  }
+  .integrations-section-picker + [data-slot="tabs-list"].integrations-tabs {
+    display: none;
   }
 }

@@ -28,6 +28,17 @@ their usual entry flows. On the first identity verification, the optional
 profile-photo request runs alongside the identity request and the profile still
 waits for proof of identity.
 
+## Phone and tablet sign-in
+
+The sign-in and recovery screens keep one form per step. Work sign-in,
+password visibility, recovery and verification controls have touch targets
+that also work with a keyboard. Tablets keep touch targets at least 44 pixels
+high in both the single-column layout and the wider two-column layout.
+Two-step verification shows a QR code and
+scanning instructions when an image is available. Otherwise, it directs the
+user to the manual setup instructions. Both paths use the same verification
+form and account protections.
+
 ## Admin navigation
 
 When opening My Day with an access token, Admin starts loading its page code

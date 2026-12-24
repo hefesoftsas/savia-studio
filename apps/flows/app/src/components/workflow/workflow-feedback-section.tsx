@@ -1,4 +1,7 @@
-import type { FeedbackCriterion, FeedbackSentimentType } from "@savia/flows-types";
+import type {
+  FeedbackCriterion,
+  FeedbackSentimentType,
+} from "@savia/flows-types";
 import ChevronDownIcon from "lucide-react/icons/chevron-down";
 import MessageCircleIcon from "lucide-react/icons/message-circle";
 import MessageCircleQuestion from "lucide-react/icons/message-circle-question";
@@ -17,6 +20,7 @@ import {
   useWorkflowCriteria,
 } from "@/services/feedback-service";
 import { cn } from "@/utils/utils";
+import { useFlowsMessages } from "@/savia/messages";
 
 interface WorkflowFeedbackSectionProps {
   executionId: string;
@@ -29,6 +33,7 @@ export function WorkflowFeedbackSection({
   workflowId,
   disabled = false,
 }: WorkflowFeedbackSectionProps) {
+  const t = useFlowsMessages();
   const { user } = useAuth();
   const isDeveloperMode = user?.developerMode ?? false;
 
@@ -48,17 +53,17 @@ export function WorkflowFeedbackSection({
         await deleteFeedback(feedbackId);
         await mutateFeedback();
       } catch {
-        toast.error("Failed to delete feedback");
+        toast.error(t("Failed to delete feedback"));
       }
     },
-    [deleteFeedback, mutateFeedback]
+    [deleteFeedback, mutateFeedback, t],
   );
 
   const handleUpsert = useCallback(
     async (
       criterionId: string,
       sentiment: FeedbackSentimentType,
-      comment?: string
+      comment?: string,
     ) => {
       try {
         await upsertFeedback({
@@ -69,10 +74,10 @@ export function WorkflowFeedbackSection({
         });
         await mutateFeedback();
       } catch {
-        toast.error("Failed to save feedback");
+        toast.error(t("Failed to save feedback"));
       }
     },
-    [executionId, upsertFeedback, mutateFeedback]
+    [executionId, upsertFeedback, mutateFeedback, t],
   );
 
   if (!isDeveloperMode) return null;
@@ -83,13 +88,16 @@ export function WorkflowFeedbackSection({
     <div className="border-b border-border">
       <button
         onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
         className="group w-full px-4 py-3 flex items-center justify-between"
       >
-        <h2 className="text-base font-semibold text-foreground">Feedback</h2>
+        <h2 className="text-base font-semibold text-foreground">
+          {t("Feedback")}
+        </h2>
         <ChevronDownIcon
           className={cn(
             "h-4 w-4 text-neutral-400 group-hover:text-neutral-700 dark:text-neutral-500 dark:group-hover:text-neutral-300",
-            expanded ? "rotate-0" : "-rotate-90"
+            expanded ? "rotate-0" : "-rotate-90",
           )}
         />
       </button>
@@ -97,11 +105,11 @@ export function WorkflowFeedbackSection({
       {expanded && (
         <div className="px-4 pb-4 space-y-3">
           <p className="text-sm text-muted-foreground">
-            Rate this execution on each criterion.
+            {t("Rate this execution on each criterion.")}
           </p>
           {noCriteria ? (
             <p className="text-sm text-muted-foreground">
-              No evaluation criteria configured.
+              {t("No evaluation criteria configured.")}
             </p>
           ) : (
             <div className="space-y-1">
@@ -141,11 +149,12 @@ function CriterionRow({
   onUpsert: (
     criterionId: string,
     sentiment: FeedbackSentimentType,
-    comment?: string
+    comment?: string,
   ) => Promise<void>;
   onDelete?: () => void;
   disabled: boolean;
 }) {
+  const t = useFlowsMessages();
   const [showComment, setShowComment] = useState(!!submitted?.comment);
   const [comment, setComment] = useState(submitted?.comment ?? "");
   const commentTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -178,7 +187,7 @@ function CriterionRow({
 
   return (
     <div className="border border-border rounded-md">
-      <div className="flex items-center gap-2 px-3 py-2">
+      <div className="flows-feedback-criterion-row flex items-center gap-2 px-3 py-2">
         <MessageCircleQuestion className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
         <span className="flex-1 text-sm truncate" title={criterion.question}>
           {criterion.question}
@@ -186,49 +195,56 @@ function CriterionRow({
         <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={() => handleSentiment("positive")}
+            aria-label={t("Positive")}
+            aria-pressed={sentiment === "positive"}
             disabled={disabled}
             className={cn(
               "p-1 rounded transition-colors",
               sentiment === "positive"
                 ? "text-green-600"
                 : "text-muted-foreground/40 hover:text-green-600",
-              disabled && "cursor-default"
+              disabled && "cursor-default",
             )}
           >
             <ThumbsUp className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={() => handleSentiment("negative")}
+            aria-label={t("Negative")}
+            aria-pressed={sentiment === "negative"}
             disabled={disabled}
             className={cn(
               "p-1 rounded transition-colors",
               sentiment === "negative"
                 ? "text-red-600"
                 : "text-muted-foreground/40 hover:text-red-600",
-              disabled && "cursor-default"
+              disabled && "cursor-default",
             )}
           >
             <ThumbsDown className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={() => setShowComment(!showComment)}
+            aria-label={t("Comment")}
+            aria-expanded={showComment}
             className={cn(
               "p-1 rounded transition-colors",
               showComment || comment
                 ? "text-foreground"
-                : "text-muted-foreground/40 hover:text-foreground"
+                : "text-muted-foreground/40 hover:text-foreground",
             )}
           >
             <MessageCircleIcon className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={onDelete}
+            aria-label={t("Delete")}
             disabled={disabled || !onDelete}
             className={cn(
               "p-1 rounded transition-colors",
               onDelete && !disabled
                 ? "text-muted-foreground/40 hover:text-red-600"
-                : "text-muted-foreground/20 cursor-default"
+                : "text-muted-foreground/20 cursor-default",
             )}
           >
             <TrashIcon className="h-3.5 w-3.5" />
@@ -238,7 +254,8 @@ function CriterionRow({
       {showComment && (
         <div className="px-3 pb-2">
           <Textarea
-            placeholder="Optional comment..."
+            placeholder={t("Optional comment...")}
+            aria-label={t("Comment")}
             value={comment}
             onChange={(e) => handleCommentChange(e.target.value)}
             rows={2}

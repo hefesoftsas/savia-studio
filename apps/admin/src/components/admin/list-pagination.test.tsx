@@ -149,6 +149,10 @@ it("skips the hidden page size selector and reuses pagination on row selection",
     .mockReturnValue(media as unknown as MediaQueryList);
   const options = [10, 25, 50];
   const renderOptions = vi.spyOn(options, "map");
+  const results = document.createElement("section");
+  results.scrollIntoView = vi.fn();
+  results.focus = vi.fn();
+  const resultsRef = { current: results };
   const setPage = vi.fn();
   const setPerPage = vi.fn();
   const i18nProvider = createAppI18nProvider("es");
@@ -170,13 +174,27 @@ it("skips the hidden page size selector and reuses pagination on row selection",
           } as never
         }
       >
-        <ListPagination rowsPerPageOptions={options} />
+        <ListPagination rowsPerPageOptions={options} resultsRef={resultsRef} />
       </ListContextProvider>
     </CoreAdminContext>
   );
   try {
     const { rerender } = render(list([]));
     expect(screen.queryByRole("combobox")).toBeNull();
+    const pageInput = screen.getByRole("spinbutton");
+    expect(pageInput).toHaveValue(1);
+    fireEvent.change(pageInput, { target: { value: "9" } });
+    fireEvent.blur(pageInput);
+    expect(pageInput).toHaveValue(1);
+    expect(results.scrollIntoView).not.toHaveBeenCalled();
+    expect(setPage).not.toHaveBeenCalled();
+    fireEvent.change(pageInput, { target: { value: "4" } });
+    fireEvent.blur(pageInput);
+    expect(setPage).toHaveBeenCalledWith(4);
+    fireEvent.click(screen.getByRole("button", { name: "Página siguiente" }));
+    expect(setPage).toHaveBeenLastCalledWith(2);
+    expect(results.focus).toHaveBeenCalledTimes(2);
+    expect(results.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
     expect(renderOptions).not.toHaveBeenCalled();
     act(() => {
       media.matches = false;

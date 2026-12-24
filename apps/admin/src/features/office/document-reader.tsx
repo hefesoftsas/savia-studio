@@ -113,6 +113,7 @@ export function DocumentReader({ channel }: { channel: string }) {
   }, [pdf, page]);
   return (
     <main
+      className="office-reader"
       style={{
         display: "flex",
         flexDirection: "column",
@@ -121,6 +122,7 @@ export function DocumentReader({ channel }: { channel: string }) {
       }}
     >
       <header
+        className="office-reader-header"
         style={{
           display: "flex",
           alignItems: "center",
@@ -158,7 +160,11 @@ export function DocumentReader({ channel }: { channel: string }) {
           style={{ width: "100%", height: "100%" }}
         />
       </div>
-      <div ref={paper} style={{ overflow: "auto", flex: 1, padding: 8 }}>
+      <div
+        className="office-reader-paper"
+        ref={paper}
+        style={{ overflow: "auto", flex: 1, padding: 8 }}
+      >
         {status && (
           <p
             role="status"
@@ -188,6 +194,7 @@ export function DocumentReader({ channel }: { channel: string }) {
       </div>
       {pdf && (
         <footer
+          className="office-reader-controls"
           style={{
             display: "flex",
             alignItems: "center",
@@ -198,40 +205,44 @@ export function DocumentReader({ channel }: { channel: string }) {
             background: "white",
           }}
         >
-          <button
-            aria-label="Página anterior"
-            disabled={!page}
-            onClick={() => setPage(page - 1)}
-          >
-            ←
-          </button>
-          <span aria-live="polite">
-            {page + 1} / {pdf.count}
-          </span>
-          <button
-            aria-label="Página siguiente"
-            disabled={page + 1 >= pdf.count}
-            onClick={() => setPage(page + 1)}
-          >
-            →
-          </button>
-          <button
-            aria-label="Alejar"
-            disabled={zoom <= 100}
-            onClick={() => setZoom(zoom - 50)}
-          >
-            −
-          </button>
-          <button aria-label="Ajustar al ancho" onClick={() => setZoom(100)}>
-            {zoom}%
-          </button>
-          <button
-            aria-label="Acercar"
-            disabled={zoom >= 300}
-            onClick={() => setZoom(zoom + 50)}
-          >
-            +
-          </button>
+          <div className="office-reader-control-group">
+            <button
+              aria-label="Página anterior"
+              disabled={!page}
+              onClick={() => setPage(page - 1)}
+            >
+              ←
+            </button>
+            <span aria-live="polite">
+              Página {page + 1} de {pdf.count}
+            </span>
+            <button
+              aria-label="Página siguiente"
+              disabled={page + 1 >= pdf.count}
+              onClick={() => setPage(page + 1)}
+            >
+              →
+            </button>
+          </div>
+          <div className="office-reader-control-group" aria-label="Zoom">
+            <button
+              aria-label="Alejar"
+              disabled={zoom <= 100}
+              onClick={() => setZoom(zoom - 50)}
+            >
+              −
+            </button>
+            <button aria-label="Ajustar al ancho" onClick={() => setZoom(100)}>
+              Zoom {zoom}%
+            </button>
+            <button
+              aria-label="Acercar"
+              disabled={zoom >= 300}
+              onClick={() => setZoom(zoom + 50)}
+            >
+              +
+            </button>
+          </div>
         </footer>
       )}
     </main>

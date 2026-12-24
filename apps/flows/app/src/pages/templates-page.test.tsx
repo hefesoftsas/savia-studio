@@ -4,8 +4,10 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { expect, it, vi } from "vitest";
 import { loadTemplatesPage } from "./workflows-loader";
+import { setFlowsLocale } from "@/savia/locale";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
 const calls = vi.hoisted(() => ({ read: vi.fn(), icons: vi.fn() }));
 vi.mock("@/services/template-service", () => ({ useTemplates: calls.read }));
 vi.mock("@/hooks/use-org-url", () => ({
@@ -65,7 +67,7 @@ it("warms only code and keeps template links usable when the icon chunk fails", 
     expect(
       Array.from(host.querySelectorAll("a"), (a) => a.getAttribute("href")),
     ).toEqual(["/org/current/templates/Alpha", "/org/current/templates/Zulu"]);
-    expect(host.querySelectorAll("a svg")).toHaveLength(2);
+    expect(host.querySelectorAll("a > div > svg")).toHaveLength(2);
   } finally {
     await act(async () => root.unmount());
   }
@@ -118,7 +120,7 @@ it("accepts a query during the initial request and filters the arriving results 
     expect(search.value).toBe("brav");
     expect(search.getAttribute("aria-busy")).toBe("false");
     expect(host.querySelectorAll("a")).toHaveLength(1);
-    expect(host.querySelector("a")?.textContent).toBe("Bravo");
+    expect(host.querySelector("a h3")?.textContent).toBe("Bravo");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -182,5 +184,46 @@ it("bounds the card grid, searches all pages and resets pagination on filters", 
     );
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it("localizes template discovery while preserving template names", async () => {
+  const { TemplatesPage } = await loadTemplatesPage();
+  calls.read.mockReturnValue({
+    templates: [
+      {
+        id: "one",
+        name: "Mi plantilla",
+        description: "",
+        tags: ["Ventas"],
+        icon: "wand",
+      },
+    ],
+    isTemplatesLoading: false,
+    templatesError: null,
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    setFlowsLocale("es");
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <TemplatesPage />
+        </MemoryRouter>,
+      ),
+    );
+    expect(host.querySelector("input")?.getAttribute("aria-label")).toBe(
+      "Buscar plantillas…",
+    );
+    expect(host.textContent).toContain("Mi plantilla");
+    await act(async () => setFlowsLocale("pt"));
+    expect(host.querySelector("input")?.getAttribute("aria-label")).toBe(
+      "Buscar modelos…",
+    );
+    expect(host.textContent).toContain("Mi plantilla");
+  } finally {
+    await act(async () => root.unmount());
+    setFlowsLocale("en");
   }
 });

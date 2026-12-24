@@ -15,8 +15,17 @@ import {
   useMyDayAgenda,
   formatDay,
 } from "./agenda-widget";
+const client = {
+  listConnections: vi
+    .fn()
+    .mockResolvedValue([
+      { id: "calendar", provider: "outlook", status: "connected" },
+    ]),
+  listEvents: vi.fn().mockResolvedValue([]),
+  createCalendarEvent: vi.fn(),
+};
 function Example() {
-  const agenda = useMyDayAgenda();
+  const agenda = useMyDayAgenda(client);
   const [, setLocale] = useLocaleState();
   return (
     <>
@@ -33,7 +42,7 @@ function Example() {
       </button>
       <button onClick={() => setLocale("en")}>EN</button>
       <button onClick={() => setLocale("pt")}>PT</button>
-      <QuickTaskWidgetBody agenda={agenda} />
+      <QuickTaskWidgetBody agenda={agenda} personalIntegrations={client} />
     </>
   );
 }
@@ -63,7 +72,7 @@ describe("agenda localization", () => {
     expect(api.listConnections).toHaveBeenCalledTimes(1);
   });
 
-  it("switches task labels without losing the draft", () => {
+  it("switches task labels without losing the draft", async () => {
     render(
       <StoreContextProvider value={memoryStore({ locale: "es" })}>
         <AppLocaleProvider>
@@ -71,7 +80,7 @@ describe("agenda localization", () => {
         </AppLocaleProvider>
       </StoreContextProvider>,
     );
-    fireEvent.change(screen.getByLabelText("Tarea"), {
+    fireEvent.change(await screen.findByLabelText("Tarea"), {
       target: { value: "My draft" },
     });
     fireEvent.click(screen.getByText("WARN"));

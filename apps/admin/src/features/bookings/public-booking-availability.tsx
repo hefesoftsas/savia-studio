@@ -6,6 +6,7 @@ import { DayPicker } from "react-day-picker";
 import { enUS, es, ptBR } from "react-day-picker/locale";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { z } from "zod";
+import { BookingTimeZoneSelect } from "./booking-time-zone-select";
 import { bookingMessages } from "./booking-messages";
 import {
   publicBookingRequest,
@@ -16,6 +17,9 @@ import {
   publicBookingSlotSchema,
   type BookingSelection,
 } from "./booking-types";
+
+const monthButton =
+  "pointer-events-auto inline-flex size-11 items-center justify-center rounded-md border text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
 
 const availabilityDaySchema = z.object({
   date: z.iso.date(),
@@ -66,20 +70,6 @@ function dayForInstant(instant: string | number, zone: string) {
   const get = (type: string) =>
     parts.find((part) => part.type === type)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}`;
-}
-
-function humanTimeZone(zone: string, locale: string) {
-  const names: Record<string, string> = {
-    "America/Bogota": "Bogotá",
-    "America/Mexico_City": "Mexico City",
-    "America/New_York": "New York",
-    "America/Los_Angeles": "Los Angeles",
-    "Europe/London": "London",
-    "Europe/Madrid": "Madrid",
-    "Europe/Lisbon": "Lisbon",
-    "Asia/Tokyo": "Tokyo",
-  };
-  return names[zone] ?? zone.split("/").at(-1)?.replaceAll("_", " ") ?? zone;
 }
 
 function formatSlot(
@@ -364,39 +354,24 @@ export function PublicBookingAvailability({
       }
       className="grid min-w-0 gap-4"
     >
-      <div className="grid gap-1">
+      <div className="grid min-w-0 gap-1">
         {!hideHeading && (
           <h2 id="availability-heading" className="text-lg font-semibold">
             {wt("Choose a day and time")}
           </h2>
         )}
-        <label className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          <span>{t("Booking time zone")}</span>
-          <select
-            aria-label={t("Time zone")}
-            className="h-10 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <label htmlFor="booking-display-zone">{t("Booking time zone")}</label>
+          <BookingTimeZoneSelect
+            id="booking-display-zone"
+            className="h-11 min-w-0 max-w-full max-md:w-full rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             value={displayTimeZone}
-            onChange={(event) => changeZone(event.target.value)}
-          >
-            {[
-              displayTimeZone,
-              catalog.timeZone,
-              "America/New_York",
-              "America/Los_Angeles",
-              "Europe/London",
-              "Europe/Lisbon",
-              "Asia/Tokyo",
-            ]
-              .filter((zone, index, all) => all.indexOf(zone) === index)
-              .map((zone) => (
-                <option key={zone} value={zone}>
-                  {humanTimeZone(zone, intlLocale(locale))} · {zone}
-                </option>
-              ))}
-          </select>
-        </label>
+            businessTimeZone={catalog.timeZone}
+            onChange={changeZone}
+          />
+        </div>
       </div>
-      <div className="grid min-w-0 gap-4 rounded-lg border bg-card p-2 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] sm:gap-5 sm:p-4">
+      <div className="grid min-w-0 gap-4 rounded-lg border bg-card p-2 max-[360px]:-mx-4 max-[360px]:rounded-none max-[360px]:border-x-0 max-[360px]:px-1 min-[660px]:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] sm:gap-5 sm:p-4">
         <div className="min-w-0">
           <DayPicker
             mode="single"
@@ -424,27 +399,24 @@ export function PublicBookingAvailability({
               months: "w-full",
               month: "relative w-full space-y-3",
               month_caption:
-                "relative z-0 flex h-10 items-center justify-center",
-              caption_label: "text-sm font-semibold",
-              nav: "absolute inset-x-0 top-0 z-10 flex h-10 items-center justify-between pointer-events-none",
-              button_previous:
-                "pointer-events-auto inline-flex size-9 items-center justify-center rounded-md border text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
-              button_next:
-                "pointer-events-auto inline-flex size-9 items-center justify-center rounded-md border text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
+                "relative z-0 flex min-h-11 items-center justify-center px-12 text-center",
+              caption_label: "text-base font-semibold",
+              nav: "absolute inset-x-0 top-0 z-10 flex h-11 items-center justify-between pointer-events-none",
+              button_previous: monthButton,
+              button_next: monthButton,
               chevron: "size-5 fill-current text-foreground",
               month_grid: "w-full border-collapse",
               weekdays: "grid grid-cols-7",
               weekday:
-                "flex h-9 items-center justify-center text-[0.68rem] font-medium text-muted-foreground sm:text-xs",
+                "flex h-9 items-center justify-center text-xs font-medium text-muted-foreground",
               week: "mt-1 grid grid-cols-7",
-              day: "flex items-center justify-center p-0.5 text-sm",
+              day: "flex min-w-0 items-center justify-center text-sm",
               day_button:
-                "inline-flex size-9 items-center justify-center rounded-md text-sm tabular-nums hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-35 aria-selected:bg-primary aria-selected:text-primary-foreground sm:size-10",
+                "inline-flex h-11 w-full max-w-11 items-center justify-center rounded-md text-sm font-medium tabular-nums enabled:hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-muted-foreground disabled:opacity-65 aria-selected:bg-primary aria-selected:text-primary-foreground",
               selected:
-                "[&>button]:bg-primary [&>button]:text-primary-foreground",
+                "[&>button]:bg-primary [&>button]:text-primary-foreground [&>button:hover]:bg-primary/90",
               today:
                 "[&>button]:font-bold [&>button]:underline [&>button]:underline-offset-2",
-              disabled: "opacity-40",
               outside: "invisible",
             }}
             labels={{
@@ -456,7 +428,7 @@ export function PublicBookingAvailability({
             {t("Days with availability are enabled.")}
           </p>
         </div>
-        <div className="min-w-0 border-t pt-4 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-1">
+        <div className="min-w-0 border-t pt-4 max-[360px]:px-3 min-[660px]:border-l min-[660px]:border-t-0 min-[660px]:pl-5 min-[660px]:pt-1">
           <h3 className="mb-3 text-sm font-semibold">
             {selectedDateUtc
               ? new Intl.DateTimeFormat(intlLocale(locale), {

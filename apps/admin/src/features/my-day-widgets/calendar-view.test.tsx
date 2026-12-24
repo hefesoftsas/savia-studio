@@ -133,6 +133,13 @@ describe("My Day calendar views", () => {
     };
     render(<Harness client={client} workspace={workspace} />);
 
+    const view = await screen.findByRole("group", {
+      name: "Vista del calendario",
+    });
+    expect(within(view).getByRole("button", { name: "Día" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await userEvent.click(
       await screen.findByRole("button", { name: /Workspace event/ }),
     );
@@ -675,13 +682,23 @@ describe("My Day calendar views", () => {
         color: "amber",
       }),
     );
-    await user.click(screen.getByRole("button", { name: "Eliminar Equipo" }));
+    const remove = screen.getByRole("button", { name: "Quitar Equipo" });
+    await user.click(remove);
+    expect(screen.getByText(/quitar «Equipo» de Mi día/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(remove).toHaveFocus();
+    expect(
+      screen.queryByRole("button", { name: "Quitar calendario" }),
+    ).not.toBeInTheDocument();
+    expect(client.deleteCalendarSource).not.toHaveBeenCalled();
+    await user.click(remove);
+    await user.click(screen.getByRole("button", { name: "Quitar calendario" }));
     await waitFor(() =>
       expect(client.deleteCalendarSource).toHaveBeenCalledWith("team"),
     );
     await waitFor(() =>
       expect(
-        screen.queryByRole("button", { name: "Eliminar Equipo" }),
+        screen.queryByRole("button", { name: "Quitar Equipo" }),
       ).not.toBeInTheDocument(),
     );
   });
@@ -927,7 +944,8 @@ describe("My Day calendar views", () => {
     );
     expect(await screen.findByText("Copia importada")).toBeVisible();
     const checkbox = screen.getByRole("checkbox", { name: "Mostrar Equipo" });
-    await user.click(checkbox);
+    expect(checkbox).toBeChecked();
+    await user.click(within(screen.getByRole("dialog")).getByText("Equipo"));
     await waitFor(() =>
       expect(client.updateCalendarSource).toHaveBeenCalledWith("team", {
         visible: false,

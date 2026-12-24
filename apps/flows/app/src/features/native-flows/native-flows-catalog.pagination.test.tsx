@@ -81,7 +81,7 @@ describe("NativeFlowsCatalog", () => {
   }
 
   async function enterWorkflowName(name: string) {
-    await clickButton("New workflow");
+    await clickButton("New data workflow");
     const input = container.querySelector<HTMLInputElement>(
       'input[aria-label="Workflow name"]',
     );
@@ -246,6 +246,24 @@ describe("NativeFlowsCatalog", () => {
         button.textContent?.includes("Load more workflows"),
       ),
     ).toBe(false);
+  });
+
+  it("expands and collapses loaded workflows", async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        data: Array.from({ length: 4 }, (_, index) =>
+          workflow(String(index), `Workflow ${index}`),
+        ),
+        nextCursor: null,
+      }),
+    );
+    await render();
+    const list = container.querySelector(".native-catalog-list")!;
+    expect(list.getAttribute("data-expanded")).toBe("false");
+    await clickButton("Show all loaded workflows");
+    expect(list.getAttribute("data-expanded")).toBe("true");
+    await clickButton("Show fewer workflows");
+    expect(list.getAttribute("data-expanded")).toBe("false");
   });
 });
 

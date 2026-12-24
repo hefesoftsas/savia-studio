@@ -3,6 +3,8 @@ import type { MessageCatalog } from "@/i18n/core";
 
 export const officeSuiteMessages = {
   ...officeAccessMessages,
+  Delete: ["Eliminar", "Delete", "Excluir"],
+  Share: ["Compartir", "Share", "Compartilhar"],
   "Share document": [
     "Compartir documento",
     "Share document",

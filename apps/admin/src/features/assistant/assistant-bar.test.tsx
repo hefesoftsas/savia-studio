@@ -392,9 +392,10 @@ describe("AssistantBar History & Thread Switching", () => {
     await user.click(screen.getByRole("button", { name: "Abrir asistente" }));
     await screen.findByLabelText("Mensaje para el asistente");
 
-    // Verify chat view is visible with thread title pill
-    const matches = await screen.findAllByText("Clientes en Bogotá");
-    expect(matches[0]).toBeVisible();
+    // The restored message can be replaced when thread hydration finishes.
+    await waitFor(() =>
+      expect(screen.getAllByText("Clientes en Bogotá")[0]).toBeVisible(),
+    );
     expect(screen.getByRole("button", { name: "Ver historial" })).toBeVisible();
 
     // Toggle history view

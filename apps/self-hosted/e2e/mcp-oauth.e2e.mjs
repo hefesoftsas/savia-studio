@@ -203,7 +203,7 @@ test("browser login, MFA and consent produce tools, collection reads and scoped 
     .fill(process.env.SAVIA_E2E_PASSWORD);
   await login.getByRole("button", { name: "Continuar", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Configura tu segundo factor" }),
+    page.getByRole("heading", { name: "Verificación en dos pasos" }),
   ).toBeVisible();
   await page
     .getByLabel("Confirma tu contraseña")
@@ -219,7 +219,7 @@ test("browser login, MFA and consent produce tools, collection reads and scoped 
   await page
     .getByLabel("Código de autenticación", { exact: true })
     .fill(totp(uri));
-  await page.getByRole("button", { name: "Activar MFA y continuar" }).click();
+  await page.getByRole("button", { name: "Activar y continuar" }).click();
   await expect(
     page.getByRole("button", { name: "Autorizar acceso" }),
   ).toBeVisible();

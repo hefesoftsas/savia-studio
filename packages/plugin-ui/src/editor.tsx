@@ -4,6 +4,7 @@ import { Attachments } from "./attachments";
 import { Drawer } from "./drawer";
 import { linkedFields } from "./linked-fields";
 import { RecordLookup } from "./record-lookup";
+import { usePhoneLayout } from "./phone-layout";
 import { validateFields } from "./schema";
 import type { Field } from "./types";
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from "react";
@@ -41,6 +42,7 @@ export function RecordEditor({
 }: RecordEditorProps) {
   const formId = useId();
   const locale = usePluginLocale();
+  const phone = usePhoneLayout();
   const t = useWorkbenchMessages(config.messages);
 
   const [values, setValues] = useState<Record<string, unknown>>(() =>
@@ -87,11 +89,11 @@ export function RecordEditor({
   const initialPaymentDate = useRef(paymentDate);
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (embedded)
+    if (embedded && !phone)
       formRef.current
         ?.querySelector<HTMLElement>("input,select,textarea")
         ?.focus();
-  }, [embedded]);
+  }, [embedded, phone]);
   const dirty =
     JSON.stringify(values) !== initial.current ||
     payment !== "" ||
@@ -187,7 +189,10 @@ export function RecordEditor({
     }
   }
   return (
-    <Frame labelledBy="iw-editor-title" onClose={busy ? () => {} : onClose}>
+    <Frame
+      labelledBy="iw-editor-title"
+      onClose={busy || operationBusy ? () => {} : onClose}
+    >
       {!embedded && (
         <header className="iw-editor-heading">
           <div>
@@ -437,13 +442,23 @@ export function RecordEditor({
           </fieldset>
         </form>
         {record && config.recordActions?.({ savia, record, onSaved })}
-        {record && (
-          <Attachments
-            savia={savia}
-            object={config.object}
-            recordId={record.id}
-          />
-        )}
+        {record &&
+          (phone && savia.files ? (
+            <details className="iw-editor-extra">
+              <summary>{t("Archivos del registro")}</summary>
+              <Attachments
+                savia={savia}
+                object={config.object}
+                recordId={record.id}
+              />
+            </details>
+          ) : (
+            <Attachments
+              savia={savia}
+              object={config.object}
+              recordId={record.id}
+            />
+          ))}
       </div>
       <footer className="iw-editor-footer">
         <button

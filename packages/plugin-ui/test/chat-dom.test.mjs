@@ -43,3 +43,29 @@ it("uses the host document, protects composing input and serializes sends", asyn
   enter();
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+it("keeps the phone return key available for new lines and sends on tap", () => {
+  const media = { matches: true };
+  vi.stubGlobal("matchMedia", () => media);
+  try {
+    const onSend = vi.fn();
+    const { input, button } = createChatDOM(document).composer({
+      value: "A question",
+      label: "Question",
+      sendLabel: "Send",
+      onChange: vi.fn(),
+      onSend,
+    });
+    const event = new KeyboardEvent("keydown", {
+      key: "Enter",
+      cancelable: true,
+    });
+    input.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(onSend).not.toHaveBeenCalled();
+    button.click();
+    expect(onSend).toHaveBeenCalledWith("A question");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

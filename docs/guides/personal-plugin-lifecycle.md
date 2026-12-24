@@ -3,9 +3,16 @@
 Savia provisions five optional screen plugins for commercial workspaces.
 Pages, My Day, Bookings, Companion Recordings and Office Suite start disabled
 in new workspaces. Existing installations retain their activation state.
-The plugin
-installation controls access to each screen. Its content remains owned by the
-screen's existing platform service and storage.
+The plugin installation controls access to each screen. Its content remains
+in the screen's existing platform service and storage.
+
+Migration `0133_personal_workspace_mobile_releases.sql` upgrades recognized
+first-party releases to 2.1.0. It checks both provisioned and installer-generated
+manifest ordering and keeps each screen's enabled state. Removed installations,
+edited sources, mismatched packages and tenants pending purge are left untouched.
+Keep the previous immutable module URLs available to workspaces retaining an
+earlier release. Publishing a new ZIP requires an approved digest, a matching
+module registration and an updated release snapshot in both database dialects.
 
 The API lifecycle is tenant scoped. Installing a newer catalog release upgrades
 the installation without changing its activation state rules. Disabling a
@@ -21,7 +28,10 @@ data.
 
 Open **Plugins** in the sidebar to search the catalog. The filter drawer
 combines one status with the optional Analytics and BI category. Clearing
-filters keeps the search text. Expand a row to review the version history
+filters keeps the search text. The **Updates** button shows installed plugins
+with a newer version in the workspace. Select **Update** on the desired plugin.
+For a disabled plugin, **Update and enable** makes the activation explicit.
+Expand a row to review the version history
 or use a previous release as the starting point for a new project.
 Open **Plugin editor** and choose **VS Code guide** for installation instructions.
 

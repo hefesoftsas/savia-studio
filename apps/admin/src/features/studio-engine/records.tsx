@@ -17,6 +17,7 @@ import { recordListMessages } from "@/i18n/locales/record-list";
 import { currencyFormat } from "./field-value";
 import { LocalizedFieldValue } from "./field-value-display";
 import RecordHistorySettingsButton from "./record-history-settings";
+import { supportsRecordHistory } from "./record-history-client";
 import { useDebouncedSearch } from "./use-debounced-search";
 import {
   RetainedListResults,
@@ -34,6 +35,7 @@ import React, {
   useEffect,
   useLayoutEffect,
   useRef,
+  type RefObject,
   useCallback,
   useMemo,
 } from "react";
@@ -59,6 +61,9 @@ import {
 } from "@/components/admin/list-pagination";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { useRecordsPane } from "./use-records-pane";
+import { MobileRecordList } from "./mobile-record-list";
 import {
   StudioDrawer,
   prepareStudioDrawer,
@@ -82,6 +87,8 @@ import {
   Save,
   Table2,
   Columns3,
+  ArrowDown,
+  ArrowUp,
   ChevronLeft,
   ChevronRight,
   GripVertical,
@@ -221,7 +228,11 @@ type HorizontalScrollState = {
   canScrollRight: boolean;
 };
 
-function useHorizontalTableScroll(columns: string[], dataLength: number) {
+function useHorizontalTableScroll(
+  columns: string[],
+  dataLength: number,
+  enabled: boolean,
+) {
   const shellRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<HorizontalScrollState>({
     hasOverflow: false,
@@ -314,7 +325,7 @@ function useHorizontalTableScroll(columns: string[], dataLength: number) {
       scrollContainer?.removeEventListener("scroll", onVerticalScroll);
       resizeObserver?.disconnect();
     };
-  }, [signature]);
+  }, [signature, enabled]);
 
   function scrollByPage(direction: "left" | "right") {
     const viewport = shellRef.current?.querySelector(
@@ -468,6 +479,11 @@ function Records({
   };
 }) {
   const labelLocale = useAppLocale();
+  const phone = useIsMobile();
+  const pane = useRecordsPane();
+  const mobile = phone || pane.size === "compact";
+  const showControlLabels = mobile || pane.size === "labeled";
+  const compactTabs = showControlLabels;
   const uiLocale = intlLocale(labelLocale);
 
   const t = useMessages(recordListMessages);
@@ -823,10 +839,15 @@ function Records({
     patch({
       columnOrder: moveColumn(orderedColumnKeys, source, target),
     });
-  const moveColumnBy = (key: string, offset: number) => {
-    const currentIndex = orderedColumnKeys.indexOf(key);
-    const target = orderedColumnKeys[currentIndex + offset];
-    if (target) reorderColumn(key, target);
+  const moveColumnBy = (key: string, offset: -1 | 1) => {
+    if (columnQuery) return;
+    const currentIndex = tableFields.findIndex(([name]) => name === key);
+    const target = tableFields[currentIndex + offset]?.[0];
+    if (currentIndex < 0 || !target) return;
+    // Drag-and-drop inserts before a target. To move down by one, put the
+    // next field first. Only user fields may move past each other.
+    if (offset === 1) reorderColumn(target, key);
+    else reorderColumn(key, target);
   };
   const exportCsv = async () => {
     if (
@@ -1291,41 +1312,72 @@ function Records({
   };
   return (
     <>
-      <div className="records-panel">
+      <div
+        ref={pane.ref}
+        className="records-panel"
+        data-compact-pane={mobile || undefined}
+        data-narrow-pane={(pane.size === "compact" && !phone) || undefined}
+        data-labeled-controls={showControlLabels || undefined}
+      >
         <div className="records-panel-toolbar">
           <div className="view-tabs">
+            {compactTabs && savedViews.length > 0 && (
+              <select
+                className="select-input"
+                aria-label={t("Mis vistas")}
+                value={viewId}
+                onChange={(event) => {
+                  const selected = savedViews.find(
+                    (view) => view.id === event.target.value,
+                  );
+                  if (selected) applySavedView(selected);
+                }}
+              >
+                <option value="" disabled>
+                  {t("Mis vistas")}
+                </option>
+                {savedViews.map((view) => (
+                  <option key={view.id} value={view.id}>
+                    {view.name}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               className={!viewId ? "selected" : ""}
               onClick={applyDefaultView}
             >
               {t("Todos los registros")}
             </button>
-            {savedViews.map((view) => (
-              <span className="view-tab" key={view.id}>
-                <button
-                  className={viewId === view.id ? "selected" : ""}
-                  onClick={() => applySavedView(view)}
-                >
-                  {view.name}
-                </button>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={t("Eliminar vista %{p0}", { p0: view.name })}
-                      onClick={() => setPendingViewDeletion(view)}
-                    >
-                      <Trash2 size={13} />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" sideOffset={6}>
-                    {t("Eliminar vista")}
-                  </TooltipContent>
-                </Tooltip>
-              </span>
-            ))}
+            {!compactTabs &&
+              savedViews.map((view) => (
+                <span className="view-tab" key={view.id}>
+                  <button
+                    className={viewId === view.id ? "selected" : ""}
+                    onClick={() => applySavedView(view)}
+                  >
+                    {view.name}
+                  </button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t("Eliminar vista %{p0}", {
+                          p0: view.name,
+                        })}
+                        onClick={() => setPendingViewDeletion(view)}
+                      >
+                        <Trash2 size={13} />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" sideOffset={6}>
+                      {t("Eliminar vista")}
+                    </TooltipContent>
+                  </Tooltip>
+                </span>
+              ))}
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
@@ -1342,6 +1394,11 @@ function Records({
                   }}
                 >
                   <SlidersHorizontal size={14} />
+                  {showControlLabels && (
+                    <span className="mobile-command-label">
+                      {t("Configurar vista")}
+                    </span>
+                  )}
                 </button>
               </TooltipTrigger>
               <TooltipContent side="bottom" sideOffset={6}>
@@ -1349,9 +1406,15 @@ function Records({
               </TooltipContent>
             </Tooltip>
           </div>
-          {!requestSource && <RecordHistorySettingsButton object={object} />}
+          {!mobile && !requestSource && (
+            <div className="records-history-action">
+              <RecordHistorySettingsButton object={object} />
+            </div>
+          )}
           <RecordsCommandToolbar
             object={object}
+            compact={mobile}
+            showControlLabels={showControlLabels}
             capabilities={capabilities}
             searchField={s.searchField}
             searchQuery={s.q}
@@ -1403,6 +1466,14 @@ function Records({
                 : []
             }
             showTrash={showTrash}
+            secondaryActions={
+              mobile &&
+              !requestSource &&
+              capabilities.schema &&
+              supportsRecordHistory(object) ? (
+                <RecordHistorySettingsButton object={object} />
+              ) : undefined
+            }
           />
         </div>
         <div className="records-panel-body">
@@ -1496,6 +1567,8 @@ function Records({
                 onListTotal={onCollectionTotal ? reportListTotal : undefined}
               >
                 <RecordTable
+                  mobile={mobile}
+                  showControlLabels={showControlLabels}
                   preview={preview}
                   object={object}
                   columnAliases={s.columnAliases}
@@ -1523,7 +1596,10 @@ function Records({
       {config && (
         <StudioDrawer
           title={t("Configurar vista")}
-          className="view-config-drawer"
+          className={
+            "view-config-drawer" +
+            (showControlLabels && !phone ? " view-config-drawer-touch" : "")
+          }
           onClose={() => {
             setConfig(false);
             setColumnQuery("");
@@ -1538,9 +1614,13 @@ function Records({
                       ? t(
                           "Define cómo se distribuyen los campos al crear y editar.",
                         )
-                      : t(
-                          "Ajusta los nombres, la visibilidad y el orden de esta tabla.",
-                        )}
+                      : showControlLabels
+                        ? t(
+                            "Elige qué campos ver y usa las flechas para ordenarlos.",
+                          )
+                        : t(
+                            "Ajusta los nombres, la visibilidad y el orden de esta tabla.",
+                          )}
                   </DrawerDescription>
                 </div>
                 <Tooltip>
@@ -1698,15 +1778,17 @@ function Records({
                           })}
                           className="view-column-item view-column-item--system"
                         >
-                          <button
-                            aria-label={t("Reordenar CRM (columna fija)")}
-                            className="view-column-grip"
-                            disabled
-                            title={t("La columna CRM permanece al inicio")}
-                            type="button"
-                          >
-                            <GripVertical aria-hidden="true" size={17} />
-                          </button>
+                          {!showControlLabels && (
+                            <button
+                              aria-label={t("Reordenar CRM (columna fija)")}
+                              className="view-column-grip"
+                              disabled
+                              title={t("La columna CRM permanece al inicio")}
+                              type="button"
+                            >
+                              <GripVertical aria-hidden="true" size={17} />
+                            </button>
+                          )}
                           <div className="view-column-details">
                             <strong className="view-column-system-label">
                               {CRM_INTEGRATION_COLUMN_LABEL}
@@ -1715,7 +1797,7 @@ function Records({
                               {t("Integración del registro")}
                             </span>
                           </div>
-                          <div className="view-column-visibility">
+                          <label className="view-column-visibility">
                             <Switch
                               aria-label={t("Visible %{p0}", {
                                 p0: CRM_INTEGRATION_COLUMN_LABEL,
@@ -1746,10 +1828,10 @@ function Records({
                                 ? t("Visible")
                                 : t("Oculta")}
                             </span>
-                          </div>
+                          </label>
                         </li>
                       )}
-                      {tableFields.map(([key, field]) => (
+                      {tableFields.map(([key, field], index) => (
                         <li
                           aria-label={t("Campo %{p0}", {
                             p0: resolveFieldLabel(field, labelLocale),
@@ -1771,42 +1853,44 @@ function Records({
                             setDropColumn(null);
                           }}
                         >
-                          <button
-                            aria-label={t(
-                              "Reordenar %{p0} con Alt y las flechas",
-                              {
-                                p0: columnLabel(key),
-                              },
-                            )}
-                            className="view-column-grip"
-                            disabled={Boolean(columnQuery)}
-                            draggable={!columnQuery}
-                            onDragEnd={() => {
-                              setDraggedColumn(null);
-                              setDropColumn(null);
-                            }}
-                            onDragStart={(event) => {
-                              if (columnQuery) return;
-                              if (event.dataTransfer)
-                                event.dataTransfer.effectAllowed = "move";
-                              setDraggedColumn(key);
-                            }}
-                            onKeyDown={(event) => {
-                              if (!event.altKey) return;
-                              if (event.key === "ArrowUp") {
-                                event.preventDefault();
-                                moveColumnBy(key, -1);
-                              }
-                              if (event.key === "ArrowDown") {
-                                event.preventDefault();
-                                moveColumnBy(key, 1);
-                              }
-                            }}
-                            type="button"
-                            title={t("Arrastra para reordenar")}
-                          >
-                            <GripVertical aria-hidden="true" size={17} />
-                          </button>
+                          {!showControlLabels && (
+                            <button
+                              aria-label={t(
+                                "Reordenar %{p0} con Alt y las flechas",
+                                {
+                                  p0: columnLabel(key),
+                                },
+                              )}
+                              className="view-column-grip"
+                              disabled={Boolean(columnQuery)}
+                              draggable={!columnQuery}
+                              onDragEnd={() => {
+                                setDraggedColumn(null);
+                                setDropColumn(null);
+                              }}
+                              onDragStart={(event) => {
+                                if (columnQuery) return;
+                                if (event.dataTransfer)
+                                  event.dataTransfer.effectAllowed = "move";
+                                setDraggedColumn(key);
+                              }}
+                              onKeyDown={(event) => {
+                                if (!event.altKey) return;
+                                if (event.key === "ArrowUp") {
+                                  event.preventDefault();
+                                  moveColumnBy(key, -1);
+                                }
+                                if (event.key === "ArrowDown") {
+                                  event.preventDefault();
+                                  moveColumnBy(key, 1);
+                                }
+                              }}
+                              type="button"
+                              title={t("Arrastra para reordenar")}
+                            >
+                              <GripVertical aria-hidden="true" size={17} />
+                            </button>
+                          )}
                           <div className="view-column-details">
                             <label
                               className="view-column-alias"
@@ -1836,11 +1920,18 @@ function Records({
                                 }
                               />
                             </label>
-                            <span className="view-column-source">
-                              {t("Campo de origen:")} {key}
-                            </span>
+                            {(!mobile ||
+                              columnLabel(key) !==
+                                resolveFieldLabel(field, labelLocale)) && (
+                              <span className="view-column-source">
+                                {t("Campo de origen:")}{" "}
+                                {mobile
+                                  ? resolveFieldLabel(field, labelLocale)
+                                  : key}
+                              </span>
+                            )}
                           </div>
-                          <div className="view-column-visibility">
+                          <label className="view-column-visibility">
                             <Switch
                               aria-label={t("Visible %{p0}", {
                                 p0: resolveFieldLabel(field, labelLocale),
@@ -1861,7 +1952,38 @@ function Records({
                                 ? t("Visible")
                                 : t("Oculta")}
                             </span>
-                          </div>
+                          </label>
+                          {showControlLabels && (
+                            <div className="view-column-moves">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                aria-label={t("Subir %{p0}", {
+                                  p0: columnLabel(key),
+                                })}
+                                disabled={Boolean(columnQuery) || index === 0}
+                                onClick={() => moveColumnBy(key, -1)}
+                              >
+                                <ArrowUp aria-hidden="true" />
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                aria-label={t("Bajar %{p0}", {
+                                  p0: columnLabel(key),
+                                })}
+                                disabled={
+                                  Boolean(columnQuery) ||
+                                  index === tableFields.length - 1
+                                }
+                                onClick={() => moveColumnBy(key, 1)}
+                              >
+                                <ArrowDown aria-hidden="true" />
+                              </Button>
+                            </div>
+                          )}
                         </li>
                       ))}
                     </ol>
@@ -2146,6 +2268,8 @@ function RecordsListContent({
 }
 
 function RecordTable({
+  mobile,
+  showControlLabels,
   object,
   preview,
   columns,
@@ -2160,6 +2284,8 @@ function RecordTable({
   onPerPage,
   onConfigureColumns,
 }: {
+  mobile: boolean;
+  showControlLabels: boolean;
   object: StudioObject;
   columns: string[];
   columnAliases: Record<string, string>;
@@ -2192,6 +2318,8 @@ function RecordTable({
     meta,
     hasNextPage,
     setPerPage,
+    selectedIds = [],
+    onToggleItem,
   } = useListContext<StudioRecord>();
   useEffect(() => prepareTableRows(perPage), [perPage]);
   const listContextKey = JSON.stringify([
@@ -2201,9 +2329,10 @@ function RecordTable({
     page,
     perPage,
   ]);
+  const resultsRef = useRef<HTMLElement>(null);
   const previousListContext = useRef(listContextKey);
   const { canScrollLeft, canScrollRight, hasOverflow, scrollByPage, shellRef } =
-    useHorizontalTableScroll(columns, data.length);
+    useHorizontalTableScroll(columns, data.length, !mobile);
   useLayoutEffect(() => {
     const previousContext = previousListContext.current;
     if (previousContext === listContextKey) return;
@@ -2239,14 +2368,61 @@ function RecordTable({
   const rowOffset = getListRecordOffset(page ?? 1, perPage, meta?.recordOffset);
   const showGrid =
     !error && !isPending && columns.length > 0 && data.length > 0;
+  const columnLabel = useCallback(
+    (key: string) => {
+      if (key === CRM_INTEGRATION_COLUMN_KEY)
+        return CRM_INTEGRATION_COLUMN_LABEL;
+      if (key === "updated_at") return t("Última actualización");
+      const field = object.config.fields[key];
+      return (
+        columnAliases[key]?.trim() ||
+        (field ? resolveFieldLabel(field, labelLocale) : key)
+      );
+    },
+    [object, columnAliases, labelLocale, t],
+  );
+  const renderValue = useCallback(
+    (r: StudioRecord, key: string) => {
+      if (key === CRM_INTEGRATION_COLUMN_KEY)
+        return <RecordOriginLinks record={r} iconOnly />;
+      const field = object.config.fields[key];
+      if (!field) return null;
+      return field.config?.relation ? (
+        <RelatedValue
+          objectName={String(field.config.relation)}
+          value={r[key]}
+        />
+      ) : object.config.studio?.business === "managed-customer" &&
+        key === "email" ? (
+        displayCustomerEmail(r[key])
+      ) : (
+        <LocalizedFieldValue
+          locale={labelLocale}
+          value={previewCell(r, key, preview)}
+          field={field}
+        />
+      );
+    },
+    [object, labelLocale, preview],
+  );
   useEffect(() => {
     if (showGrid) return prepareTouchDrawer();
   }, [showGrid]);
   // DataTableBase subscribes to records, sorting and selection directly. Keep
   // column elements stable when the list context changes only its selection.
   const grid = useMemo(() => {
-    if (!showGrid) return null;
+    if (!showGrid || mobile) return null;
     const capabilities = collectionCapabilities(object);
+    // The virtual table reserves 200px per column by default, even for a
+    // single action. Keep more room for the record name than short values.
+    const hasConnectorActions = Boolean(
+      getStudioRuntime().connectorPresetTransport,
+    );
+    const actionWidth = hasConnectorActions
+      ? 200
+      : editRecord && !trash
+        ? 116
+        : 96;
     return (
       <DataTable
         virtualize
@@ -2265,6 +2441,7 @@ function RecordTable({
             <DataTable.Col
               key={key}
               source={CRM_INTEGRATION_COLUMN_KEY}
+              width={showControlLabels ? 84 : undefined}
               label={CRM_INTEGRATION_COLUMN_LABEL}
               disableSort
               className="records-table-origin-column"
@@ -2274,6 +2451,13 @@ function RecordTable({
           ) : (
             <DataTable.Col
               key={key}
+              width={
+                showControlLabels
+                  ? key === primaryColumnKey
+                    ? 148
+                    : 136
+                  : undefined
+              }
               className={
                 key === primaryColumnKey
                   ? "records-table-primary-column"
@@ -2287,21 +2471,7 @@ function RecordTable({
               }
               render={(r) => {
                 const field = object.config.fields[key];
-                const value = field.config?.relation ? (
-                  <RelatedValue
-                    objectName={String(field.config.relation)}
-                    value={r[key]}
-                  />
-                ) : object.config.studio?.business === "managed-customer" &&
-                  key === "email" ? (
-                  displayCustomerEmail(r[key])
-                ) : (
-                  <LocalizedFieldValue
-                    locale={labelLocale}
-                    value={previewCell(r as StudioRecord, key, preview)}
-                    field={field}
-                  />
-                );
+                const value = renderValue(r as StudioRecord, key);
                 const primary =
                   key === primaryColumnKey && !trash && capabilities.read;
                 const richText = field.type === "RichText";
@@ -2348,9 +2518,10 @@ function RecordTable({
           deleteRecord ||
           trash ||
           capabilities.delete ||
-          getStudioRuntime().connectorPresetTransport) && (
+          hasConnectorActions) && (
           <DataTable.Col
             label={t("Acciones")}
+            width={showControlLabels ? actionWidth : undefined}
             disableSort
             className="records-table-actions-column"
             headerClassName="records-table-actions-column"
@@ -2369,6 +2540,8 @@ function RecordTable({
     );
   }, [
     showGrid,
+    mobile,
+    showControlLabels,
     total,
     rowOffset,
     object,
@@ -2380,6 +2553,7 @@ function RecordTable({
     columnAliases,
     labelLocale,
     preview,
+    renderValue,
     t,
     refetch,
   ]);
@@ -2429,61 +2603,112 @@ function RecordTable({
         </section>
       ) : data.length ? (
         <section
+          ref={resultsRef}
+          tabIndex={mobile ? -1 : undefined}
           className="records-list"
           aria-label={t("Registros de %{p0}", { p0: object.label })}
         >
-          <div
-            ref={shellRef}
-            className="records-table-shell"
-            data-horizontal-overflow={hasOverflow || undefined}
-            data-scroll-left={canScrollLeft || undefined}
-            data-scroll-right={canScrollRight || undefined}
-          >
-            {grid}
-            {hasOverflow && (
-              <div className="records-table-scroll-controls">
-                {canScrollLeft && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        aria-label={t("Ver columnas a la izquierda")}
-                        className="records-table-scroll-control records-table-scroll-control-left"
-                        onClick={() => scrollByPage("left")}
-                        size="icon"
-                        type="button"
-                        variant="secondary"
-                      >
-                        <ChevronLeft aria-hidden="true" size={18} />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" sideOffset={6}>
-                      {t("Ver columnas a la izquierda")}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-                {canScrollRight && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        aria-label={t("Ver columnas a la derecha")}
-                        className="records-table-scroll-control records-table-scroll-control-right"
-                        onClick={() => scrollByPage("right")}
-                        size="icon"
-                        type="button"
-                        variant="secondary"
-                      >
-                        <ChevronRight aria-hidden="true" size={18} />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" sideOffset={6}>
-                      {t("Ver columnas a la derecha")}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-              </div>
-            )}
-          </div>
+          {mobile ? (
+            <MobileRecordList
+              records={data}
+              columns={columns}
+              fields={object.config.fields}
+              rowOffset={rowOffset}
+              preview={preview}
+              columnLabel={columnLabel}
+              renderValue={renderValue}
+              renderActions={
+                editRecord ||
+                deleteRecord ||
+                trash ||
+                collectionCapabilities(object).delete ||
+                getStudioRuntime().connectorPresetTransport
+                  ? () => (
+                      <RecordRowAction
+                        t={t}
+                        object={object}
+                        trash={trash}
+                        refetch={refetch}
+                        editRecord={editRecord}
+                        deleteRecord={deleteRecord}
+                        mobile
+                      />
+                    )
+                  : undefined
+              }
+              onOpen={
+                !trash && collectionCapabilities(object).read
+                  ? onOpen
+                  : undefined
+              }
+              selectable={canBulkDelete}
+              selectedIds={selectedIds}
+              onToggleItem={onToggleItem}
+              sort={sort}
+              onSort={setSort}
+              sortable={collectionCapabilities(object).sort !== false}
+            />
+          ) : (
+            <div
+              ref={shellRef}
+              className="records-table-shell"
+              data-horizontal-overflow={hasOverflow || undefined}
+              data-scroll-left={canScrollLeft || undefined}
+              data-scroll-right={canScrollRight || undefined}
+            >
+              {grid}
+              {hasOverflow && (
+                <div className="records-table-scroll-controls">
+                  {canScrollLeft && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          aria-label={t("Ver columnas a la izquierda")}
+                          className="records-table-scroll-control records-table-scroll-control-left"
+                          onClick={() => scrollByPage("left")}
+                          size="icon"
+                          type="button"
+                          variant="secondary"
+                        >
+                          <ChevronLeft aria-hidden="true" size={18} />
+                          {showControlLabels && (
+                            <span>{t("Ver columnas a la izquierda")}</span>
+                          )}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom" sideOffset={6}>
+                        {t("Ver columnas a la izquierda")}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                  {canScrollRight && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          aria-label={t("Ver columnas a la derecha")}
+                          className="records-table-scroll-control records-table-scroll-control-right"
+                          onClick={() => scrollByPage("right")}
+                          size="icon"
+                          type="button"
+                          variant="secondary"
+                        >
+                          <ChevronRight aria-hidden="true" size={18} />
+                          {showControlLabels && (
+                            <span>{t("Ver columnas a la derecha")}</span>
+                          )}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom" sideOffset={6}>
+                        {t("Ver columnas a la derecha")}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <RecordsFooter
+            resultsRef={resultsRef}
             dataLength={data.length}
             object={object}
             total={total}
@@ -2742,29 +2967,31 @@ function RecordsBulkActionsToolbar({ object }: { object: StudioObject }) {
   if (!count && !confirmOpen) return null;
   return (
     <>
-      <SelectionToolbar>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-9"
-          disabled={busy || selecting}
-          onClick={() => void selectAll()}
-        >
-          {selecting ? t("Seleccionando registros…") : t("Seleccionar todo")}
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          className="h-9"
-          disabled={busy || selecting}
-          aria-label={t("Eliminar seleccionados")}
-          onClick={() => setConfirmOpen(true)}
-        >
-          <Trash2 size={15} />
-          {t("Eliminar")}
-        </Button>
-      </SelectionToolbar>
+      <div className="records-selection-toolbar">
+        <SelectionToolbar>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9"
+            disabled={busy || selecting}
+            onClick={() => void selectAll()}
+          >
+            {selecting ? t("Seleccionando registros…") : t("Seleccionar todo")}
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            className="h-9"
+            disabled={busy || selecting}
+            aria-label={t("Eliminar seleccionados")}
+            onClick={() => setConfirmOpen(true)}
+          >
+            <Trash2 size={15} />
+            {t("Eliminar")}
+          </Button>
+        </SelectionToolbar>
+      </div>
       {confirmOpen && (
         <Confirm
           isOpen
@@ -2796,6 +3023,7 @@ function RecordRowAction({
   refetch,
   editRecord,
   deleteRecord,
+  mobile = false,
 }: {
   t: ReturnType<typeof useMessages<typeof recordListMessages>>;
   object: StudioObject;
@@ -2803,6 +3031,7 @@ function RecordRowAction({
   refetch: ReturnType<typeof useListContext<StudioRecord>>["refetch"];
   editRecord?: (record: StudioRecord) => Promise<void>;
   deleteRecord?: (record: StudioRecord) => Promise<void>;
+  mobile?: boolean;
 }) {
   const record = useRecordContext<StudioRecord>();
   const workspace = useRef(getStudioRuntime()).current;
@@ -2949,6 +3178,7 @@ function RecordRowAction({
               onClick={() => void editRecord(record)}
             >
               <Pencil size={15} aria-hidden="true" />
+              {mobile && <span>{t("Editar")}</span>}
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>
@@ -3001,6 +3231,7 @@ function RecordRowAction({
             }}
           >
             {trash ? <ArchiveRestore size={15} /> : <Trash2 size={15} />}
+            {mobile && <span>{hint}</span>}
           </Button>
           {/* Keep the button mounted and focused when the floating hint opens. */}
           {/* Tabbing can scroll the button into view. Only pointer hints
@@ -3073,10 +3304,12 @@ const sourcePageSizes = [10, 25, 50, 100];
 const nativePageSizes = [...sourcePageSizes, 200];
 
 function RecordsFooter({
+  resultsRef,
   dataLength,
   object,
   total,
 }: {
+  resultsRef?: RefObject<HTMLElement | null>;
   dataLength: number;
   object: StudioObject;
   total: number | undefined;
@@ -3095,6 +3328,7 @@ function RecordsFooter({
         <span>{t("Quedan más registros en el sistema de origen.")}</span>
       )}
       <ListPagination
+        resultsRef={resultsRef}
         maxPage={meta?.maxPage}
         rowsPerPageOptions={
           object.config.studio?.collection ? sourcePageSizes : nativePageSizes

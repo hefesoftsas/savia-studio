@@ -14,7 +14,7 @@ import {
   useTranslate,
 } from "ra-core";
 import type { ComponentProps, ReactElement } from "react";
-import { useCallback, useEffect, useId } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef } from "react";
 
 import {
   FormControl,
@@ -23,6 +23,7 @@ import {
   FormLabel,
 } from "@/components/admin/form";
 import { InputHelperText } from "@/components/admin/input-helper-text";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -31,6 +32,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useMessages } from "@/i18n/core";
+import { adminShellMessages } from "@/i18n/locales/admin-shell";
 import { cn } from "@/lib/utils";
 
 /**
@@ -102,6 +105,7 @@ export const SelectInput = (props: SelectInputProps) => {
     ...rest
   } = props;
   const translate = useTranslate();
+  const t = useMessages(adminShellMessages);
 
   useEffect(() => {
     if (emptyValue == null) {
@@ -166,6 +170,14 @@ export const SelectInput = (props: SelectInputProps) => {
     readOnly,
     disabled,
   });
+
+  // Clearing remounts the keyed trigger and removes the clear button.
+  const focusAfterClear = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusAfterClear.current || isPending) return;
+    focusAfterClear.current = false;
+    document.getElementById(id)?.focus({ preventScroll: true });
+  }, [field.value, id, isPending]);
 
   const renderEmptyItemOption = useCallback(() => {
     return typeof emptyText === "string"
@@ -242,9 +254,15 @@ export const SelectInput = (props: SelectInputProps) => {
     finalChoices = [...finalChoices, createItem];
   }
 
-  // Handle reset functionality
-  const handleReset = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.stopPropagation();
+  const canClear =
+    !isRequired &&
+    !field.disabled &&
+    !readOnly &&
+    field.value != null &&
+    field.value !== "" &&
+    field.value !== emptyValue;
+  const handleReset = () => {
+    focusAfterClear.current = true;
     field.onChange(emptyValue);
   };
 
@@ -266,7 +284,7 @@ export const SelectInput = (props: SelectInputProps) => {
             />
           </FormLabel>
         )}
-        <div className="relative">
+        <div className="flex min-w-0 items-center gap-2">
           <Select
             //FIXME https://github.com/radix-ui/primitives/issues/3135
             // Setting a key based on the value fixes an issue where onValueChange
@@ -276,24 +294,17 @@ export const SelectInput = (props: SelectInputProps) => {
             value={field.value?.toString() || emptyValue}
             onValueChange={handleChangeWithCreateSupport}
           >
-            <FormControl>
+            <FormControl hasDescription={Boolean(helperText)}>
               <SelectTrigger
                 ref={field.ref}
-                className={cn("w-full transition-all hover:bg-accent")}
-                disabled={field.disabled}
-                aria-labelledby={labelId}
+                className="min-w-0 flex-1 text-left hover:bg-accent"
+                disabled={field.disabled || readOnly}
+                aria-required={isRequired}
+                aria-labelledby={
+                  label !== "" && label !== false ? labelId : undefined
+                }
               >
                 <SelectValue placeholder={renderEmptyItemOption()} />
-
-                {field.value && field.value !== emptyValue ? (
-                  <div
-                    role="button"
-                    className="p-0 ml-auto pointer-events-auto hover:bg-transparent text-muted-foreground opacity-50 hover:opacity-100"
-                    onClick={handleReset}
-                  >
-                    <X className="h-4 w-4" />
-                  </div>
-                ) : null}
               </SelectTrigger>
             </FormControl>
             <SelectContent>
@@ -318,6 +329,22 @@ export const SelectInput = (props: SelectInputProps) => {
               })}
             </SelectContent>
           </Select>
+          {canClear && (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="shrink-0"
+              aria-label={t("Clear selection")}
+              aria-describedby={
+                label !== "" && label !== false ? labelId : undefined
+              }
+              title={t("Clear selection")}
+              onClick={handleReset}
+            >
+              <X aria-hidden="true" className="size-4" />
+            </Button>
+          )}
         </div>
         <InputHelperText helperText={helperText} />
         <FormError />

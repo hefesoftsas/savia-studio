@@ -131,7 +131,7 @@ it("waits for the current draft save before switching tenant scope", async () =>
   await user.clear(name);
   await user.type(name, "Edited A");
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Inspeccionar tenant" }),
+    screen.getByRole("combobox", { name: "Espacio de trabajo" }),
     "tenant:99",
   );
 
@@ -142,7 +142,7 @@ it("waits for the current draft save before switching tenant scope", async () =>
     ),
   );
   expect(
-    screen.getByRole("combobox", { name: "Inspeccionar tenant" }),
+    screen.getByRole("combobox", { name: "Espacio de trabajo" }),
   ).toHaveValue("tenant:101");
   expect(screen.getByRole("textbox", { name: "Nombre del flow" })).toHaveValue(
     "Edited A",
@@ -152,7 +152,7 @@ it("waits for the current draft save before switching tenant scope", async () =>
 
   await waitFor(() =>
     expect(
-      screen.getByRole("combobox", { name: "Inspeccionar tenant" }),
+      screen.getByRole("combobox", { name: "Espacio de trabajo" }),
     ).toHaveValue("tenant:99"),
   );
   expect(
@@ -181,7 +181,7 @@ it("keeps the current scope and unsaved draft visible when its save fails", asyn
   await user.clear(name);
   await user.type(name, "Unsaved A");
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Inspeccionar tenant" }),
+    screen.getByRole("combobox", { name: "Espacio de trabajo" }),
     "tenant:99",
   );
 
@@ -189,7 +189,7 @@ it("keeps the current scope and unsaved draft visible when its save fails", asyn
     "Save interrupted.",
   );
   expect(
-    screen.getByRole("combobox", { name: "Inspeccionar tenant" }),
+    screen.getByRole("combobox", { name: "Espacio de trabajo" }),
   ).toHaveValue("tenant:101");
   expect(screen.getByRole("textbox", { name: "Nombre del flow" })).toHaveValue(
     "Unsaved A",
@@ -222,7 +222,7 @@ it("does not apply a pending scope choice after navigation supersedes it", async
   await user.clear(name);
   await user.type(name, "Edited A");
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Inspeccionar tenant" }),
+    screen.getByRole("combobox", { name: "Espacio de trabajo" }),
     "tenant:99",
   );
   await waitFor(() => expect(put).toHaveBeenCalledOnce());
@@ -232,7 +232,7 @@ it("does not apply a pending scope choice after navigation supersedes it", async
 
   await waitFor(() =>
     expect(
-      screen.getByRole("combobox", { name: "Inspeccionar tenant" }),
+      screen.getByRole("combobox", { name: "Espacio de trabajo" }),
     ).toHaveValue("tenant:101"),
   );
   expect(get).not.toHaveBeenCalledWith(
@@ -259,7 +259,7 @@ it("drops the prior tenant's history search even when the flow ID matches", asyn
   await user.click(await screen.findByRole("tab", { name: "Historial" }));
   await user.type(screen.getByRole("searchbox"), "scope-A");
   await user.selectOptions(
-    screen.getByRole("combobox", { name: "Inspeccionar tenant" }),
+    screen.getByRole("combobox", { name: "Espacio de trabajo" }),
     "tenant:99",
   );
   await screen.findByRole("heading", { name: "Autos B" });

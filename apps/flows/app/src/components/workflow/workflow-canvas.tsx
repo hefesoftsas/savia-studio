@@ -29,11 +29,12 @@ import Maximize from "lucide-react/icons/maximize";
 import Network from "lucide-react/icons/network";
 import Play from "lucide-react/icons/play";
 import Scissors from "lucide-react/icons/scissors";
+import SlidersHorizontal from "lucide-react/icons/sliders-horizontal";
 import Square from "lucide-react/icons/square";
 import Trash2 from "lucide-react/icons/trash-2";
 import WorkflowIcon from "lucide-react/icons/workflow";
 import X from "lucide-react/icons/x";
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 
 import {
   ActionBarButton,
@@ -41,6 +42,8 @@ import {
   actionBarButtonOutlineClassName,
 } from "@/components/ui/action-bar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useFlowsMessages } from "@/savia/messages";
+import { useCompactNavigation } from "@/hooks/use-compact-navigation";
 import { cn, getModifierKey, getModifierSymbol } from "@/utils/utils";
 
 import { WorkflowConnectionLine, WorkflowEdge } from "./workflow-edge";
@@ -68,6 +71,7 @@ interface StatusBarProps {
 }
 
 function StatusBar({ workflowStatus, errorMessage }: StatusBarProps) {
+  const t = useFlowsMessages();
   const statusConfig = {
     idle: {
       color: "text-neutral-600 dark:text-neutral-400",
@@ -121,7 +125,7 @@ function StatusBar({ workflowStatus, errorMessage }: StatusBarProps) {
             <div className={cn("w-full h-full rounded-full")} />
           </div>
           <span className={cn("text-sm font-medium", config.color)}>
-            {config.label}
+            {t(config.label)}
           </span>
         </div>
 
@@ -213,6 +217,7 @@ export function ActionButton({
   text = "",
   showTooltip = true,
 }: ActionButtonProps) {
+  const t = useFlowsMessages();
   const modifierSymbol = getModifierSymbol();
   const shortcut = `${modifierSymbol}⏎`;
 
@@ -274,7 +279,7 @@ export function ActionButton({
       tooltip={
         showTooltip && (
           <div className="flex items-center gap-2">
-            <span>{config.title}</span>
+            <span>{t(config.title)}</span>
             <div className="flex items-center gap-1">
               {shortcut.split("").map((key, index) => (
                 <kbd
@@ -304,6 +309,7 @@ function SidebarToggle({ onClick, isSidebarVisible }: SidebarToggleProps) {
   return (
     <ActionBarButton
       onClick={onClick}
+      mobileLabel
       accessibleName={isSidebarVisible ? "Hide Sidebar" : "Show Sidebar"}
       tooltipSide="bottom"
       tooltip={isSidebarVisible ? "Hide Sidebar" : "Show Sidebar"}
@@ -334,6 +340,7 @@ export function FitToScreenButton({
 }) {
   return (
     <ActionBarButton
+      mobileLabel
       onClick={onClick}
       accessibleName="Fit to Screen"
       className={actionBarButtonOutlineClassName}
@@ -352,8 +359,10 @@ function DeleteButton({
   onClick: (e: React.MouseEvent) => void;
   disabled?: boolean;
 }) {
+  const t = useFlowsMessages();
   return (
     <ActionBarButton
+      mobileLabel
       onClick={onClick}
       disabled={disabled}
       accessibleName="Delete"
@@ -361,7 +370,7 @@ function DeleteButton({
       tooltipSide="right"
       tooltip={
         <div className="flex items-center gap-2">
-          <span>Delete</span>
+          <span>{t("Delete")}</span>
           <div className="flex items-center gap-1">
             <kbd className="px-1 py-0.25 text-xs rounded border font-mono">
               ⌫
@@ -382,9 +391,11 @@ function DuplicateButton({
   onClick: (e: React.MouseEvent) => void;
   disabled?: boolean;
 }) {
+  const t = useFlowsMessages();
   const modifierKey = getModifierKey();
   return (
     <ActionBarButton
+      mobileLabel
       onClick={onClick}
       disabled={disabled}
       accessibleName="Duplicate"
@@ -392,7 +403,7 @@ function DuplicateButton({
       tooltipSide="right"
       tooltip={
         <div className="flex items-center gap-2">
-          <span>Duplicate</span>
+          <span>{t("Duplicate")}</span>
           <div className="flex items-center gap-1">
             <kbd className="px-1 py-0.25 text-xs rounded border font-mono">
               {modifierKey}
@@ -423,6 +434,7 @@ export function OverviewToggleButton({
   return (
     <ActionBarButton
       onClick={() => onClick()}
+      mobileLabel
       accessibleName={overview ? "Show the Wiring" : "Overview"}
       className={actionBarButtonOutlineClassName}
       tooltipSide="right"
@@ -446,12 +458,13 @@ function ApplyLayoutButton({
 }) {
   return (
     <ActionBarButton
+      mobileLabel
       onClick={onClick}
       disabled={disabled}
       accessibleName="Reorganize Layout"
       className={actionBarButtonOutlineClassName}
       tooltipSide="right"
-      tooltip={<p>Reorganize Layout</p>}
+      tooltip="Reorganize Layout"
     >
       <Network className="size-4!" />
     </ActionBarButton>
@@ -467,6 +480,7 @@ function AddNodeButton({
 }) {
   return (
     <ActionBarButton
+      mobileLabel
       onClick={onClick}
       disabled={disabled}
       accessibleName="Add Node"
@@ -517,9 +531,11 @@ function CopyButton({
   onClick: () => void;
   disabled?: boolean;
 }) {
+  const t = useFlowsMessages();
   const modifierKey = getModifierKey();
   return (
     <ActionBarButton
+      mobileLabel
       onClick={onClick}
       disabled={disabled}
       accessibleName="Copy"
@@ -527,7 +543,7 @@ function CopyButton({
       tooltipSide="right"
       tooltip={
         <div className="flex items-center gap-2">
-          <span>Copy</span>
+          <span>{t("Copy")}</span>
           <div className="flex items-center gap-1">
             <kbd className="px-1 py-0.25 text-xs rounded border font-mono">
               {modifierKey}
@@ -551,9 +567,11 @@ function CutButton({
   onClick: () => void;
   disabled?: boolean;
 }) {
+  const t = useFlowsMessages();
   const modifierKey = getModifierKey();
   return (
     <ActionBarButton
+      mobileLabel
       onClick={onClick}
       disabled={disabled}
       accessibleName="Cut"
@@ -561,7 +579,7 @@ function CutButton({
       tooltipSide="right"
       tooltip={
         <div className="flex items-center gap-2">
-          <span>Cut</span>
+          <span>{t("Cut")}</span>
           <div className="flex items-center gap-1">
             <kbd className="px-1 py-0.25 text-xs rounded border font-mono">
               {modifierKey}
@@ -585,9 +603,11 @@ function PasteButton({
   onClick: () => void;
   disabled?: boolean;
 }) {
+  const t = useFlowsMessages();
   const modifierKey = getModifierKey();
   return (
     <ActionBarButton
+      mobileLabel
       onClick={onClick}
       disabled={disabled}
       accessibleName="Paste"
@@ -595,7 +615,7 @@ function PasteButton({
       tooltipSide="right"
       tooltip={
         <div className="flex items-center gap-2">
-          <span>Paste</span>
+          <span>{t("Paste")}</span>
           <div className="flex items-center gap-1">
             <kbd className="px-1 py-0.25 text-xs rounded border font-mono">
               {modifierKey}
@@ -650,6 +670,12 @@ export function WorkflowCanvas({
   overview = false,
   onToggleOverview,
 }: WorkflowCanvasProps) {
+  const t = useFlowsMessages();
+  const mobile = useCompactNavigation();
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const hasToolMenu =
+    !disabled && Boolean(onAddNode || onCopySelected || onApplyLayout);
+
   // Get selected elements for button states
   const hasSelectedElements =
     selectedNodes.length > 0 || selectedEdges.length > 0;
@@ -741,7 +767,7 @@ export function WorkflowCanvas({
         )}
 
         {topCenterSlot && (
-          <div className="absolute top-4 left-1/2 z-50 -translate-x-1/2 max-md:top-16">
+          <div className="flows-canvas-top-slot absolute top-4 left-1/2 z-50 -translate-x-1/2 max-md:top-16">
             {topCenterSlot}
           </div>
         )}
@@ -749,7 +775,7 @@ export function WorkflowCanvas({
         {/* Action Bars */}
         {showControls &&
           (onAction || (onToggleSidebar && isSidebarVisible !== undefined)) && (
-            <div className="absolute top-4 right-4 flex items-center gap-3 z-50">
+            <div className="flows-canvas-actions absolute top-4 right-4 flex items-center gap-3 z-50">
               {/* Caller-supplied slot (e.g. the example picker). Opaque on
                   purpose: the canvas should not know what it holds. */}
               {runSlot && <ActionBarGroup>{runSlot}</ActionBarGroup>}
@@ -784,76 +810,85 @@ export function WorkflowCanvas({
           )}
 
         {showControls && (
-          <div
-            className={cn(
-              "absolute top-4 left-4 z-50 flex flex-col items-center gap-2",
-            )}
+          <details
+            className="flows-canvas-tools absolute top-4 left-4 z-50"
+            data-has-menu={hasToolMenu}
+            open={!mobile || !hasToolMenu || toolsOpen}
+            onToggle={(event) => {
+              if (mobile && hasToolMenu) setToolsOpen(event.currentTarget.open);
+            }}
           >
-            {/* Node-related buttons group */}
-            <ActionBarGroup vertical>
-              {onAddNode && (
-                <AddNodeButton onClick={onAddNode} disabled={disabled} />
-              )}
-            </ActionBarGroup>
-
-            {/* Edit operations group */}
-            <ActionBarGroup vertical>
-              {onCopySelected && (
-                <CopyButton
-                  onClick={onCopySelected}
-                  disabled={disabled || !hasSelectedNodes}
-                />
-              )}
-              {onCutSelected && (
-                <CutButton
-                  onClick={onCutSelected}
-                  disabled={disabled || !hasSelectedNodes}
-                />
-              )}
-              {onPasteFromClipboard && (
-                <PasteButton
-                  onClick={onPasteFromClipboard}
-                  disabled={disabled || !hasClipboardData}
-                />
-              )}
-              {onDuplicateSelected && (
-                <DuplicateButton
-                  onClick={onDuplicateSelected}
-                  disabled={disabled || !hasSelectedNodes}
-                />
-              )}
-              {onDeleteSelected && (
-                <DeleteButton
-                  onClick={onDeleteSelected}
-                  disabled={disabled || !hasSelectedElements}
-                />
-              )}
-            </ActionBarGroup>
-
-            {/* Workflow-related buttons group. The layout and fit buttons are
-                hidden in read-only mode; the overview toggle stays — it is a
-                way of looking, not a way of editing. */}
-            {((!disabled && (onApplyLayout || onFitToScreen)) ||
-              onToggleOverview) && (
+            <summary>
+              <SlidersHorizontal aria-hidden="true" className="size-4" />
+              {t("Tools")}
+            </summary>
+            <div className="flows-canvas-tool-groups">
+              {/* Node-related buttons group */}
               <ActionBarGroup vertical>
-                {!disabled && onApplyLayout && (
-                  <ApplyLayoutButton
-                    onClick={() => onApplyLayout()}
-                    disabled={disabled || nodes.length === 0}
+                {onAddNode && (
+                  <AddNodeButton onClick={onAddNode} disabled={disabled} />
+                )}
+              </ActionBarGroup>
+
+              {/* Edit operations group */}
+              <ActionBarGroup vertical>
+                {onCopySelected && (
+                  <CopyButton
+                    onClick={onCopySelected}
+                    disabled={disabled || !hasSelectedNodes}
                   />
                 )}
-                {!disabled && onFitToScreen && (
-                  <FitToScreenButton onClick={onFitToScreen} />
+                {onCutSelected && (
+                  <CutButton
+                    onClick={onCutSelected}
+                    disabled={disabled || !hasSelectedNodes}
+                  />
                 )}
-                {onToggleOverview && (
-                  <OverviewToggleButton
-                    overview={overview}
-                    onClick={onToggleOverview}
+                {onPasteFromClipboard && (
+                  <PasteButton
+                    onClick={onPasteFromClipboard}
+                    disabled={disabled || !hasClipboardData}
+                  />
+                )}
+                {onDuplicateSelected && (
+                  <DuplicateButton
+                    onClick={onDuplicateSelected}
+                    disabled={disabled || !hasSelectedNodes}
+                  />
+                )}
+                {onDeleteSelected && (
+                  <DeleteButton
+                    onClick={onDeleteSelected}
+                    disabled={disabled || !hasSelectedElements}
                   />
                 )}
               </ActionBarGroup>
-            )}
-          </div>
+
+              {/* Workflow-related buttons group. The layout and fit buttons are
+                hidden in read-only mode; the overview toggle stays — it is a
+                way of looking, not a way of editing. */}
+              {((!disabled && (onApplyLayout || onFitToScreen)) ||
+                onToggleOverview) && (
+                <ActionBarGroup vertical>
+                  {!disabled && onApplyLayout && (
+                    <ApplyLayoutButton
+                      onClick={() => onApplyLayout()}
+                      disabled={disabled || nodes.length === 0}
+                    />
+                  )}
+                  {!disabled && onFitToScreen && (
+                    <FitToScreenButton onClick={onFitToScreen} />
+                  )}
+                  {onToggleOverview && (
+                    <OverviewToggleButton
+                      overview={overview}
+                      onClick={onToggleOverview}
+                    />
+                  )}
+                </ActionBarGroup>
+              )}
+            </div>
+          </details>
         )}
       </ReactFlow>
     </TooltipProvider>

@@ -145,10 +145,10 @@ function dbAfterWorkspaceRoleLookup(afterLookup: () => Promise<void>) {
 
 const current = "/v1/workspace-options";
 const defaultModules = {
-  "my-day": "2.0.0",
-  "companion-recordings": "2.0.0",
-  pages: "2.0.0",
-  bookings: "2.0.0",
+  "my-day": "2.1.0",
+  "companion-recordings": "2.1.0",
+  pages: "2.1.0",
+  bookings: "2.1.0",
 };
 const config = "/v1/tenants/9471/workspace-options";
 const patch = (enabled: boolean, roleIds: string[] | null) => ({
@@ -410,14 +410,14 @@ it("evaluates each option against its tenant and the member's enabled roles", as
   const availability = async (app: OpenAPIHono) =>
     (await (await app.request(current)).json<{ data: unknown }>()).data;
   expect(await availability(viewer)).toEqual({
-    moduleVersions: { "my-day": "2.0.0", pages: "2.0.0" },
+    moduleVersions: { "my-day": "2.1.0", pages: "2.1.0" },
     "my-day": true,
     bookingTenantIds: [],
     pages: true,
     "companion-recordings": false,
   });
   expect(await availability(admin)).toEqual({
-    moduleVersions: { "my-day": "2.0.0" },
+    moduleVersions: { "my-day": "2.1.0" },
     "my-day": true,
     bookingTenantIds: [],
     pages: false,
@@ -427,7 +427,7 @@ it("evaluates each option against its tenant and the member's enabled roles", as
     moduleVersions: defaultModules,
     "my-day": true,
     bookingTenantIds: [9472],
-    bookingModuleVersions: { 9472: "2.0.0" },
+    bookingModuleVersions: { 9472: "2.1.0" },
     pages: true,
     "companion-recordings": true,
   });
@@ -551,7 +551,7 @@ it("keeps personal screen installations independent and tenant scoped", async ()
     pages: true,
     "companion-recordings": true,
     bookingTenantIds: [9471],
-    bookingModuleVersions: { 9471: "2.0.0" },
+    bookingModuleVersions: { 9471: "2.1.0" },
   };
   expect(await read(viewer)).toEqual(defaults);
   for (const enabled of [true, false]) {
@@ -568,7 +568,7 @@ it("keeps personal screen installations independent and tenant scoped", async ()
       enabled
         ? {
             ...defaults,
-            moduleVersions: { ...defaultModules, "office-suite": "2.0.0" },
+            moduleVersions: { ...defaultModules, "office-suite": "2.1.0" },
           }
         : defaults,
     );
@@ -603,7 +603,7 @@ it("keeps personal screen installations independent and tenant scoped", async ()
     expect(await read(appFor("other"))).toEqual({
       ...defaults,
       bookingTenantIds: [9472],
-      bookingModuleVersions: { 9472: "2.0.0" },
+      bookingModuleVersions: { 9472: "2.1.0" },
     });
     await update(true);
     expect(await read(viewer)).toEqual(defaults);
@@ -633,7 +633,7 @@ it("selects only the enabled workspace's installed module version and keeps role
         data: { pages: boolean; moduleVersions?: Record<string, string> };
       }>()
     ).data;
-  const versions = ["2.1.0", "2.2.0"];
+  const versions = ["2.2.0", "2.3.0"];
   try {
     await db
       .prepare(
@@ -644,12 +644,12 @@ it("selects only the enabled workspace's installed module version and keeps role
       await db
         .prepare(
           `INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,entry_js,store_json,sha256,size_bytes)
-    SELECT tenant_id,id,?,json_set(manifest,'$.version',?),entry_js,store_json,sha256,size_bytes FROM plugin_store_artifacts WHERE tenant_id=? AND id=? AND version='2.0.0'`,
+    SELECT tenant_id,id,?,json_set(manifest,'$.version',?),entry_js,store_json,sha256,size_bytes FROM plugin_store_artifacts WHERE tenant_id=? AND id=? AND version='2.1.0'`,
         )
         .bind(version, version, tenant, id)
         .run();
     }
-    expect((await read("viewer")).moduleVersions?.pages).toBe("2.0.0");
+    expect((await read("viewer")).moduleVersions?.pages).toBe("2.1.0");
     for (const version of versions) {
       await db
         .prepare(
@@ -689,7 +689,7 @@ it("selects only the enabled workspace's installed module version and keeps role
       .run();
     await db
       .prepare(
-        "UPDATE studio_extension_installations SET version='2.0.0',enabled=1 WHERE tenant_id=? AND id=?",
+        "UPDATE studio_extension_installations SET version='2.1.0',enabled=1 WHERE tenant_id=? AND id=?",
       )
       .bind(tenant, id)
       .run();
@@ -721,21 +721,21 @@ it("resolves booking releases for each accessible organization on a shared host"
   try {
     await env.DB.prepare(
       `INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,entry_js,store_json,sha256,size_bytes)
-      SELECT tenant_id,id,'2.1.0',json_set(manifest,'$.version','2.1.0'),entry_js,store_json,sha256,size_bytes FROM plugin_store_artifacts WHERE tenant_id='tenant:9472' AND id=? AND version='2.0.0'`,
+      SELECT tenant_id,id,'2.2.0',json_set(manifest,'$.version','2.2.0'),entry_js,store_json,sha256,size_bytes FROM plugin_store_artifacts WHERE tenant_id='tenant:9472' AND id=? AND version='2.1.0'`,
     )
       .bind(id)
       .run();
     await env.DB.prepare(
-      "UPDATE studio_extension_installations SET version='2.1.0' WHERE tenant_id='tenant:9472' AND id=?",
+      "UPDATE studio_extension_installations SET version='2.2.0' WHERE tenant_id='tenant:9472' AND id=?",
     )
       .bind(id)
       .run();
     expect((await read()).bookingModuleVersions).toMatchObject({
-      9471: "2.0.0",
-      9472: "2.1.0",
+      9471: "2.1.0",
+      9472: "2.2.0",
     });
     const scoped = await read(current + "?tenantId=9472");
-    expect(scoped.moduleVersions?.bookings).toBe("2.1.0");
+    expect(scoped.moduleVersions?.bookings).toBe("2.2.0");
     expect(scoped.bookingModuleVersions).toBeUndefined();
     await env.DB.prepare(
       "UPDATE studio_extension_installations SET enabled=0 WHERE tenant_id='tenant:9472' AND id=?",
@@ -743,17 +743,17 @@ it("resolves booking releases for each accessible organization on a shared host"
       .bind(id)
       .run();
     const remaining = await read();
-    expect(remaining.bookingModuleVersions?.[9471]).toBe("2.0.0");
+    expect(remaining.bookingModuleVersions?.[9471]).toBe("2.1.0");
     expect(remaining.bookingModuleVersions?.[9472]).toBeUndefined();
     expect(remaining.bookingTenantIds).not.toContain(9472);
   } finally {
     await env.DB.prepare(
-      "UPDATE studio_extension_installations SET enabled=1,version='2.0.0' WHERE tenant_id='tenant:9472' AND id=?",
+      "UPDATE studio_extension_installations SET enabled=1,version='2.1.0' WHERE tenant_id='tenant:9472' AND id=?",
     )
       .bind(id)
       .run();
     await env.DB.prepare(
-      "DELETE FROM plugin_store_artifacts WHERE tenant_id='tenant:9472' AND id=? AND version='2.1.0'",
+      "DELETE FROM plugin_store_artifacts WHERE tenant_id='tenant:9472' AND id=? AND version='2.2.0'",
     )
       .bind(id)
       .run();

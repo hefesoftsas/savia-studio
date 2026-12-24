@@ -690,6 +690,13 @@ export const recordListMessages = {
   "Columna %{p0}": ["Columna %{p0}", "Column %{p0}", "Coluna %{p0}"],
   "Visible %{p0}": ["Visible %{p0}", "Visible %{p0}", "Visível %{p0}"],
   "Campo %{p0}": ["Campo %{p0}", "Field %{p0}", "Campo %{p0}"],
+  "Subir %{p0}": ["Subir %{p0}", "Move %{p0} up", "Mover %{p0} para cima"],
+  "Bajar %{p0}": ["Bajar %{p0}", "Move %{p0} down", "Mover %{p0} para baixo"],
+  "Elige qué campos ver y usa las flechas para ordenarlos.": [
+    "Elige qué campos ver y usa las flechas para ordenarlos.",
+    "Choose which fields to show and use the arrows to reorder them.",
+    "Escolha os campos visíveis e use as setas para ordenar.",
+  ],
   "Reordenar %{p0} con Alt y las flechas": [
     "Reordenar %{p0} con Alt y las flechas",
     "Reorder %{p0} with Alt and arrow keys",

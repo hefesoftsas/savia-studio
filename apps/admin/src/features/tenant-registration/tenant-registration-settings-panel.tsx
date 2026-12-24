@@ -193,11 +193,10 @@ export function TenantRegistrationSettingsPanel({
             <Button
               type="button"
               variant="outline"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               onClick={() => setAttempt((value) => value + 1)}
             >
               <RotateCcw aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">{t("Retry")}</span>
+              <span>{t("Retry")}</span>
             </Button>
           </div>
         ) : settings ? (
@@ -358,7 +357,7 @@ export function TenantRegistrationSettingsPanel({
                         type="button"
                         variant="outline"
                         disabled={busy}
-                        className="w-fit max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
+                        className="w-fit"
                         onClick={() => {
                           setRemoveSecret((value) => !value);
                           setSecretKey("");
@@ -370,13 +369,9 @@ export function TenantRegistrationSettingsPanel({
                           <Trash2 aria-hidden="true" />
                         )}
                         {removeSecret ? (
-                          <span className="sr-only sm:not-sr-only">
-                            {t("Keep saved secret")}
-                          </span>
+                          <span>{t("Keep saved secret")}</span>
                         ) : (
-                          <span className="sr-only sm:not-sr-only">
-                            {t("Remove saved secret")}
-                          </span>
+                          <span>{t("Remove saved secret")}</span>
                         )}
                       </Button>
                     ) : null}
@@ -396,13 +391,9 @@ export function TenantRegistrationSettingsPanel({
               </p>
             ) : null}
             <form className="mt-4" onSubmit={save}>
-              <Button
-                type="submit"
-                disabled={busy}
-                className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
-              >
+              <Button type="submit" disabled={busy}>
                 <Save aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">
+                <span>
                   {busy ? t("Saving…") : t("Save registration settings")}
                 </span>
               </Button>

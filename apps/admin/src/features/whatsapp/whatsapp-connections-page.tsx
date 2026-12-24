@@ -606,12 +606,11 @@ function TenantWhatsappConnections({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                   disabled={busy || !enabled}
                   onClick={() => void beginConnection(true)}
                 >
                   <RotateCcw aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">Reconectar</span>
+                  <span>Reconectar</span>
                 </Button>
               ) : undefined
             }

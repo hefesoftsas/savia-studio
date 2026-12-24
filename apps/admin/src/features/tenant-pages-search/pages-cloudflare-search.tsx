@@ -581,26 +581,20 @@ export function PagesCloudflareSearch({ client }: { client: PagesClient }) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                     onClick={pauseIndexing}
                   >
                     <Pause aria-hidden="true" />
-                    <span className="sr-only sm:not-sr-only">
-                      {t("Pause indexing")}
-                    </span>
+                    <span>{t("Pause indexing")}</span>
                   </Button>
                 ) : indexPaused && status.needed.length ? (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                     onClick={resumeIndexing}
                   >
                     <Play aria-hidden="true" />
-                    <span className="sr-only sm:not-sr-only">
-                      {t("Resume indexing")}
-                    </span>
+                    <span>{t("Resume indexing")}</span>
                   </Button>
                 ) : null}
                 {indexWaiting ? (
@@ -608,14 +602,11 @@ export function PagesCloudflareSearch({ client }: { client: PagesClient }) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                     disabled={statusRefreshing}
                     onClick={() => void refreshStatus()}
                   >
                     <RotateCcw aria-hidden="true" />
-                    <span className="sr-only sm:not-sr-only">
-                      {t("Refresh index status")}
-                    </span>
+                    <span>{t("Refresh index status")}</span>
                   </Button>
                 ) : null}
                 {indexError && status.needed.length ? (
@@ -623,13 +614,10 @@ export function PagesCloudflareSearch({ client }: { client: PagesClient }) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                     onClick={retryIndexing}
                   >
                     <RotateCcw aria-hidden="true" />
-                    <span className="sr-only sm:not-sr-only">
-                      {t("Retry indexing")}
-                    </span>
+                    <span>{t("Retry indexing")}</span>
                   </Button>
                 ) : null}
               </div>

@@ -158,7 +158,7 @@ function PublicApplicationContent({ pathname }: { pathname: string }) {
   const publicBookingMatch =
     /^\/public\/bookings\/([A-Za-z0-9_-]{20,128})\/?$/.exec(pathname);
   const languagePicker = (
-    <div className="flex justify-end gap-2 px-6 py-3 print:hidden">
+    <div className="flex justify-end gap-2 px-6 py-3 max-md:pt-[calc(.75rem+env(safe-area-inset-top))] max-md:pr-[calc(1rem+env(safe-area-inset-right))] print:hidden">
       <label className="flex items-center gap-2 text-sm">
         {t("Idioma")}
         <select

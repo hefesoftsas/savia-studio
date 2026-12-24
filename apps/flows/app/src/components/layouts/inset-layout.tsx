@@ -19,12 +19,15 @@ export function InsetLayout({
   ...props
 }: InsetLayoutProps) {
   return (
-    <div className={cn("px-6 py-8", childrenClassName)} {...props}>
+    <div
+      className={cn("flows-inset-layout px-6 py-8", childrenClassName)}
+      {...props}
+    >
       {title && (
         <div
           className={cn(
             "flex justify-between items-center mb-4",
-            titleClassName
+            titleClassName,
           )}
         >
           <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>

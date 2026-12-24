@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CircleHelp } from "lucide-react";
 import { Button } from "./button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
@@ -10,7 +10,7 @@ export function HelpTooltip({
   contentClassName,
 }: {
   label: string;
-  children: string;
+  children: ReactNode;
   triggerClassName?: string;
   contentClassName?: string;
 }) {

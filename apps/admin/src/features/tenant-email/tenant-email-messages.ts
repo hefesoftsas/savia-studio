@@ -2,9 +2,9 @@ import type { MessageCatalog } from "@/i18n/core";
 
 export const tenantEmailMessages = {
   "Tenant email delivery": [
-    "Correo del tenant",
-    "Tenant email",
-    "E-mail do tenant",
+    "Correo de la organización",
+    "Organization email",
+    "E-mail da organização",
   ],
   "Configure the SMTP server used for account messages such as password resets.":
     [

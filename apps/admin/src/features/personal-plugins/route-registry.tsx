@@ -136,7 +136,10 @@ function DayNavigation({
   if (params.has("tenantId")) target.set("tenantId", params.get("tenantId")!);
   return (
     <>
-      <nav className="flex gap-1 px-4 pt-3" aria-label={t("Mi día")}>
+      <nav
+        className="mx-1 mt-3 flex shrink-0 gap-1 max-md:rounded-xl max-md:bg-muted/60 max-md:p-1 max-md:[&>a]:flex-1 max-md:[&>a[aria-current]]:bg-background max-md:[&>a[aria-current]]:shadow-xs md:mx-0 md:px-4"
+        aria-label={t("Mi día")}
+      >
         <Button size="sm" variant={!tasks ? "secondary" : "ghost"} asChild>
           <Link aria-current={!tasks ? "page" : undefined} to="/my-day">
             {t("Agenda")}

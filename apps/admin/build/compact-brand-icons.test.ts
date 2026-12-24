@@ -85,6 +85,13 @@ it("round-trips long non-ASCII text while leaving small icons literal", () => {
     });
   const small = icon("ícono");
   expect(encodeBrandIcon(small)).toBe(small);
+  const medium = icon("M100 200 ".repeat(256));
+  expect(Buffer.byteLength(JSON.stringify(medium))).toBeLessThan(4096);
+  const encoded = encodeBrandIcon(medium);
+  expect(typeof encoded).toBe("string");
+  if (typeof encoded === "string") {
+    expect(decodeBrandIcon(encoded)).toEqual(medium);
+  }
   const large = icon("Bogotá · 東京 ".repeat(1000));
   const compressed = encodeBrandIcon(large);
   expect(typeof compressed).toBe("string");

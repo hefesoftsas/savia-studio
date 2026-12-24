@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { useFlowsMessages } from "@/savia/messages";
 
 import { WorkflowCriteriaManager } from "./workflow-criteria-manager";
 import { WorkflowEdgeInspector } from "./workflow-edge-inspector";
@@ -85,6 +86,7 @@ export function WorkflowSidebar({
   onToggleEnabled,
   onTriggerChange,
 }: WorkflowSidebarProps) {
+  const t = useFlowsMessages();
   // Determine what to show based on selection
   const totalSelected = selectedNodes.length + selectedEdges.length;
   const singleSelectedNode =
@@ -224,10 +226,11 @@ export function WorkflowSidebar({
           <div className="border-b border-border">
             <button
               onClick={() => setPropertiesExpanded(!propertiesExpanded)}
+              aria-expanded={propertiesExpanded}
               className="group w-full px-4 py-3 flex items-center justify-between"
             >
               <h2 className="text-base font-semibold text-foreground">
-                Workflow Properties
+                {t("Workflow Properties")}
               </h2>
               <ChevronDownIcon
                 className={`h-4 w-4 ${
@@ -239,30 +242,30 @@ export function WorkflowSidebar({
               <>
                 <div className="px-4 pb-2">
                   <p className="text-sm text-muted-foreground">
-                    Configure the name and description for this workflow.
+                    {t("Configure the name and description for this workflow.")}
                   </p>
                 </div>
                 <div className="px-4 pb-4 space-y-3">
                   <div>
-                    <Label htmlFor="workflow-name">Workflow Name</Label>
+                    <Label htmlFor="workflow-name">{t("Workflow Name")}</Label>
                     <Input
                       id="workflow-name"
                       value={localName}
                       onChange={handleNameChange}
-                      placeholder="Enter workflow name"
+                      placeholder={t("Enter workflow name")}
                       className="mt-2"
                       disabled={disabledWorkflow}
                     />
                   </div>
                   <div>
                     <Label htmlFor="workflow-description">
-                      Description (Optional)
+                      {t("Description (Optional)")}
                     </Label>
                     <Textarea
                       id="workflow-description"
                       value={localDescription}
                       onChange={handleDescriptionChange}
-                      placeholder="Describe what you are building"
+                      placeholder={t("Describe what you are building")}
                       className="mt-2"
                       maxLength={256}
                       rows={3}
@@ -270,7 +273,9 @@ export function WorkflowSidebar({
                     />
                   </div>
                   <div>
-                    <Label htmlFor="workflow-trigger">Trigger Type</Label>
+                    <Label htmlFor="workflow-trigger">
+                      {t("Trigger Type")}
+                    </Label>
                     <Select
                       value={localTrigger}
                       onValueChange={(value) =>
@@ -279,41 +284,47 @@ export function WorkflowSidebar({
                       disabled={disabledWorkflow}
                     >
                       <SelectTrigger id="workflow-trigger" className="mt-2">
-                        <SelectValue placeholder="Select trigger type" />
+                        <SelectValue placeholder={t("Select trigger type")} />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="manual">Manual</SelectItem>
+                        <SelectItem value="manual">{t("Manual")}</SelectItem>
                         <SelectItem value="savia_collection_event">
-                          Savia Collection Event
+                          {t("Savia Collection Event")}
                         </SelectItem>
-                        <SelectItem value="scheduled">Scheduled</SelectItem>
+                        <SelectItem value="scheduled">
+                          {t("Scheduled")}
+                        </SelectItem>
                         <SelectItem value="http_webhook">
-                          HTTP Webhook
+                          {t("HTTP Webhook")}
                         </SelectItem>
                         <SelectItem value="http_request">
-                          HTTP Request
+                          {t("HTTP Request")}
                         </SelectItem>
                         <SelectItem value="email_message">
-                          Email Message
+                          {t("Email Message")}
                         </SelectItem>
                         <SelectItem value="discord_event">
-                          Discord Event
+                          {t("Discord Event")}
                         </SelectItem>
                         <SelectItem value="telegram_event">
-                          Telegram Event
+                          {t("Telegram Event")}
                         </SelectItem>
                         <SelectItem value="whatsapp_event">
-                          WhatsApp Event
+                          {t("WhatsApp Event")}
                         </SelectItem>
-                        <SelectItem value="slack_event">Slack Event</SelectItem>
+                        <SelectItem value="slack_event">
+                          {t("Slack Event")}
+                        </SelectItem>
                         <SelectItem value="queue_message">
-                          Queue Message
+                          {t("Queue Message")}
                         </SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
                   <div>
-                    <Label htmlFor="workflow-runtime">Execution Mode</Label>
+                    <Label htmlFor="workflow-runtime">
+                      {t("Execution Mode")}
+                    </Label>
                     <Select
                       value={localRuntime}
                       onValueChange={(value) =>
@@ -322,17 +333,21 @@ export function WorkflowSidebar({
                       disabled={disabledWorkflow}
                     >
                       <SelectTrigger id="workflow-runtime" className="mt-2">
-                        <SelectValue placeholder="Select execution mode" />
+                        <SelectValue placeholder={t("Select execution mode")} />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="workflow">Resilient</SelectItem>
-                        <SelectItem value="worker">Responsive</SelectItem>
+                        <SelectItem value="workflow">
+                          {t("Resilient")}
+                        </SelectItem>
+                        <SelectItem value="worker">
+                          {t("Responsive")}
+                        </SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
                   {onToggleEnabled && (
                     <div>
-                      <Label htmlFor="workflow-enabled">Enabled</Label>
+                      <Label htmlFor="workflow-enabled">{t("Enabled")}</Label>
                       <div className="mt-2">
                         <Switch
                           id="workflow-enabled"
@@ -356,7 +371,7 @@ export function WorkflowSidebar({
                 className="group w-full px-4 py-3 flex items-center justify-between"
               >
                 <h2 className="text-base font-semibold text-foreground">
-                  Error
+                  {t("Error")}
                 </h2>
                 <ChevronDownIcon
                   className={`h-4 w-4 ${
@@ -393,7 +408,7 @@ export function WorkflowSidebar({
         <div className="flex flex-col items-center justify-center h-full p-6 text-center">
           <Users className="w-12 h-12 text-blue-400 dark:text-blue-500 mb-4" />
           <h3 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-2">
-            Multiple Items Selected
+            {t("Multiple Items Selected")}
           </h3>
           <p className="text-neutral-500 mb-4">
             {selectedNodes.length > 0 && selectedEdges.length > 0
@@ -403,7 +418,7 @@ export function WorkflowSidebar({
                 : `${selectedEdges.length} edge${selectedEdges.length !== 1 ? "s" : ""} selected`}
           </p>
           <p className="text-sm text-neutral-400">
-            Select a single item to view and edit its properties.
+            {t("Select a single item to view and edit its properties.")}
           </p>
         </div>
       )}

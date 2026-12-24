@@ -55,7 +55,11 @@ function fakeAnimation() {
   };
 }
 
-async function startOAuthAnimation(reducedMotion = false, repeat = true) {
+async function startOAuthAnimation(
+  reducedMotion = false,
+  repeat = true,
+  visible = true,
+) {
   const animation = fakeAnimation();
   const robotAnimation = fakeAnimation();
   const frame = { dataset: { src: "/login/savia-logo.json" } };
@@ -73,6 +77,7 @@ async function startOAuthAnimation(reducedMotion = false, repeat = true) {
   const panel = {
     dataset: { repeat: repeat ? "true" : "false" },
     querySelector: (selector: string) => elements[selector] ?? null,
+    getClientRects: () => (visible ? [{}] : []),
   };
   const script = await oauthPageResponse(request("oauth-ui.js"))!.text();
   let onVisibilityChange: (() => void) | undefined;
@@ -88,12 +93,14 @@ async function startOAuthAnimation(reducedMotion = false, repeat = true) {
   };
   let onPageHide: (() => void) | undefined;
   let onPageShow: (() => void) | undefined;
+  let onResize: (() => void) | undefined;
   const paths: string[] = [];
   new Function("document", "window", script)(document, {
     location: { search: "" },
     addEventListener(name: string, listener: () => void) {
       if (name === "pagehide") onPageHide = listener;
       if (name === "pageshow") onPageShow = listener;
+      if (name === "resize") onResize = listener;
     },
     matchMedia: () => ({ matches: reducedMotion }),
     lottie: {
@@ -119,6 +126,10 @@ async function startOAuthAnimation(reducedMotion = false, repeat = true) {
     },
     pageshow() {
       onPageShow?.();
+    },
+    showPanel() {
+      visible = true;
+      onResize?.();
     },
   };
 }
@@ -194,6 +205,16 @@ describe("tenant identity on OAuth surfaces", () => {
     expect(html).not.toContain('class="savia-mark"');
     expect(html).not.toContain("<video");
     expect(css).not.toContain("#071421");
+  });
+
+  it("loads decorative animation assets only after the panel becomes visible", async () => {
+    const { paths, showPanel } = await startOAuthAnimation(false, true, false);
+    expect(paths).toEqual([]);
+    showPanel();
+    expect(paths).toEqual([
+      "/login/savia-logo.json",
+      "/login/savia-chatbot-hover.json",
+    ]);
   });
 
   it("replays the completed logo every five seconds", async () => {

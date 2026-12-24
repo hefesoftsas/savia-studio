@@ -3,6 +3,7 @@ import { useWorkbenchMessages } from "./localization";
 import { useEffect, useId, useState } from "react";
 import type { PluginApi, PluginFile } from "@savia/studio-shared/plugin-api";
 import { errorMessage } from "./data";
+import { WorkbenchFileInput } from "./file-input";
 
 export function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -144,23 +145,20 @@ export function Attachments({
           </ul>
         </>
       ) : null}
-      <label>
-        {t("Adjuntar archivo")}{" "}
-        <input
-          type="file"
-          disabled={busy || loading}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (!file) return;
-            if (!file.size || file.size > 5 * 1024 * 1024) {
-              setError("Selecciona un archivo entre 1 byte y 5 MB.");
-              return;
-            }
-            void run(() => savia.files!.upload(object, recordId, file));
-          }}
-        />
-      </label>
+      <WorkbenchFileInput
+        label={t("Adjuntar archivo")}
+        disabled={busy || loading}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          if (!file.size || file.size > 5 * 1024 * 1024) {
+            setError("Selecciona un archivo entre 1 byte y 5 MB.");
+            return;
+          }
+          void run(() => savia.files!.upload(object, recordId, file));
+        }}
+      />
       {busy && <p role="status">{t("Procesando archivo…")} </p>}
     </section>
   );

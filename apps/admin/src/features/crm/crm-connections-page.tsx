@@ -184,12 +184,11 @@ function CrmIntegrationRows({
             <Button
               size="sm"
               variant="outline"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               disabled={busy || !enabled || blocked}
               onClick={() => onReconnect(provider, connection)}
             >
               <RotateCcw aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">Reconectar</span>
+              <span>Reconectar</span>
             </Button>
           ) : connection &&
             (connection.status === "pending" ||
@@ -198,12 +197,11 @@ function CrmIntegrationRows({
             <Button
               size="sm"
               variant="outline"
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
               disabled={busy || !enabled || blocked}
               onClick={() => onDisconnect(provider)}
             >
               <Unplug aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">Desconectar</span>
+              <span>Desconectar</span>
             </Button>
           ) : undefined
         }

@@ -163,48 +163,50 @@ export function RolePages({ services }: { services: AppServices }) {
   };
   if (paused) return null;
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-4 p-4 sm:p-6">
+    <main className="mx-auto w-full min-w-0 max-w-6xl space-y-4 py-4 md:p-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">
             {t("Roles and permissions")}
           </h1>
         </div>
-        <label data-access-tour="workspace" className="grid gap-2 text-sm">
-          {t("Workspace")}
-          <select
-            className="h-10 min-w-48 rounded-md border bg-background px-3"
-            value={scope}
-            disabled={!scopes.data?.length || scopes.isFetching}
-            onChange={(e) => {
-              setSelectedScope(e.target.value);
-              setEditor(undefined);
-            }}
+        {Boolean(scopes.data?.length) && (
+          <label
+            data-access-tour="workspace"
+            className="grid min-w-0 max-w-full gap-2 text-sm max-md:w-full"
           >
-            {!scope && scopes.data?.length ? (
-              <option value="">{t("Select a workspace")}</option>
-            ) : null}
-            {scopes.data?.map((d) => (
-              <option key={d.id} value={`tenant:${d.tenantId}`}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            {t("Workspace")}
+            <select
+              className="h-11 min-w-0 max-w-full rounded-md border bg-background px-3 md:min-w-48"
+              value={scope}
+              disabled={scopes.isFetching}
+              onChange={(e) => {
+                setSelectedScope(e.target.value);
+                setEditor(undefined);
+              }}
+            >
+              {!scope && scopes.data?.length ? (
+                <option value="">{t("Select a workspace")}</option>
+              ) : null}
+              {scopes.data?.map((d) => (
+                <option key={d.id} value={`tenant:${d.tenantId}`}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </header>
       {error && (
         <div role="alert" className="space-y-2 text-sm text-destructive">
           <p>{error.message}</p>
           <Button
             variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             disabled={scopes.isFetching}
             onClick={() => void reload()}
           >
             <RotateCcw aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
-              {t("Reload permissions")}
-            </span>
+            <span>{t("Reload permissions")}</span>
           </Button>
         </div>
       )}
@@ -223,14 +225,11 @@ export function RolePages({ services }: { services: AppServices }) {
           <p>{t("You don't have access to any workspaces yet.")}</p>
           <Button
             variant="outline"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             disabled={scopes.isFetching}
             onClick={() => void reload()}
           >
             <RotateCcw aria-hidden="true" />
-            <span className="sr-only sm:not-sr-only">
-              {t("Reload permissions")}
-            </span>
+            <span>{t("Reload permissions")}</span>
           </Button>
         </div>
       )}
@@ -252,7 +251,8 @@ export function RolePages({ services }: { services: AppServices }) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <TabsList
               data-access-tour="tabs"
-              className="max-w-full flex-wrap group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:max-sm:min-h-11"
+              data-mobile-grid=""
+              className={`max-w-full flex-wrap group-data-[orientation=horizontal]/tabs:h-auto max-md:grid max-md:w-full ${optionsScope ? "max-md:grid-cols-2" : "max-md:grid-cols-3"}`}
             >
               <TabsTrigger value="members">{t("Members")}</TabsTrigger>
               <TabsTrigger value="roles">{t("Roles")}</TabsTrigger>
@@ -279,7 +279,7 @@ export function RolePages({ services }: { services: AppServices }) {
                 aria-label={t("Roles")}
                 className="rounded-t-xl border-b bg-muted/20"
               >
-                <div className="flex items-center justify-between gap-3 px-4 py-2">
+                <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:py-2">
                   <p className="text-sm text-muted-foreground">
                     {t("Role guidance")}
                   </p>

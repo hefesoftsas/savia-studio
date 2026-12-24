@@ -9,6 +9,8 @@ import { NavMainProps } from "@/components/sidebar/nav-main";
 import * as Sidebar from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/utils/utils";
+import { useFlowsMessages } from "@/savia/messages";
+import "./flows-mobile.css";
 
 interface AppLayoutProps {
   children: ReactNode;
@@ -21,21 +23,26 @@ interface AppLayoutProps {
 }
 
 function MobileNavigation({ title }: { title: string }) {
-  const { toggleSidebar, setOpenMobile } = Sidebar.useSidebar();
+  const t = useFlowsMessages();
+  const { toggleSidebar, setOpenMobile, openMobile, menuTrigger } =
+    Sidebar.useSidebar();
   const { pathname } = useLocation();
   useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3 md:hidden">
+    <div className="flows-mobile-navigation flex shrink-0 items-center justify-between gap-2 border-b">
+      <span className="text-base font-semibold">{title}</span>
       <Button
-        variant="ghost"
-        size="icon"
-        className="size-10"
-        aria-label="Open navigation"
+        ref={menuTrigger}
+        variant="outline"
+        className="h-11 gap-2"
+        aria-label={t("Open navigation")}
+        aria-expanded={openMobile}
+        aria-haspopup="dialog"
         onClick={toggleSidebar}
       >
         <Menu className="size-4" />
+        {t("Menu")}
       </Button>
-      <span className="text-sm font-semibold">{title}</span>
     </div>
   );
 }
@@ -43,7 +50,7 @@ function MobileNavigation({ title }: { title: string }) {
 export function AppLayout({ children, sidebar, className }: AppLayoutProps) {
   return (
     <PageProvider>
-      <div className="flex h-screen w-screen overflow-hidden flex-col">
+      <div className="flows-app-layout flex h-dvh w-full overflow-hidden flex-col">
         <Toaster />
         <div className="flex flex-1 overflow-hidden">
           {sidebar ? (
@@ -55,7 +62,7 @@ export function AppLayout({ children, sidebar, className }: AppLayoutProps) {
               />
               <Sidebar.SidebarInset className="bg-background">
                 <MobileNavigation title={sidebar.title} />
-                <div className="min-h-0 w-full flex-1 overflow-y-auto">
+                <div className="flows-page-scroll min-h-0 w-full flex-1 overflow-y-auto">
                   {children}
                 </div>
               </Sidebar.SidebarInset>

@@ -169,6 +169,12 @@ it("isolates editor transactions when switching panes immediately after typing",
     if (!view) throw new Error("Waiting for the enhanced editor");
     return view;
   }
+  // The native textarea is available before the editor chunk finishes loading.
+  // Start the rapid-switch interaction once the real editor has mounted.
+  await screen.findByRole("textbox", { name: "Body del request" });
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   const body = await waitFor(() => editor("Body del request"));
   act(() => body.dispatch({ changes: { from: 1, insert: '"id":1' } }));
   fireEvent.click(screen.getByRole("tab", { name: "Pre-request JS" }));

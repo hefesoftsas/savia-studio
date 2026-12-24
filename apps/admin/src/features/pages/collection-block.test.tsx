@@ -1,3 +1,4 @@
+import { mockPhoneViewport } from "@/test/phone-viewport";
 import {
   cleanup,
   fireEvent,
@@ -297,69 +298,93 @@ it("does not fetch records when the saved view is unavailable to the viewer", as
   expect(paths.some((path) => path.includes("/records/"))).toBe(false);
 });
 
-it("shows only selected columns in the saved order and with saved labels", async () => {
-  const api = new ApiClient({
-    baseUrl: "https://savia.test",
-    tokenSource: { getAccessToken: async () => null },
-    fetcher: async (input) => {
-      const path = new URL(String(input)).pathname;
-      if (path.endsWith("/objects"))
-        return Response.json({
-          data: [
-            {
-              name: "tasks",
-              label: "Tasks",
-              config: {
-                fields: {
-                  title: { type: "Textbox", label: "Title" },
-                  status: { type: "Dropdown", label: "Status" },
-                  notes: { type: "Textbox", label: "Notes" },
+it.each([false, true])(
+  "shows only selected columns in the saved order and with saved labels (phone=%s)",
+  async (phone) => {
+    if (phone) mockPhoneViewport();
+    const api = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => null },
+      fetcher: async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/objects"))
+          return Response.json({
+            data: [
+              {
+                name: "tasks",
+                label: "Tasks",
+                config: {
+                  fields: {
+                    title: { type: "Textbox", label: "Title" },
+                    status: { type: "Dropdown", label: "Status" },
+                    notes: { type: "Textbox", label: "Notes" },
+                  },
                 },
               },
-            },
-          ],
-        });
-      if (path.includes("/views/"))
+            ],
+          });
+        if (path.includes("/views/"))
+          return Response.json({
+            data: [
+              {
+                id: "saved",
+                config: {
+                  columns: ["title", "status"],
+                  columnOrder: ["notes", "status", "title"],
+                  columnAliases: { status: "Stage", title: "Task" },
+                },
+              },
+            ],
+          });
         return Response.json({
           data: [
-            {
-              id: "saved",
-              config: {
-                columns: ["title", "status"],
-                columnOrder: ["notes", "status", "title"],
-                columnAliases: { status: "Stage", title: "Task" },
-              },
-            },
+            { id: "1", title: "Launch app", status: "open", notes: "Internal" },
           ],
+          total: 1,
         });
-      return Response.json({
-        data: [
-          { id: "1", title: "Launch app", status: "open", notes: "Internal" },
-        ],
-        total: 1,
-      });
-    },
-  });
-  render(
-    <CollectionBlock
-      api={api}
-      reference={{
-        domain: "/v1/studio/1",
-        collection: "tasks",
-        viewId: "saved",
-        mode: "table",
-      }}
-    />,
-  );
+      },
+    });
+    render(
+      <CollectionBlock
+        api={api}
+        reference={{
+          domain: "/v1/studio/1",
+          collection: "tasks",
+          viewId: "saved",
+          mode: "table",
+        }}
+      />,
+    );
 
-  expect(
-    (await screen.findAllByRole("columnheader")).map(
-      (header) => header.textContent,
-    ),
-  ).toEqual(["Stage", "Task"]);
-  expect(screen.getByRole("link", { name: "open" })).toBeVisible();
-  expect(screen.queryByText("Internal")).toBeNull();
-});
+    expect(
+      (await screen.findAllByRole("columnheader")).map(
+        (header) => header.textContent,
+      ),
+    ).toEqual(["Stage", "Task"]);
+    expect(screen.getByRole("link", { name: "open" })).toHaveAttribute(
+      "href",
+      "#/studio?tenantId=1&object=tasks&record=1",
+    );
+    expect(screen.queryByText("Internal")).toBeNull();
+    if (phone) {
+      const table = screen.getByRole("table", { name: "Tasks" });
+      expect(table).toHaveAttribute("data-stack-on-mobile");
+      expect(
+        within(table)
+          .getAllByRole("cell")
+          .map(
+            (cell) => cell.querySelector(".stacked-table-label")?.textContent,
+          ),
+      ).toEqual(["Stage", "Task"]);
+      expect(
+        within(table).getByRole("link", { name: "Record page" }),
+      ).toHaveAttribute(
+        "href",
+        "#/pages?domain=%2Fv1%2Fstudio%2F1&collection=tasks&record=1",
+      );
+    }
+  },
+);
 
 it("uses the connected CRM's supported search and pagination without requiring a total", async () => {
   const requests: URL[] = [];

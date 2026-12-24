@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import {
   calendarColors,
@@ -20,6 +20,8 @@ import { useAppLocale, useMessages, intlLocale } from "@/i18n/core";
 import { calendarMessages } from "./calendar-messages";
 
 const webcalPlaceholder = "webcal://…";
+const sourceAction =
+  "max-md:w-auto max-md:flex-col max-md:gap-1 max-md:py-2 max-md:text-[0.8125rem]";
 
 const colorMessageKeys = {
   blue: "Blue",
@@ -69,75 +71,120 @@ function SourceRow({
 }) {
   const t = useMessages(calendarMessages);
   const locale = intlLocale(useAppLocale());
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  const removalPrompt = useId();
   const [editing, setEditing] = useState(false),
     [name, setName] = useState(source.name),
     [color, setColor] = useState(source.color);
   return (
     <li className="space-y-3 py-4">
       <div className="flex flex-wrap items-start gap-3">
-        <input
-          type="checkbox"
-          aria-label={t("Show %{name}", { name: source.name })}
-          checked={source.visible}
-          disabled={busy}
-          onChange={(event) =>
-            void run(() =>
-              state.updateSource(source.id, { visible: event.target.checked }),
-            )
-          }
-          className="mt-1 size-4 accent-primary"
-        />
-        <div className="min-w-0 flex-1">
-          <p className="break-words text-sm font-medium">{source.name}</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {source.kind === "import" ? t("Imported copy") : t("Subscription")}
-            {source.hostname ? ` · ${source.hostname}` : ""}
-          </p>
-          {source.lastSyncedAt ? (
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t("Updated: %{date}", {
-                date: new Date(source.lastSyncedAt).toLocaleString(locale),
-              })}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex gap-1">
+        <label className="flex min-w-0 flex-1 items-start gap-3 max-md:basis-full">
+          <input
+            type="checkbox"
+            aria-label={t("Show %{name}", { name: source.name })}
+            checked={source.visible}
+            disabled={busy}
+            onChange={(event) =>
+              void run(() =>
+                state.updateSource(source.id, {
+                  visible: event.target.checked,
+                }),
+              )
+            }
+            className="mt-1 size-4 shrink-0 accent-primary"
+          />
+          <span className="min-w-0 text-sm wrap-anywhere">
+            <span className="block font-medium">{source.name}</span>
+            <span className="mt-1 block text-xs text-muted-foreground max-md:text-[0.8125rem]">
+              {source.kind === "import"
+                ? t("Imported copy")
+                : t("Subscription")}
+              {source.hostname ? ` · ${source.hostname}` : ""}
+            </span>
+            {source.lastSyncedAt ? (
+              <span className="mt-1 block text-xs text-muted-foreground max-md:text-[0.8125rem]">
+                {t("Updated: %{date}", {
+                  date: new Date(source.lastSyncedAt).toLocaleString(locale),
+                })}
+              </span>
+            ) : null}
+          </span>
+        </label>
+        <div className="flex gap-1 max-md:grid max-md:w-full max-md:auto-cols-fr max-md:grid-flow-col">
           {source.kind === "subscription" ? (
             <Button
               variant="ghost"
               size="icon"
+              className={sourceAction}
               disabled={busy}
               aria-label={t("Refresh %{name}", { name: source.name })}
               onClick={() => void run(() => state.refreshSource(source.id))}
             >
               <RefreshCw className="size-4" />
+              <span className="md:hidden">{t("Refresh")}</span>
             </Button>
           ) : null}
           <Button
             variant="ghost"
             size="icon"
+            className={sourceAction}
             disabled={busy}
             aria-label={t("Edit %{name}", { name: source.name })}
             onClick={() => {
+              setConfirmRemoval(false);
               setName(source.name);
               setColor(source.color);
               setEditing(!editing);
             }}
           >
             <Pencil className="size-4" />
+            <span className="md:hidden">{t("Edit")}</span>
           </Button>
           <Button
             variant="ghost"
             size="icon"
+            className={sourceAction}
+            ref={removeButton}
             disabled={busy}
-            aria-label={t("Delete %{name}", { name: source.name })}
-            onClick={() => void run(() => state.removeSource(source.id))}
+            aria-label={t("Remove %{name}", { name: source.name })}
+            aria-expanded={confirmRemoval}
+            onClick={() => setConfirmRemoval(!confirmRemoval)}
           >
             <Trash2 className="size-4" />
+            <span className="md:hidden">{t("Remove")}</span>
           </Button>
         </div>
       </div>
-      {editing ? (
+      {confirmRemoval ? (
+        <div role="group" aria-labelledby={removalPrompt} className="space-y-3">
+          <p id={removalPrompt} className="text-sm wrap-anywhere" role="status">
+            {t("Remove %{name} from My Day?", { name: source.name })}
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setConfirmRemoval(false);
+                removeButton.current?.focus();
+              }}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void run(() => state.removeSource(source.id))}
+            >
+              {t("Remove calendar")}
+            </Button>
+          </div>
+        </div>
+      ) : editing ? (
         <form
           className="flex flex-wrap items-end gap-2"
           onSubmit={async (event) => {

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/sidebar";
 
 import { NavLink } from "../nav-link";
+import { useFlowsMessages } from "@/savia/messages";
 
 interface NavMainItem {
   title: string;
@@ -49,13 +50,14 @@ const NAV_ITEM_TOUR_MAP: Record<string, string> = {
 };
 
 function NavMainItem({ item }: { item: NavMainItem }) {
+  const t = useFlowsMessages();
   const dataTour = NAV_ITEM_TOUR_MAP[item.title];
 
   return (
     <SidebarMenuItem data-tour={dataTour}>
       <SidebarMenuButton
         asChild
-        tooltip={item.title}
+        tooltip={t(item.title)}
         className="hover:bg-neutral-200/50 dark:hover:bg-neutral-700/50 transition-colors"
       >
         <NavLink
@@ -66,7 +68,7 @@ function NavMainItem({ item }: { item: NavMainItem }) {
         >
           {item.icon && <item.icon />}
           <span className="text-sm text-neutral-600 dark:text-neutral-400 group-data-[collapsible=icon]:hidden">
-            {item.title}
+            {t(item.title)}
           </span>
           {item.badgeCount && item.badgeCount > 0 ? (
             <span className="ml-auto rounded-full bg-blue-600 text-white! text-[10px] leading-none px-1.5 py-0.5 group-data-[collapsible=icon]:hidden">
@@ -86,6 +88,7 @@ export interface NavMainProps {
 }
 
 export function NavMain({ groups, footerItems }: NavMainProps) {
+  const t = useFlowsMessages();
   const { toggleSidebar, open, isMobile } = useSidebar();
   // One label for the collapsed rail. Portal it past the scrolling container.
   const [hint, setHint] = useState<{
@@ -153,7 +156,7 @@ export function NavMain({ groups, footerItems }: NavMainProps) {
           >
             {group.label && (
               <SidebarGroupLabel className="text-xs text-neutral-500 dark:text-neutral-400 px-2">
-                {group.label}
+                {t(group.label)}
               </SidebarGroupLabel>
             )}
             <SidebarMenu className="bg-transparent">
@@ -170,18 +173,20 @@ export function NavMain({ groups, footerItems }: NavMainProps) {
             footerItems.map((item) => (
               <NavMainItem key={item.title} item={item} />
             ))}
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              tooltip="Toggle sidebar"
-              onClick={toggleSidebar}
-              className="hover:bg-neutral-200/50 dark:hover:bg-neutral-800/50 transition-colors mt-1 mb-5 overflow-hidden whitespace-nowrap"
-            >
-              {open ? <PanelLeftClose /> : <PanelLeftOpen />}
-              <span className="uppercase text-semibold text-xs group-data-[collapsible=icon]:hidden">
-                Collapse
-              </span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          {!isMobile && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip={t("Toggle sidebar")}
+                onClick={toggleSidebar}
+                className="hover:bg-neutral-200/50 dark:hover:bg-neutral-800/50 transition-colors mt-1 mb-5 overflow-hidden whitespace-nowrap"
+              >
+                {open ? <PanelLeftClose /> : <PanelLeftOpen />}
+                <span className="uppercase text-semibold text-xs group-data-[collapsible=icon]:hidden">
+                  {t("Collapse")}
+                </span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
         </SidebarMenu>
       </SidebarGroup>
     </div>

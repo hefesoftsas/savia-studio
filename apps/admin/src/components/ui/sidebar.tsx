@@ -6,7 +6,7 @@ import type { VariantProps } from "class-variance-authority";
 import { cva } from "class-variance-authority";
 import { PanelLeftIcon } from "lucide-react";
 
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useWorkspaceViewport } from "@/hooks/use-workspace-viewport";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +24,7 @@ import { SidebarTooltip } from "./sidebar-tooltip";
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const SIDEBAR_WIDTH_STORAGE_KEY = "sidebar_width";
-const SIDEBAR_WIDTH_MOBILE = "19rem";
+const SIDEBAR_WIDTH_MOBILE = "min(23rem, calc(100vw - 1.5rem))";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_WIDTH_DEFAULT_PX = 288;
 const SIDEBAR_WIDTH_MIN_PX = 200;
@@ -56,7 +56,8 @@ type SidebarContextProps = {
   openMobile: boolean;
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
-  toggleSidebar: () => void;
+  toggleSidebar: (opener?: HTMLElement) => void;
+  drawerOpener: React.RefObject<HTMLElement | null>;
   width: number;
   setWidth: (width: number) => void;
   isResizing: boolean;
@@ -90,8 +91,10 @@ function SidebarProvider({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const isMobile = useIsMobile();
+  const viewport = useWorkspaceViewport();
+  const isMobile = viewport !== "desktop";
   const [openMobile, setOpenMobile] = React.useState(false);
+  const drawerOpener = React.useRef<HTMLElement | null>(null);
   const [width, setWidthState] = React.useState(readStoredSidebarWidth);
   const [isResizing, setIsResizing] = React.useState(false);
 
@@ -139,11 +142,23 @@ function SidebarProvider({
     [setOpenProp, open],
   );
 
-  // Helper to toggle the sidebar.
-  const toggleSidebar = React.useCallback(() => {
-    if (!controlsEnabled) return;
-    return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
-  }, [controlsEnabled, isMobile, setOpen, setOpenMobile]);
+  // The drawer trigger can live in the rail or the bottom navigation, outside
+  // the dialog root. Return focus to it (or to the keyboard shortcut origin).
+  const toggleSidebar = React.useCallback(
+    (opener?: HTMLElement) => {
+      if (!controlsEnabled) return;
+      if (!isMobile) return setOpen((open) => !open);
+      if (!openMobile) {
+        drawerOpener.current =
+          opener ??
+          (document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null);
+      }
+      setOpenMobile((open) => !open);
+    },
+    [controlsEnabled, isMobile, openMobile, setOpen],
+  );
 
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
@@ -164,7 +179,12 @@ function SidebarProvider({
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.
-  const state = open ? "expanded" : "collapsed";
+  const state = isMobile || open ? "expanded" : "collapsed";
+
+  React.useEffect(() => {
+    if (!isMobile || !controlsEnabled) setOpenMobile(false);
+    if (isMobile || !controlsEnabled || !open) setIsResizing(false);
+  }, [isMobile, controlsEnabled, open]);
 
   const contextValue = React.useMemo<SidebarContextProps>(
     () => ({
@@ -175,6 +195,7 @@ function SidebarProvider({
       openMobile,
       setOpenMobile,
       toggleSidebar,
+      drawerOpener,
       width,
       setWidth,
       isResizing,
@@ -198,6 +219,7 @@ function SidebarProvider({
     <SidebarContext.Provider value={contextValue}>
       <div
         data-slot="sidebar-wrapper"
+        data-viewport={viewport}
         data-resizing={isResizing ? "" : undefined}
         style={
           {
@@ -232,8 +254,14 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none";
 }) {
   const t = useMessages(shellUiMessages);
-  const { isMobile, state, openMobile, setOpenMobile, isResizing } =
-    useSidebar();
+  const {
+    isMobile,
+    state,
+    openMobile,
+    setOpenMobile,
+    isResizing,
+    drawerOpener,
+  } = useSidebar();
 
   if (collapsible === "none") {
     return (
@@ -257,13 +285,21 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
+          onCloseAutoFocus={(event) => {
+            const opener = drawerOpener.current;
+            drawerOpener.current = null;
+            if (opener?.isConnected) {
+              event.preventDefault();
+              opener.focus({ preventScroll: true });
+            }
+          }}
           onOpenAutoFocus={(event) => {
             if (event.currentTarget instanceof HTMLElement) {
               event.preventDefault();
               event.currentTarget.focus({ preventScroll: true });
             }
           }}
-          className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 [&>button]:hidden"
+          className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
@@ -277,7 +313,9 @@ function Sidebar({
               {t("Displays the mobile sidebar.")}
             </SheetDescription>
           </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
+          <div className="workspace-menu-body flex min-h-0 w-full flex-1 flex-col">
+            {children}
+          </div>
         </SheetContent>
       </Sheet>
     );
@@ -336,27 +374,34 @@ function Sidebar({
 
 function SidebarTrigger({
   className,
+  children,
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
   const t = useMessages(shellUiMessages);
-  const { toggleSidebar } = useSidebar();
+  const { toggleSidebar, isMobile, openMobile } = useSidebar();
 
   return (
     <Button
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
+      aria-haspopup={isMobile ? "dialog" : undefined}
+      aria-expanded={isMobile ? openMobile : undefined}
       variant="ghost"
       size="icon"
       className={cn("size-7", className)}
       onClick={(event) => {
         onClick?.(event);
-        toggleSidebar();
+        if (!event.defaultPrevented) toggleSidebar(event.currentTarget);
       }}
       {...props}
     >
-      <PanelLeftIcon />
-      <span className="sr-only">{t("Toggle Sidebar")}</span>
+      {children ?? (
+        <>
+          <PanelLeftIcon />
+          <span className="sr-only">{t("Toggle Sidebar")}</span>
+        </>
+      )}
     </Button>
   );
 }
@@ -445,7 +490,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
       data-slot="sidebar-rail"
       aria-label={t("Toggle Sidebar")}
       tabIndex={-1}
-      onClick={toggleSidebar}
+      onClick={(event) => toggleSidebar(event.currentTarget)}
       title={t("Toggle Sidebar")}
       className={cn(
         "hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",

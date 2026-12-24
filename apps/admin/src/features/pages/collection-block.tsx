@@ -4,6 +4,15 @@ import type { ApiClient } from "@/api/api-client";
 import type { StudioObject } from "@savia/studio-shared/metadata";
 import { orderRecordTableColumns } from "@savia/studio-shared/record-table-columns";
 import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useMessages } from "@/i18n/core";
 import { pagesMessages } from "./messages";
 import { collectionCapabilities } from "../workspace-catalog/capabilities";
@@ -53,6 +62,7 @@ export function CollectionBlock({ reference, api }: CollectionBlockProps) {
 
 function CollectionBlockContent({ reference, api }: CollectionBlockProps) {
   const t = useMessages(pagesMessages);
+  const mobile = useIsMobile();
   const [page, setPage] = useState(1),
     [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<{
@@ -190,6 +200,10 @@ function CollectionBlockContent({ reference, api }: CollectionBlockProps) {
     page,
     refresh,
   ]);
+  const columnLabel = (key: string) =>
+    data?.columnAliases?.[key]?.trim() ||
+    data?.schema.config.fields[key].label ||
+    key;
   return (
     <section className="page-collection" aria-label={t("Collection")}>
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -233,13 +247,23 @@ function CollectionBlockContent({ reference, api }: CollectionBlockProps) {
               </ul>
             </>
           ) : reference.mode === "pipeline" && data.group ? (
-            <div className="flex gap-4 overflow-x-auto pb-3">
+            <div
+              className={
+                mobile
+                  ? "grid min-w-0 gap-5 pb-3"
+                  : "flex gap-4 overflow-x-auto pb-3"
+              }
+            >
               {Array.from(
                 groupBoardRows(data.rows, data.group),
                 ([group, rows]) => (
                   <section
                     key={`${typeof group}:${group}`}
-                    className="min-w-52 flex-1"
+                    className={
+                      mobile
+                        ? "min-w-0 [overflow-wrap:anywhere]"
+                        : "min-w-52 flex-1"
+                    }
                   >
                     <h4 className="mb-3 text-sm font-medium">
                       {group === null
@@ -268,43 +292,51 @@ function CollectionBlockContent({ reference, api }: CollectionBlockProps) {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr>
-                    {data.columns.map((key) => (
-                      <th className="border-b px-3 py-2 font-medium" key={key}>
-                        {data.columnAliases?.[key]?.trim() ||
-                          data.schema.config.fields[key].label ||
-                          key}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.rows.map((row) => (
-                    <tr key={row.id}>
-                      {data.columns.map((key, i) => (
-                        <td
-                          key={key}
-                          className="max-w-64 truncate border-b px-3 py-3"
-                        >
-                          {i === 0 ? (
-                            <RecordLinks
-                              row={row}
-                              reference={reference}
-                              title={display(row[key])}
-                            />
-                          ) : (
-                            display(row[key])
-                          )}
-                        </td>
-                      ))}
-                    </tr>
+            <Table
+              aria-label={data.schema.label}
+              stackOnMobile={mobile}
+              data-label-first-column={mobile || undefined}
+              className="text-left"
+            >
+              <TableHeader>
+                <TableRow>
+                  {data.columns.map((key) => (
+                    <TableHead
+                      className="px-3 py-2 whitespace-normal"
+                      scope="col"
+                      key={key}
+                    >
+                      {columnLabel(key)}
+                    </TableHead>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.rows.map((row) => (
+                  <TableRow key={row.id}>
+                    {data.columns.map((key, i) => (
+                      <TableCell
+                        key={key}
+                        mobileLabel={columnLabel(key)}
+                        className={
+                          mobile ? undefined : "max-w-64 truncate px-3 py-3"
+                        }
+                      >
+                        {i === 0 ? (
+                          <RecordLinks
+                            row={row}
+                            reference={reference}
+                            title={display(row[key])}
+                          />
+                        ) : (
+                          display(row[key])
+                        )}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
           <footer className="mt-3 flex items-center justify-end gap-3 text-sm">
             <span>
@@ -344,7 +376,7 @@ function RecordLinks({
 }) {
   const t = useMessages(pagesMessages);
   return (
-    <span className="flex items-center justify-between gap-3">
+    <span className="page-record-links flex items-center justify-between gap-3">
       <a
         className="truncate hover:underline"
         href={collectionHref(reference, row.id)}

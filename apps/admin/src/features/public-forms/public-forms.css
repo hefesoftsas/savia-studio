@@ -74,6 +74,44 @@
   border-radius: 0.375rem;
   padding: 0.5rem 0.75rem;
 }
+.public-choice {
+  min-width: 0;
+}
+.public-choice > span {
+  display: none;
+}
+@media screen and (max-width: 1199px), screen and (pointer: coarse) {
+  .public-choice {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .public-form-field .public-choice select {
+    grid-area: 1 / 1;
+    height: auto;
+    align-self: stretch;
+    appearance: none;
+    overflow: hidden;
+  }
+  .public-choice > span {
+    grid-area: 1 / 1;
+    position: relative;
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin: 1px;
+    padding: 0.5rem 0.75rem;
+    border-radius: calc(0.375rem - 1px);
+    background: var(--background);
+    color: var(--foreground);
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+  }
+  .public-choice select:disabled + span {
+    color: var(--muted-foreground);
+  }
+}
 .public-form-field input[type="checkbox"] {
   width: 1.125rem;
   height: 1.125rem;
@@ -307,5 +345,79 @@
 @media (max-width: 360px) {
   .public-form-page {
     padding-inline: 0.5rem;
+  }
+}
+
+/* Public links can open outside the application shell, including on notched phones. */
+.public-form-page {
+  box-sizing: border-box;
+  padding-left: max(1.25rem, env(safe-area-inset-left));
+  padding-right: max(1.25rem, env(safe-area-inset-right));
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  padding-top: max(clamp(1.25rem, 5vw, 4rem), env(safe-area-inset-top));
+}
+.public-form-shell,
+.public-form-fields,
+.public-form-field,
+.public-quote,
+.public-quote-shell {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.public-form-field input:not([type="checkbox"]),
+.public-form-field select {
+  min-width: 0;
+  width: 100%;
+}
+.public-form-field--checkbox {
+  align-self: end;
+  grid-template-columns: minmax(0, 1fr);
+}
+.public-form-field--checkbox label {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem 0.5rem 2.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.public-form-field--checkbox input[type="checkbox"] {
+  grid-area: 1 / 1;
+  align-self: center;
+  margin-inline-start: 0.875rem;
+  cursor: pointer;
+}
+.public-form-field--checkbox:focus-within label {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media screen and (max-width: 640px) {
+  .public-form-page {
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+    padding-top: max(1.25rem, env(safe-area-inset-top));
+  }
+  .public-form-heading {
+    margin: 1.5rem 0;
+  }
+  .public-form-fields,
+  .public-form-fields fieldset {
+    gap: 1rem;
+  }
+  .public-form-fields > button,
+  .public-form-notice > button {
+    width: 100%;
+    min-height: 44px;
+    height: auto;
+    white-space: normal;
+  }
+  .public-form-footer {
+    margin-top: 2rem;
+  }
+  .public-form-result div {
+    flex-direction: column;
+    gap: 0.25rem;
   }
 }

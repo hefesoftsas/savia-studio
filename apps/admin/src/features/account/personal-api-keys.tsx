@@ -415,7 +415,6 @@ export function PersonalApiKeysPanel({ api }: { api: ApiClient }) {
                       <span className="text-sm">{t("Revoked")}</span>
                       <Button
                         variant="outline"
-                        className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                         disabled={busy}
                         aria-label={`${t("Delete key")} ${key.name}`}
                         onClick={() => {
@@ -434,9 +433,7 @@ export function PersonalApiKeysPanel({ api }: { api: ApiClient }) {
                         }}
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
-                        <span className="sr-only sm:not-sr-only">
-                          {t("Delete key")}
-                        </span>
+                        <span>{t("Delete key")}</span>
                       </Button>
                     </div>
                   ) : (
@@ -446,7 +443,6 @@ export function PersonalApiKeysPanel({ api }: { api: ApiClient }) {
                       )}
                       <Button
                         variant="outline"
-                        className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
                         disabled={busy}
                         aria-label={`${t("Revoke")} ${key.name}`}
                         onClick={() =>
@@ -457,9 +453,7 @@ export function PersonalApiKeysPanel({ api }: { api: ApiClient }) {
                         }
                       >
                         <ShieldOff className="size-4" aria-hidden="true" />
-                        <span className="sr-only sm:not-sr-only">
-                          {t("Revoke")}
-                        </span>
+                        <span>{t("Revoke")}</span>
                       </Button>
                     </div>
                   )}

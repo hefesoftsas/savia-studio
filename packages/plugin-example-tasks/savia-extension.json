@@ -2,7 +2,7 @@
   "format": "savia.extension",
   "formatVersion": 1,
   "id": "custom.example-tasks",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "label": "Example Tasks",
   "description": "Example Tasks workspace plugin",
   "requires": [],

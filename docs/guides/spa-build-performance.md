@@ -9,12 +9,14 @@ colors, nested styles, SVG overrides, fragment ID isolation and forwarded refs.
 Unknown future package formats fall back to the original module. Catalog-wide
 round-trip tests check every installed icon and variant against the source data.
 
-For packed SVG data of at least 4 KiB, the build compares the JSON size with
+For packed SVG data of at least 2 KiB, the build compares the JSON size with
 the base64-encoded raw DEFLATE data plus space for an import and a call.
 Only modules that save space import the decoder. They restore their data once
 when loaded, before creating the React component. The catalog keeps its
-individual lazy imports. The full build includes Flows and the visual editor
-under the same 85 MB budget.
+individual lazy imports and shares modules with directly imported logos.
+The full build includes Flows, the visual editor and previous immutable screen
+releases under the same 85 MB budget. Startup measurements count only the
+current release of each personal screen.
 
 Do not combine all dependencies in one catch-all vendor chunk. Optional editors,
 documentation and formatting libraries must remain behind their route imports.

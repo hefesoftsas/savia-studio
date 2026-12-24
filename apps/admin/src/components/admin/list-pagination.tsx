@@ -1,4 +1,7 @@
-import { memo } from "react";
+import { memo, type RefObject } from "react";
+import { useMessages } from "@/i18n/core";
+import { paginationMessages } from "@/i18n/locales/pagination";
+import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import {
@@ -36,6 +39,7 @@ export function getListRecordOffset(
 type PaginationProps = {
   rowsPerPageOptions?: number[];
   maxPage?: number;
+  resultsRef?: RefObject<HTMLElement | null>;
   className?: string;
 };
 
@@ -76,11 +80,13 @@ export const ListPagination = (props: PaginationProps) => {
 const PaginationControls = memo(function PaginationControls({
   rowsPerPageOptions = [5, 10, 25, 50],
   maxPage,
+  resultsRef,
   className,
   rowCount,
   recordOffset,
 }: PaginationProps & { rowCount: number; recordOffset: unknown }) {
   const mobile = useIsMobile();
+  const t = useMessages(paginationMessages);
   const translate = useTranslate();
   const {
     hasPreviousPage,
@@ -123,6 +129,124 @@ const PaginationControls = memo(function PaginationControls({
     hasNumberedPages ? estimatedPageCount : 1,
     maxPage ?? Infinity,
   );
+
+  const previousLabel = translate("ra.navigation.previous", {
+    _: "Página anterior",
+  });
+  const nextLabel = translate("ra.navigation.next", { _: "Página siguiente" });
+
+  const rangeSummary = (
+    <div
+      className="text-sm text-muted-foreground max-md:w-full max-md:text-center"
+      aria-live="polite"
+    >
+      <Translate
+        i18nKey={rangeTranslationKey}
+        options={{
+          offsetBegin: pageStart,
+          offsetEnd: pageEnd,
+          total: totalForRange ?? pageEnd,
+        }}
+      >
+        {isEmpty
+          ? "0 results"
+          : totalForRange !== undefined
+            ? `${pageStart}-${pageEnd} of ${totalForRange}`
+            : `${pageStart}-${pageEnd} results`}
+      </Translate>
+    </div>
+  );
+  if (mobile) {
+    const goToPage = (target: number) => {
+      setPage(target);
+      const results = resultsRef?.current;
+      results?.focus({ preventScroll: true });
+      results?.scrollIntoView?.({ block: "start" });
+    };
+    return (
+      <div className={cn("grid min-w-0 w-full gap-2", className)}>
+        {rangeSummary}
+        {(hasPreviousPage || hasNextPage) && (
+          <Pagination className="items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={previousLabel}
+              disabled={!hasPreviousPage}
+              onClick={() => goToPage(page - 1)}
+            >
+              <ChevronLeftIcon />
+            </Button>
+            <div className="flex min-w-0 flex-wrap items-center justify-center gap-2 text-sm tabular-nums">
+              {hasNumberedPages ? (
+                <label className="flex min-w-0 flex-wrap items-center justify-center gap-2">
+                  {t("Page")}
+                  <input
+                    key={page}
+                    className="w-16 rounded-md border border-input bg-background px-1 text-center"
+                    type="number"
+                    inputMode="numeric"
+                    enterKeyHint="go"
+                    min={1}
+                    max={count}
+                    defaultValue={page}
+                    aria-label={t("Page")}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    onBlur={({ currentTarget }) => {
+                      const target = currentTarget.valueAsNumber;
+                      if (
+                        Number.isInteger(target) &&
+                        target >= 1 &&
+                        target <= count
+                      ) {
+                        if (target !== page) goToPage(target);
+                      } else {
+                        currentTarget.value = String(page);
+                      }
+                    }}
+                  />
+                  <span>/ {count}</span>
+                </label>
+              ) : (
+                <>
+                  {page > 1 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => goToPage(1)}
+                    >
+                      1
+                    </Button>
+                  )}
+                  <span aria-current="page">
+                    {t("Page")} {page}
+                  </span>
+                </>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={nextLabel}
+              disabled={!hasNextPage}
+              onClick={() => goToPage(page + 1)}
+            >
+              <ChevronRightIcon />
+            </Button>
+          </Pagination>
+        )}
+      </div>
+    );
+  }
 
   const range = (start: number, end: number) => {
     const length = end - start + 1;
@@ -168,11 +292,6 @@ const PaginationControls = memo(function PaginationControls({
       setPage(newPage);
     };
   };
-  const previousLabel = translate("ra.navigation.previous", {
-    _: "Página anterior",
-  });
-  const nextLabel = translate("ra.navigation.next", { _: "Página siguiente" });
-
   return (
     <div
       className={cn(
@@ -180,47 +299,30 @@ const PaginationControls = memo(function PaginationControls({
         className,
       )}
     >
-      {!mobile && (
-        <label className="hidden md:flex items-center space-x-2">
-          <span className="text-sm font-medium">
-            <Translate i18nKey="ra.navigation.page_rows_per_page">
-              Rows per page
-            </Translate>
-          </span>
-          <select
-            className="h-8 w-fit rounded-md border border-input bg-background px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            value={perPage}
-            onChange={(event) => setPerPage(Number(event.currentTarget.value))}
-          >
-            {!rowsPerPageOptions.includes(perPage) && (
-              <option hidden value={perPage}>
-                {perPage}
-              </option>
-            )}
-            {rowsPerPageOptions.map((pageSize) => (
-              <option key={pageSize} value={pageSize}>
-                {pageSize}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <div className="text-sm text-muted-foreground">
-        <Translate
-          i18nKey={rangeTranslationKey}
-          options={{
-            offsetBegin: pageStart,
-            offsetEnd: pageEnd,
-            total: totalForRange ?? pageEnd,
-          }}
+      <label className="hidden md:flex items-center space-x-2">
+        <span className="text-sm font-medium">
+          <Translate i18nKey="ra.navigation.page_rows_per_page">
+            Rows per page
+          </Translate>
+        </span>
+        <select
+          className="h-8 w-fit rounded-md border border-input bg-background px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          value={perPage}
+          onChange={(event) => setPerPage(Number(event.currentTarget.value))}
         >
-          {isEmpty
-            ? "0 results"
-            : totalForRange !== undefined
-              ? `${pageStart}-${pageEnd} of ${totalForRange}`
-              : `${pageStart}-${pageEnd} results`}
-        </Translate>
-      </div>
+          {!rowsPerPageOptions.includes(perPage) && (
+            <option hidden value={perPage}>
+              {perPage}
+            </option>
+          )}
+          {rowsPerPageOptions.map((pageSize) => (
+            <option key={pageSize} value={pageSize}>
+              {pageSize}
+            </option>
+          ))}
+        </select>
+      </label>
+      {rangeSummary}
       <Pagination className="-w-full -mx-auto">
         <PaginationContent>
           <PaginationItem>

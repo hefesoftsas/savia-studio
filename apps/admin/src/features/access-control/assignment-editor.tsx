@@ -252,6 +252,7 @@ export function AssignmentEditor({
     member && !members?.some((item) => item.id === principal)
       ? [member, ...(members ?? [])]
       : members;
+  const noChoices = selectableMembers?.length === 0 && !membersError;
   async function reviewUnavailableRoles() {
     if (
       !snapshot ||
@@ -328,7 +329,9 @@ export function AssignmentEditor({
         data-access-tour="member"
         className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2"
       >
-        <label className="flex min-w-0 flex-col gap-2 text-sm">
+        <label
+          className={`flex min-w-0 flex-col gap-2 text-sm ${noChoices ? "sm:col-span-2" : ""}`}
+        >
           {t("Search members")}
           <Input
             type="search"
@@ -338,35 +341,42 @@ export function AssignmentEditor({
             onChange={(event) => setSearch(event.target.value)}
           />
         </label>
-        <label className="flex min-w-0 flex-col gap-2 text-sm">
-          {t("User")}
-          <select
-            className="h-9 w-full min-w-0 max-w-full truncate rounded-md border bg-background px-3"
-            disabled={!selectableMembers?.length}
-            value={principal}
-            onChange={(e) => {
-              if (
-                dirty &&
-                !busy &&
-                !window.confirm(t("Discard unsaved changes?"))
-              )
-                return;
-              selectMember(
-                selectableMembers?.find((item) => item.id === e.target.value),
-              );
-            }}
-          >
-            <option value="">{t("Select a user")}</option>
-            {selectableMembers?.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.displayName} — {m.email}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!noChoices && (
+          <label className="flex min-w-0 flex-col gap-2 text-sm">
+            {t("User")}
+            <select
+              className="h-9 w-full min-w-0 max-w-full truncate rounded-md border bg-background px-3"
+              disabled={!selectableMembers?.length}
+              value={principal}
+              onChange={(e) => {
+                if (
+                  dirty &&
+                  !busy &&
+                  !window.confirm(t("Discard unsaved changes?"))
+                )
+                  return;
+                selectMember(
+                  selectableMembers?.find((item) => item.id === e.target.value),
+                );
+              }}
+            >
+              <option value="">{t("Select a user")}</option>
+              {selectableMembers?.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName} — {m.email}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {members?.length === 0 && !membersError && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t("No members match your search.")}
+          <p
+            role="status"
+            className="text-sm text-muted-foreground sm:col-span-2"
+          >
+            {enteredSearch
+              ? t("No members match your search.")
+              : t("No members are available in this workspace yet.")}
           </p>
         )}
       </div>

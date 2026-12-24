@@ -76,7 +76,7 @@ it("loads enabled custom roles for the tenant and clears selections when it chan
   await waitFor(() =>
     expect(screen.getByTestId("selected")).toBeEmptyDOMElement(),
   );
-  expect(await screen.findByText(/No enabled custom roles/)).toBeVisible();
+  expect(await screen.findByText(/No additional roles/)).toBeVisible();
   expect(get).toHaveBeenCalledWith("/v1/access-control/roles?scope=tenant%3A4");
 });
 
@@ -139,7 +139,7 @@ it("removes disabled selections after a successful refresh and retains enabled r
     });
   });
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Unable to load tenant roles.",
+    "Unable to load workspace roles.",
   );
   expect(screen.getByTestId("selected")).toHaveTextContent("first,second");
 

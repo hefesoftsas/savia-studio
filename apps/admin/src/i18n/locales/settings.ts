@@ -3,6 +3,8 @@ import { adminShellMessages } from "./admin-shell";
 
 export const settingsMessages = {
   ...adminShellMessages,
+  Activos: ["Activos", "Active", "Ativos"],
+  Inactivos: ["Inactivos", "Inactive", "Inativos"],
   "No se pudo cargar el listado de usuarios. Comprueba tu conexión e inténtalo de nuevo.":
     [
       "No se pudo cargar el listado de usuarios. Comprueba tu conexión e inténtalo de nuevo.",
@@ -42,9 +44,9 @@ export const settingsMessages = {
   ],
 
   "No fue posible subir tu avatar. Inténtalo de nuevo.": [
-    "No fue posible subir tu avatar. Inténtalo de nuevo.",
-    "Unable to upload your avatar. Try again.",
-    "Não foi possível enviar seu avatar. Tente novamente.",
+    "No fue posible subir tu foto. Inténtalo de nuevo.",
+    "Could not upload your photo. Please try again.",
+    "Não foi possível enviar sua foto. Tente novamente.",
   ],
   "No fue posible completar la acción. Inténtalo de nuevo.": [
     "No fue posible completar la acción. Inténtalo de nuevo.",
@@ -124,20 +126,20 @@ export const settingsMessages = {
       "Deletion is pending. You can retry from the user's details or the Inactive tab.",
       "A exclusão está pendente. Você pode tentar novamente na ficha do usuário ou na aba Inativos.",
     ],
-  "El tenant seleccionado alcanzó su límite de usuarios activos.": [
-    "El tenant seleccionado alcanzó su límite de usuarios activos.",
-    "The selected tenant has reached its active user limit.",
-    "O tenant selecionado atingiu seu limite de usuários ativos.",
+  "El espacio de trabajo alcanzó su límite de usuarios activos.": [
+    "El espacio de trabajo alcanzó su límite de usuarios activos.",
+    "This workspace has reached its active user limit.",
+    "Este espaço de trabalho atingiu o limite de usuários ativos.",
   ],
   "La contraseña temporal debe tener entre 12 y 128 caracteres.": [
     "La contraseña temporal debe tener entre 12 y 128 caracteres.",
     "The temporary password must contain 12 to 128 characters.",
     "A senha temporária deve ter entre 12 e 128 caracteres.",
   ],
-  "Selecciona un tenant comercial activo y un rol.": [
-    "Selecciona un tenant comercial activo y un rol.",
-    "Select an active commercial tenant and a role.",
-    "Selecione um tenant comercial ativo e uma função.",
+  "Selecciona un espacio de trabajo activo y un rol.": [
+    "Selecciona un espacio de trabajo activo y un rol.",
+    "Choose an active workspace and a role.",
+    "Selecione um espaço de trabalho ativo e uma função.",
   ],
   "Para asignar una organización a este usuario, retira su rol de administrador en la pestaña Acceso de plataforma.":
     [
@@ -167,10 +169,10 @@ export const settingsMessages = {
     "Unable to save changes to the user.",
     "Não foi possível salvar as alterações do usuário.",
   ],
-  "Este listado muestra únicamente las personas asignadas a este tenant.": [
-    "Este listado muestra únicamente las personas asignadas a este tenant.",
-    "This list only shows people assigned to this tenant.",
-    "Esta lista mostra apenas as pessoas atribuídas a este tenant.",
+  "Aquí solo aparecen las personas asignadas a este espacio de trabajo.": [
+    "Aquí solo aparecen las personas asignadas a este espacio de trabajo.",
+    "This list only shows people assigned to this workspace.",
+    "Esta lista mostra apenas as pessoas atribuídas a este espaço de trabalho.",
   ],
   "No tienes permisos para modificar la marca de esta organización.": [
     "No tienes permisos para modificar la marca de esta organización.",
@@ -462,7 +464,22 @@ export const settingsMessages = {
     "Users in %{name}",
     "Usuários de %{name}",
   ],
-  "Tenant users": ["Usuarios del tenant", "Tenant users", "Usuários do tenant"],
+  "Workspace users": [
+    "Usuarios del espacio de trabajo",
+    "Workspace users",
+    "Usuários do espaço de trabalho",
+  ],
+  Administrator: ["Administrador", "Administrator", "Administrador"],
+  "Save profile changes": [
+    "Guardar cambios de la ficha",
+    "Save profile changes",
+    "Salvar alterações do perfil",
+  ],
+  "Search workspaces": [
+    "Buscar espacios de trabajo",
+    "Search workspaces",
+    "Buscar espaços de trabalho",
+  ],
   "Platform credentials": [
     "Credenciales de plataforma",
     "Platform credentials",
@@ -473,6 +490,7 @@ export const settingsMessages = {
     "Workspace credentials",
     "Credenciais do espaço",
   ],
+  Sección: ["Sección", "Section", "Seção"],
   Services: ["Servicios", "Services", "Serviços"],
   "Shared platform configuration. Only platform administrators can manage it.":
     [
@@ -547,9 +565,9 @@ export const settingsMessages = {
     "Carregando mapas e integrações…",
   ],
   "No hay tenants disponibles para Geoapify o integraciones de Studio.": [
-    "No hay tenants disponibles para Geoapify o integraciones de Studio.",
-    "No tenants are available for Geoapify or Studio integrations.",
-    "Não há tenants disponíveis para Geoapify ou integrações do Studio.",
+    "No hay espacios de trabajo disponibles para Geoapify o las integraciones de Studio.",
+    "No workspaces are available for Geoapify or Studio integrations.",
+    "Não há espaços de trabalho disponíveis para Geoapify ou integrações do Studio.",
   ],
   Tenant: ["Tenant", "Tenant", "Tenant"],
   "Tenant #%{id}": ["Tenant #%{id}", "Tenant #%{id}", "Tenant nº %{id}"],
@@ -594,14 +612,14 @@ export const settingsMessages = {
     "%{configured} com credenciais · %{pending} pendentes",
   ],
   "Aún no importaste integraciones en este tenant.": [
-    "Aún no importaste integraciones en este tenant.",
-    "You have not imported integrations into this tenant yet.",
-    "Você ainda não importou integrações para este tenant.",
+    "Aún no has importado integraciones en este espacio.",
+    "You haven’t imported integrations into this workspace yet.",
+    "Você ainda não importou integrações para este espaço.",
   ],
   "Modelo del tenant": [
-    "Modelo del tenant",
-    "Tenant model",
-    "Modelo do tenant",
+    "Modelo del espacio de trabajo",
+    "Workspace model",
+    "Modelo do espaço de trabalho",
   ],
   "Administrar integraciones": [
     "Administrar integraciones",
@@ -652,9 +670,9 @@ export const settingsMessages = {
     "%{count} pendentes",
   ],
   "Heredada de global": [
-    "Heredada de global",
-    "Inherited from global",
-    "Herdada da configuração global",
+    "Usa la configuración general",
+    "Uses the default settings",
+    "Usa a configuração geral",
   ],
   Configurada: ["Configurada", "Configured", "Configurada"],
   "No fue posible cargar la configuración.": [
@@ -699,9 +717,9 @@ export const settingsMessages = {
     "Buscar modelos de texto para o Ask AI",
   ],
   "Inherit enabled models from global": [
-    "Heredar modelos habilitados de global",
-    "Inherit enabled models from global",
-    "Herdar modelos habilitados da configuração global",
+    "Usar los modelos habilitados en la configuración general",
+    "Use models enabled in the default settings",
+    "Usar os modelos ativados nas configurações gerais",
   ],
   "Loading text model catalog…": [
     "Cargando catálogo de modelos de texto…",
@@ -820,9 +838,9 @@ export const settingsMessages = {
   Modelo: ["Modelo", "Model", "Modelo"],
   Acciones: ["Acciones", "Actions", "Ações"],
   "Hereda global": [
-    "Hereda global",
-    "Inherits global",
-    "Herda a configuração global",
+    "Usa la configuración general",
+    "Uses the default settings",
+    "Usa a configuração geral",
   ],
   Editar: ["Editar", "Edit", "Editar"],
   "Volver a heredar": [
@@ -831,9 +849,9 @@ export const settingsMessages = {
     "Voltar a herdar",
   ],
   "Sin overrides.": [
-    "Sin overrides.",
-    "No overrides.",
-    "Nenhuma configuração específica.",
+    "Se usa la configuración general.",
+    "The default settings apply.",
+    "As configurações gerais estão em uso.",
   ],
   "Selecciona una organización": [
     "Selecciona una organización",
@@ -893,9 +911,9 @@ export const settingsMessages = {
     "Escolha uma agência",
   ],
   "Hereda de global": [
-    "Hereda de global",
-    "Inherits from global",
-    "Herda da configuração global",
+    "Usa la configuración general",
+    "Uses the default settings",
+    "Usa a configuração geral",
   ],
   Cancelar: ["Cancelar", "Cancel", "Cancelar"],
   Confirmar: ["Confirmar", "Confirm", "Confirmar"],
@@ -927,9 +945,9 @@ export const settingsMessages = {
     "Padrão do servidor",
   ],
   "Busca o escribe provider/model": [
-    "Busca o escribe provider/model",
-    "Search or enter provider/model",
-    "Busque ou informe provider/model",
+    "Busca un modelo o escribe proveedor/modelo",
+    "Find a model or enter provider/model",
+    "Busque um modelo ou digite provedor/modelo",
   ],
   "Modelos compatibles con herramientas · precios estimados en USD por 1M tokens":
     [
@@ -1076,6 +1094,11 @@ export const settingsMessages = {
     "Selecione uma página para navegar.",
   ],
   Acceso: ["Acceso", "Access", "Acesso"],
+  "Verificación en dos pasos": [
+    "Verificación en dos pasos",
+    "Two-step verification",
+    "Verificação em duas etapas",
+  ],
   "Tenant #%{value}": [
     "Organización #%{value}",
     "Tenant #%{value}",

@@ -1048,9 +1048,11 @@ export type AgendaState = ReturnType<typeof useMyDayAgenda>;
 
 export function AgendaWidgetBody({
   agenda,
+  showRefresh,
   workspace,
 }: {
   agenda: AgendaState;
+  showRefresh?: boolean;
   workspace?: WorkspaceCalendar;
 }) {
   const visibleEvents = agenda.events.filter(
@@ -1059,6 +1061,7 @@ export function AgendaWidgetBody({
   return (
     <CalendarView
       agenda={agenda}
+      showRefresh={showRefresh}
       workspace={workspace}
       legacyDay={
         <ProviderAgendaBody
@@ -1131,7 +1134,6 @@ function ProviderAgendaBody({ agenda }: { agenda: AgendaState }) {
             type="button"
             variant="secondary"
             size="sm"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             title={t("Agregar tarea")}
             onClick={() =>
               document.getElementById("my-day-task")?.focus({
@@ -1140,18 +1142,17 @@ function ProviderAgendaBody({ agenda }: { agenda: AgendaState }) {
             }
           >
             <Plus aria-hidden="true" className="size-4 sm:hidden" />
-            <span className="sr-only sm:not-sr-only">{t("Agregar tarea")}</span>
+            <span>{t("Agregar tarea")}</span>
           </Button>
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             title={t("Sincronizar")}
             onClick={() => void refresh()}
           >
             <RefreshCw aria-hidden="true" className="size-3.5" />
-            <span className="sr-only sm:not-sr-only">{t("Sincronizar")}</span>
+            <span>{t("Sincronizar")}</span>
           </Button>
         </div>
       </div>
@@ -1633,9 +1634,34 @@ export function QuickTaskWidgetBody({
     }
   }
 
+  const connectCalendar =
+    !calendarProviders.length && !agenda.checkingCalendars ? (
+      <div className="space-y-3 text-sm leading-5 text-muted-foreground">
+        <p>
+          {t("Conecta un calendario para habilitar la creación de tareas.")}
+        </p>
+        <Button asChild variant="outline" className="min-h-11 text-foreground">
+          <a href="#/my-integrations?tab=connections">
+            {t("Connect a calendar")}
+          </a>
+        </Button>
+      </div>
+    ) : null;
+
+  // Preserve the draft and confirmation if access changes while editing.
+  if (
+    !calendarProviders.length &&
+    !title &&
+    !videoCall &&
+    !pendingTask &&
+    !creating
+  ) {
+    return connectCalendar ?? <Skeleton className="h-24 w-full" />;
+  }
+
   return (
     <>
-      <form className="space-y-4" onSubmit={prepareEvent}>
+      <form className="@container/task space-y-4" onSubmit={prepareEvent}>
         <p className="text-xs text-muted-foreground">
           {videoCall
             ? t("Fecha: %{date}", {
@@ -1643,54 +1669,56 @@ export function QuickTaskWidgetBody({
               })
             : `${t("Crear para hoy:")} ${formatDay(day, locale)}`}
         </p>
-        <div className="space-y-2">
-          <Label htmlFor="my-day-task">{t("Tarea")}</Label>
-          <Input
-            id="my-day-task"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder={t("Ej. Preparar propuesta")}
-            maxLength={2000}
-            required
-          />
-        </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
-          <div className="space-y-2">
-            <Label htmlFor="my-day-time">{t("Hora")}</Label>
+        <div className="grid gap-4 @min-[36rem]/task:grid-cols-[minmax(0,1fr)_minmax(18rem,0.8fr)]">
+          <div className="min-w-0 space-y-2">
+            <Label htmlFor="my-day-task">{t("Tarea")}</Label>
             <Input
-              id="my-day-time"
-              type="time"
-              value={time}
-              onChange={(event) => setTime(event.target.value)}
+              id="my-day-task"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder={t("Ej. Preparar propuesta")}
+              maxLength={2000}
               required
             />
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="my-day-duration">{t("Duración (min)")}</Label>
-            <Input
-              id="my-day-duration"
-              type="number"
-              min="5"
-              step="5"
-              value={duration}
-              onChange={(event) => setDuration(event.target.value)}
-              required
-            />
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="my-day-time">{t("Hora")}</Label>
+              <Input
+                id="my-day-time"
+                type="time"
+                value={time}
+                onChange={(event) => setTime(event.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="my-day-duration">{t("Duración (min)")}</Label>
+              <Input
+                id="my-day-duration"
+                type="number"
+                min="5"
+                step="5"
+                value={duration}
+                onChange={(event) => setDuration(event.target.value)}
+                required
+              />
+            </div>
           </div>
         </div>
-        <div className="space-y-2 rounded-lg border border-border/60 p-3">
-          <label className="flex items-center gap-2 text-sm font-medium">
+        <div className="space-y-2 rounded-lg border border-border/60 px-3 py-1">
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
             <input
               type="checkbox"
               checked={videoCall}
               onChange={(event) => setVideoCall(event.target.checked)}
               aria-label={t("Crear una videollamada")}
-              className="size-4 accent-primary"
+              className="size-5 accent-primary"
             />
             {t("Crear una videollamada")}
           </label>
           {videoCall ? (
-            <div className="space-y-2">
+            <div className="space-y-2 pb-2">
               <Label htmlFor="my-day-call-platform">
                 {t("Proveedor de videollamada")}
               </Label>
@@ -1787,18 +1815,14 @@ export function QuickTaskWidgetBody({
           ) : null}
         </div>
         <Button
-          className="w-full"
+          className="w-full @min-[36rem]/task:ml-auto @min-[36rem]/task:flex @min-[36rem]/task:w-auto @min-[36rem]/task:min-w-40"
           type="submit"
           disabled={creating || calendarProviders.length === 0}
         >
           {creating ? <LoaderCircle className="animate-spin" /> : null}
           {t("Crear tarea")}
         </Button>
-        {calendarProviders.length === 0 ? (
-          <p className="text-xs leading-5 text-muted-foreground">
-            {t("Conecta un calendario para habilitar la creación de tareas.")}
-          </p>
-        ) : null}
+        {connectCalendar}
       </form>
       <Dialog
         open={pendingTask !== null}

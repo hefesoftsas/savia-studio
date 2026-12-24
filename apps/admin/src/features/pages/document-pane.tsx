@@ -372,10 +372,9 @@ export function DocumentPane({
               disabled={uploading || status !== "saved"}
               onClick={() => setPanel("share")}
               aria-label={t("Share")}
-              className="max-sm:size-11 max-sm:p-0 max-sm:has-[>svg]:px-0"
             >
               <Users size={14} aria-hidden />
-              <span className="sr-only sm:not-sr-only">{t("Share")}</span>
+              <span>{t("Share")}</span>
             </Button>
           )}
           <DropdownMenu>

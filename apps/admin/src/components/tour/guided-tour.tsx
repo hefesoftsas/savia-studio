@@ -11,6 +11,7 @@ const messages = {
     "Aguarde o carregamento e abra o guia novamente.",
   ],
   tour: ["Guía rápida", "Quick tour", "Guia rápido"],
+  guide: ["Guía", "Guide", "Guia"],
   close: ["Cerrar guía", "Close tour", "Fechar guia"],
   next: ["Siguiente", "Next", "Avançar"],
   back: ["Atrás", "Back", "Voltar"],
@@ -221,7 +222,11 @@ export function GuidedTour({
         onClick={(e) => start(e.currentTarget)}
       >
         <CircleHelp aria-hidden />
-        {!compact && t("tour")}
+        {compact ? (
+          <span className="workspace-guide-label">{t("guide")}</span>
+        ) : (
+          t("tour")
+        )}
       </Button>
       {step && (
         <dialog

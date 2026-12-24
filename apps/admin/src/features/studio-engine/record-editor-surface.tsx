@@ -1,6 +1,7 @@
 import { useLoadingDelay } from "@/components/admin/use-loading-delay";
 import { Suspense, type ReactNode } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
+import { shellUiMessages } from "@/i18n/locales/shell-ui";
 import { ScreenListSkeleton } from "@/components/admin/page-skeletons";
 import { Button } from "@/components/ui/button";
 import {
@@ -57,6 +58,7 @@ export function Modal({
   dialogClassName?: string;
 }) {
   const t = useMessages(studioWorkspaceMessages);
+  const ui = useMessages(shellUiMessages);
 
   if (page)
     return (
@@ -100,6 +102,17 @@ export function Modal({
         }
         header={({ DrawerHeader, DrawerTitle, DrawerDescription }) => (
           <DrawerHeader>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="studio-drawer-close"
+              aria-label={ui("Close")}
+              disabled={saving}
+              onClick={onClose}
+            >
+              <X aria-hidden="true" size={18} />
+            </Button>
             <DrawerTitle>{title}</DrawerTitle>
             <DrawerDescription>{copy}</DrawerDescription>
           </DrawerHeader>

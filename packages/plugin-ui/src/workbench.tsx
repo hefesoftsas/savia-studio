@@ -1,7 +1,7 @@
 import { HostedRecordEditor } from "./hosted-record-editor";
 import { usePluginLocale } from "@savia/studio-shared/plugin-locale-react";
 import { useWorkbenchMessages } from "./localization";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PluginApi } from "@savia/studio-shared/plugin-api";
 import {
   csv,
@@ -12,6 +12,8 @@ import {
   type WorkRecord,
 } from "./data";
 import { RecordEditor } from "./editor";
+import { usePhoneLayout } from "./phone-layout";
+import { minimumTableWidth, useWorkbenchWidth } from "./workbench-layout";
 import type { WorkbenchConfig } from "./types";
 import "./workbench.css";
 
@@ -41,6 +43,12 @@ function WorkbenchList({
 }) {
   const locale = usePluginLocale();
   const t = useWorkbenchMessages(config.messages);
+  const phone = usePhoneLayout();
+  const workbench = useRef<HTMLElement>(null);
+  const width = useWorkbenchWidth(workbench);
+  const cards =
+    phone ||
+    (width !== null && width < minimumTableWidth(config.columns.length));
 
   const [records, setRecords] = useState<WorkRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,6 +65,8 @@ function WorkbenchList({
   );
   const [asOf, setAsOf] = useState(() => today(config.ui?.timeZone));
   const opener = useRef<HTMLButtonElement | null>(null);
+  const phoneList = useRef<HTMLUListElement>(null);
+  const focusNewPage = useRef(false);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -115,9 +125,74 @@ function WorkbenchList({
     );
   }, [records, query, filter, stage, asOf, config]);
   const pages = Math.max(1, Math.ceil(filtered.length / 20));
+  function goToPage(target: number) {
+    focusNewPage.current = cards;
+    setPage(target);
+  }
   const currentPage = Math.min(page, pages);
+  useLayoutEffect(() => {
+    if (!focusNewPage.current) return;
+    focusNewPage.current = false;
+    phoneList.current?.focus({ preventScroll: true });
+    phoneList.current?.scrollIntoView?.({ block: "start" });
+  }, [currentPage]);
   const visible = filtered.slice((currentPage - 1) * 20, currentPage * 20);
   const metrics = config.metrics(records, asOf);
+  const metricSummary = (
+    <dl
+      className="iw-metrics"
+      aria-label={t("Resumen de la colección")}
+      aria-busy={loading}
+    >
+      {metrics.map((metric) => (
+        <div key={metric.label}>
+          <dt>{metric.label}</dt>
+          <dd>
+            {loading || error ? "—" : metric.value}
+            <small>{metric.detail}</small>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+  const stageFilter = (
+    <label className="iw-stage-filter">
+      <span className={phone ? undefined : "iw-sr-only"}>
+        {t("Filtrar por etapa")}
+      </span>
+      <select
+        value={stage}
+        onChange={(event) => {
+          setStage(event.target.value);
+          setPage(1);
+        }}
+      >
+        <option value="">{t("Todas las etapas")}</option>
+        {config.stages.map((item) => (
+          <option key={item.value} value={item.value}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const listActions = (
+    <>
+      <button
+        aria-label={t("Actualizar lista")}
+        disabled={loading || !!editor}
+        onClick={() => setRevision((value) => value + 1)}
+      >
+        {t("Actualizar")}
+      </button>
+      <button
+        disabled={loading || !!error || !filtered.length}
+        onClick={exportCsv}
+      >
+        {t("Exportar CSV")}
+      </button>
+    </>
+  );
   function close() {
     setEditor(null);
     requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
@@ -162,12 +237,17 @@ function WorkbenchList({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return (
-    <section className="iw-workbench" aria-label={config.title}>
+    <section
+      ref={workbench}
+      className="iw-workbench"
+      data-density={width !== null && width < 1100 ? "compact" : "wide"}
+      aria-label={config.title}
+    >
       <header className="iw-heading">
         <div>
-          <p className="iw-context">
-            {t(config.ui?.contextLabel ?? "Collection / Daily operations")}{" "}
-          </p>
+          {config.ui?.contextLabel && (
+            <p className="iw-context">{t(config.ui.contextLabel)}</p>
+          )}
           <h1>{config.title}</h1>
           <p>{config.description}</p>
         </div>
@@ -200,47 +280,44 @@ function WorkbenchList({
           </button>
         </div>
       )}
-      <dl
-        className="iw-metrics"
-        aria-label={t("Resumen de la colección")}
-        aria-busy={loading}
-      >
-        {metrics.map((metric) => (
-          <div key={metric.label}>
-            <dt>{metric.label}</dt>
-            <dd>
-              {loading || error ? "—" : metric.value}
-              <small>{metric.detail}</small>
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {phone && metrics.length > 0 ? (
+        <details className="iw-phone-summary">
+          <summary>{t("Resumen de la colección")}</summary>
+          {metricSummary}
+        </details>
+      ) : (
+        metricSummary
+      )}
       <div className="iw-layout">
         <div className="iw-list">
-          <nav className="iw-filters" aria-label={t("Prioridad")}>
-            {config.filters.map((item) => (
-              <button
-                key={item.value}
-                aria-pressed={filter === item.value}
-                onClick={() => {
-                  setFilter(item.value);
-                  setPage(1);
-                }}
-              >
-                {item.label}
-                <span>
-                  {loading || error
-                    ? "—"
-                    : records.filter((record) =>
-                        config.matches(record, item.value, asOf),
-                      ).length}
-                </span>
-              </button>
-            ))}
-          </nav>
+          {!phone && (
+            <nav className="iw-filters" aria-label={t("Prioridad")}>
+              {config.filters.map((item) => (
+                <button
+                  key={item.value}
+                  aria-pressed={filter === item.value}
+                  onClick={() => {
+                    setFilter(item.value);
+                    setPage(1);
+                  }}
+                >
+                  {item.label}
+                  <span>
+                    {loading || error
+                      ? "—"
+                      : records.filter((record) =>
+                          config.matches(record, item.value, asOf),
+                        ).length}
+                  </span>
+                </button>
+              ))}
+            </nav>
+          )}
           <div className="iw-toolbar">
             <label className="iw-search">
-              <span className="iw-sr-only">{t("Buscar registros")} </span>
+              <span className={phone ? undefined : "iw-sr-only"}>
+                {t("Buscar registros")}{" "}
+              </span>
               <input
                 type="search"
                 placeholder={t(
@@ -253,37 +330,52 @@ function WorkbenchList({
                 }}
               />
             </label>
-            <label>
-              <span className="iw-sr-only">{t("Filtrar por etapa")} </span>
-              <select
-                value={stage}
-                onChange={(event) => {
-                  setStage(event.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="">{t("Todas las etapas")} </option>
-                {config.stages.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              aria-label={t("Actualizar lista")}
-              disabled={loading || !!editor}
-              onClick={() => setRevision((value) => value + 1)}
-            >
-              {t("Actualizar")}{" "}
-            </button>
-            <button
-              disabled={loading || !!error || !filtered.length}
-              onClick={exportCsv}
-            >
-              {t("Exportar CSV")}{" "}
-            </button>
+            {!phone && (
+              <>
+                {stageFilter}
+                {listActions}
+              </>
+            )}
           </div>
+          {phone && (
+            <div className="iw-phone-list-options">
+              {(config.filters.length > 1 || config.stages.length > 0) && (
+                <details>
+                  <summary>
+                    {t("Filtros")}
+                    {(filter !== "all" || stage) && (
+                      <span className="iw-filter-active">{t("Activos")}</span>
+                    )}
+                  </summary>
+                  <div className="iw-phone-filter-fields">
+                    {config.filters.length > 1 && (
+                      <label>
+                        <span>{t("Mostrar")}</span>
+                        <select
+                          value={filter}
+                          onChange={(event) => {
+                            setFilter(event.target.value);
+                            setPage(1);
+                          }}
+                        >
+                          {config.filters.map((item) => (
+                            <option key={item.value} value={item.value}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {config.stages.length > 0 && stageFilter}
+                  </div>
+                </details>
+              )}
+              <details>
+                <summary>{t("Opciones")}</summary>
+                <div className="iw-phone-list-actions">{listActions}</div>
+              </details>
+            </div>
+          )}
           {loading && !records.length ? (
             <div className="iw-loading" role="status">
               <p>{t("Cargando registros…")} </p>
@@ -325,6 +417,50 @@ function WorkbenchList({
                       </button>
                     )}
                   </div>
+                ) : cards ? (
+                  <ul
+                    ref={phoneList}
+                    tabIndex={-1}
+                    className={
+                      phone
+                        ? "iw-record-cards"
+                        : "iw-record-cards iw-adaptive-cards"
+                    }
+                    aria-label={t("Lista de registros")}
+                  >
+                    {visible.map((record) => (
+                      <li key={record.id}>
+                        {config.columns[0] && (
+                          <div className="iw-record-title">
+                            {config.columns[0].render(record, asOf)}
+                          </div>
+                        )}
+                        {config.columns.length > 1 && (
+                          <dl>
+                            {config.columns.slice(1).map((column) => (
+                              <div key={column.key}>
+                                <dt>{column.label}</dt>
+                                <dd>{column.render(record, asOf)}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        )}
+                        <button
+                          aria-label={t("Gestionar %{name}", {
+                            name: text(record.name),
+                          })}
+                          disabled={!!editor}
+                          onClick={(event) => {
+                            opener.current = event.currentTarget;
+                            setNotice("");
+                            void openEditor(record);
+                          }}
+                        >
+                          {t("Gestionar")}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 ) : (
                   <div
                     className="iw-table-scroll"
@@ -404,7 +540,7 @@ function WorkbenchList({
                     <button
                       aria-label={t("Página anterior")}
                       disabled={currentPage <= 1}
-                      onClick={() => setPage(currentPage - 1)}
+                      onClick={() => goToPage(currentPage - 1)}
                     >
                       {t("Anterior")}{" "}
                     </button>
@@ -414,7 +550,7 @@ function WorkbenchList({
                     <button
                       aria-label={t("Página siguiente")}
                       disabled={currentPage >= pages}
-                      onClick={() => setPage(currentPage + 1)}
+                      onClick={() => goToPage(currentPage + 1)}
                     >
                       {t("Siguiente")}{" "}
                     </button>
