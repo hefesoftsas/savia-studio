@@ -286,37 +286,63 @@ and retried. Savia keeps the selected provider.
 
 ### Edit visually in Studio
 
-1. Open a draft or an unapplied proposal. Choose **Visual** or **Select element**
-   in Preview. The marked copy is for selection. Clicking a marked button
-   selects its label. Use the **Selected element** list to navigate by keyboard.
-2. Change **Visible text** to edit one or more labels directly. This uses no
-   inference. The inspector shows the owning file and line, the old and new
-   text and the size of the combined diff. **Discard edit** returns to the
-   source that was open when you entered visual editing, including any earlier
-   proposal. Wait for **Saved** before closing the browser.
-3. For a behavior change, select a marked element and choose **Ask Runner**.
-   Studio selects Companion Runner and opens the composer with the file and
-   location. Describe the behavior and send the request. The selection adds
-   only the tag, source line and optional property to the regular module
-   context. For example, selecting the Tasks heading focuses `config.title`
-   in the Tasks entry file. The shared Workbench stays unchanged.
-4. Choose **Try changes** to compile the clean proposal and run its checks.
-   In the interactive preview, buttons work normally. Review the changed
-   files in Chat or download the pending patch with **Download diff**.
-   The [local comparison tool](#compare-drafts-locally) can replay that
-   patch against an export of the same base draft.
-5. Choose **Apply changes** or **Apply to draft** on narrow screens once
-   checks pass. The accepted change becomes a private source revision.
-   Reopening a pending proposal requires a fresh test. You can repeat the
-   entire workflow without publishing or activating the plugin.
+Open a private project or an unapplied proposal. **Import private copy** in the
+project list takes a Studio project JSON file, assigns a fresh plugin identifier
+and starts an independent history at version 1. It leaves the previous project,
+its conversation and its release untouched. Files uploaded through this action
+should contain only source and synthetic preview data you want in the draft.
 
-The selector supports static JSX headings, paragraphs, spans, labels and
-buttons. It also resolves an unambiguous Workbench configuration with literal
-`title`, `description` and `createLabel` values in retained source. It considers
-up to 80 locations, 500 characters per edit and 256 Ki UTF-16 code units
-per module. Computed values, repeated elements and ambiguous bindings
-stay in code. Use **Ask Runner** or edit the source for those changes.
-The temporary selection attributes never enter the draft or release.
+1. Choose **Visual** or **Select element**. Click an outlined element in the
+   inspection frame or pick it by keyboard in **Selected element**. The
+   inspector links to the source location and, when different, the renderer.
+2. Edit **Visible text** and expand **Style and size**. Change foreground or
+   background colors, text size, corners, margins, padding, width or height.
+   Dimensions are in CSS pixels. An empty field keeps the source value.
+   **Reset style** clears pending style changes for that element. Studio
+   applies validated source edits locally and shows the cumulative diff size.
+3. In **Order and content**, drag a label within its sibling group, use **Move
+   up** or **Move down**, duplicate it or delete it. Dropping inside the
+   inspection frame asks for confirmation in Studio. Studio recompiles after
+   each layout change to refresh the source positions. **Discard edit**
+   returns to the start of this session, including an earlier proposal.
+4. To change behavior, select an element and choose **Ask Runner**. Review
+   the source location, describe the change and send it. The selection adds
+   its tag, line and optional property to the normal module context. Selecting
+   a Workbench table focuses the plugin configuration that owns its columns.
+   Visual styles change the draft's retained renderer, leaving the shared
+   package and other plugins unchanged.
+5. Choose **Try changes**. The interactive preview uses the clean source.
+   **Responsive** fits the available pane. **Desktop** (1280 px), **Tablet**
+   (768 px) and **Mobile** (390 px) use real layout widths for media queries.
+   A narrow pane scales the outside of the frame. Switching device in a clean
+   preview runs the checks again at the selected width.
+6. Review the proposed files in Chat or choose **Download diff**. The
+   [local comparison tool](#compare-drafts-locally) can replay a patch
+   against the same base. Once checks pass, **Apply changes** or **Apply to
+   draft** creates a private source revision. Wait for **Saved** before
+   closing the browser. Reopening a proposal requires a fresh test.
+
+The inspector considers up to 80 locations, 500 characters per text edit
+and 256 Ki UTF-16 code units per module. It supports static JSX labels and
+unambiguous Workbench bindings for `title`, `description` and `createLabel`.
+A container can expose styles while keeping dynamic content read-only.
+Reordering works for contiguous sibling labels and static blocks. Select
+a parent to move a section and its nested labels as a unit.
+Elements with handlers, identifiers, repeated rendering or ambiguous bindings
+may require direct source edits or **Ask Runner**. Temporary selection
+attributes stay in the inspection frame.
+
+#### Try a private Tasks example
+
+Run `pnpm plugin:diff --demo` locally. Choose **Import private copy** and
+open the printed `tasks-starter.json`. This local copy uses the example's
+retained source, four fictional records and stable test IDs in its private
+Workbench. Select the table and ask Runner to add an **Urgent** filter with
+the value `urgent` for names starting with `Urgente`. Keep the **All** filter
+with value `all`. After applying the proposal, request a check that counts
+four rows in `tasks-table`, clicks `filter-urgent`, counts two rows, clicks
+`filter-all` and counts four again. Compare the result to version 1 and
+restore the original draft. This workflow requires no publication or activation.
 
 ### Run automatic browser checks
 
@@ -365,9 +391,17 @@ different plugin.
 - `fill` takes a `value` for an editable text, search, email, telephone, URL
   or number input, or a textarea. `expectText` compares all visible text
   with `text` after trimming and normalizing whitespace.
+- `expectRowCount` takes a table's test ID and a `count`. It counts visible
+  direct body rows, excluding headers, footers, nested tables and hidden rows.
 - A plan allows up to eight checks, eight steps per check and 32 steps in
   total. Use short synthetic values of up to 160 characters. Checks cannot
   supply code, URLs to visit or arbitrary selectors.
+- After a successful preview, expand **Checks** and choose **Generate checks
+  with Runner**. Review the request before sending. The interactive frame
+  reports up to 100 unique visible test IDs and tag names. Add stable
+  `data-testid` attributes if the controls or results are missing. Each new
+  check must exercise a control and verify a result. Studio appends the checks
+  to `preview.json`, preserving existing checks, fixtures and source.
 - Expand **Checks** to see progress or the first failing step. Use **Run checks
   again** after a change. **Fix with Runner** prepares a request with a bounded
   diagnostic referencing the failed check and step. Review it and send it
@@ -400,6 +434,14 @@ Select a version and a changed text file to compare it with the current
 draft. Image changes appear by filename. **Try version** runs the exact
 saved source and fixtures in a fresh sandbox. Unfinished code can be restored
 even if it fails to compile. Use **Back to history** on narrow screens.
+
+**Compare previews** opens two isolated renderings. The selected version
+is on the left and the working draft is on the right. In **Compare with**,
+choose another revision to compare two historical snapshots. Set a common
+device width or use **View code changes** for the diff of those exact files.
+Each side has independent fixtures. If one fails to compile, the other
+preview and source comparison remain available. Closing the comparison
+leaves the draft, proposal and test results untouched.
 
 When versions differ, **Export comparison** offers the selected version as
 a base project and a cumulative diff from that base to the current draft.

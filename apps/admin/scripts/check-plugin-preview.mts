@@ -34,7 +34,11 @@ type TestWindow = typeof window & { previewEvents: PreviewEvent[] };
 
 const bundles = await buildPluginIdeBundles();
 const base = createPluginProject();
-async function documentFor(files: IdeFiles, runChecks = false, visual = false) {
+async function documentFor(
+  files: IdeFiles,
+  runChecks = false,
+  visual?: ReturnType<typeof analyzeVisualSource>["targets"],
+) {
   const { entryJs, fixtures, store } = await compileAuthoringProject(
     files,
     bundles,
@@ -49,7 +53,7 @@ async function documentFor(files: IdeFiles, runChecks = false, visual = false) {
     undefined,
     runChecks ? { runChecks: true } : undefined,
   );
-  return { session, html: visual ? withVisualInspector(html) : html };
+  return { session, html: visual ? withVisualInspector(html, visual) : html };
 }
 
 const browser = await pluginCheckBrowser.launch();
@@ -406,15 +410,15 @@ try {
   );
   assert.ok(!crashEvents.some((event) => event.data.kind === "ready"));
 
-  // A component rendered twice produces duplicate markers. The inspector
-  // must exclude that marker and suppress the underlying click.
+  // Direct repeated components are excluded statically. A second reference
+  // through an alias also exercises the runtime duplicate-marker defense.
   const repeated: IdeFiles = {
     ...base,
     "entry.tsx":
-      "function Repeated() { return <button>Repeated</button>; }\n" +
+      "function Repeated() { return <button>Repeated</button>; }\nconst Alias = Repeated;\n" +
       base["entry.tsx"].replace(
         "</section>",
-        "<Repeated /><Repeated /></section>",
+        "<Repeated /><Alias /></section>",
       ),
   };
   const analysis = bindVisualAnalysis(repeated, analyzeVisualSource(repeated));
@@ -427,7 +431,10 @@ try {
     [add.id]: "Increment",
   });
   assert.ok(changed["entry.tsx"].includes('{"Increment"}'));
-  await mount("visual", await documentFor(analysis.files, false, true));
+  await mount(
+    "visual",
+    await documentFor(analysis.files, false, analysis.targets),
+  );
   await waitForKind("visual", "ready");
   const visual = page.frameLocator("#visual");
   const duplicateButtons = visual.getByRole("button", { name: "Repeated" });

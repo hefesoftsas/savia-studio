@@ -100,12 +100,14 @@ export function PluginVerification({
   locked,
   onRun,
   onRepair,
+  onGenerate,
   onOpenTests,
 }: {
   preview: PreviewHealth;
   locked: boolean;
   onRun(): void;
   onRepair?: () => void;
+  onGenerate?: (() => void) | null;
   onOpenTests?: () => void;
 }) {
   const t = useMessages(visualMessages);
@@ -179,18 +181,30 @@ export function PluginVerification({
           <p>
             {problem.action === "expectText"
               ? t("expectText", { id: problem.testId, text: problem.text })
-              : t(problem.action === "click" ? "clickTarget" : "fillTarget", {
-                  id: problem.testId,
-                })}
+              : problem.action === "expectRowCount"
+                ? t("expectRowCount", {
+                    id: problem.testId,
+                    count: problem.count,
+                  })
+                : t(problem.action === "click" ? "clickTarget" : "fillTarget", {
+                    id: problem.testId,
+                  })}
           </p>
         )}
         {ok && !checks && <p>{t("renderOnly")}</p>}
+        {ok && onGenerate === null && <p>{t("noTestTargets")}</p>}
         {checks?.timedOut && <p>{t("checkTimeout")}</p>}
         <div className="plugin-visual-actions">
           <button type="button" disabled={locked} onClick={onRun}>
             <RotateCcw />
             {t("checkRerun")}
           </button>
+          {ok && onGenerate && (
+            <button type="button" disabled={locked} onClick={onGenerate}>
+              <Bot />
+              {t("generateTests")}
+            </button>
+          )}
           {failed && onRepair && (
             <button type="button" disabled={locked} onClick={onRepair}>
               <Bot />

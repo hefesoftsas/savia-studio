@@ -7,7 +7,9 @@ import { pluginRunnerEditPathSchema } from "@savia/studio-shared/plugin-authorin
 import type { IdeFiles } from "./plugin-ide-project";
 import type {
   VisualAnalysis,
+  VisualLocation,
   VisualRange,
+  VisualStyle,
   VisualTarget,
 } from "./plugin-visual-source-types";
 
@@ -16,6 +18,7 @@ const maxText = 500;
 const maxModuleLength = 256 * 1024;
 const workbenchFile = "packages/plugin-ui/src/workbench.tsx";
 const visualAttribute = "data-savia-visual";
+const copyAttribute = "data-savia-visual-copy";
 const tags = new Set([
   "h1",
   "h2",
@@ -27,6 +30,20 @@ const tags = new Set([
   "span",
   "button",
   "label",
+  "div",
+  "section",
+  "header",
+  "main",
+  "article",
+  "nav",
+  "footer",
+  "aside",
+  "table",
+  "ul",
+  "ol",
+  "li",
+  "strong",
+  "small",
 ]);
 
 type Insertion = { at: number; value: string };
@@ -39,7 +56,9 @@ type Candidate = {
   tag: string;
   text: string;
   property?: string;
-  range: VisualRange;
+  range?: VisualRange;
+  line?: number;
+  binding?: { start: number; end: number };
 };
 
 function parse(path: string, text: string): ts.SourceFile | undefined {
@@ -82,7 +101,7 @@ function safeElement(element: ts.JsxElement, source: ts.SourceFile): boolean {
   );
 }
 
-function inRepeatedExpression(node: ts.Node) {
+function inLoop(node: ts.Node) {
   for (let parent = node.parent; parent; parent = parent.parent) {
     if (
       ts.isForStatement(parent) ||
@@ -93,7 +112,7 @@ function inRepeatedExpression(node: ts.Node) {
     if (
       ts.isCallExpression(parent) &&
       ts.isPropertyAccessExpression(parent.expression) &&
-      ["map", "flatMap", "reduce", "filter"].includes(
+      ["map", "flatMap", "reduce", "reduceRight", "filter", "forEach"].includes(
         parent.expression.name.text,
       )
     )
@@ -102,18 +121,158 @@ function inRepeatedExpression(node: ts.Node) {
   return false;
 }
 
-function literalCandidate(
-  file: string,
-  source: ts.SourceFile,
+// A component used in multiple JSX positions, or inside a loop, cannot be
+// treated as a single editable instance. Names are deliberately conservative.
+const repeatedComponents = new WeakMap<ts.SourceFile, Set<string>>();
+function inRepeatedExpression(node: ts.Node) {
+  if (inLoop(node)) return true;
+  const source = node.getSourceFile();
+  let repeated = repeatedComponents.get(source);
+  if (!repeated) {
+    repeated = new Set<string>();
+    const usages = new Map<string, number>();
+    for (const item of visit(
+      source,
+      (item) =>
+        ts.isJsxOpeningElement(item) || ts.isJsxSelfClosingElement(item),
+    ) as (ts.JsxOpeningElement | ts.JsxSelfClosingElement)[]) {
+      const name = item.tagName.getText(source);
+      const count = (usages.get(name) ?? 0) + 1;
+      usages.set(name, count);
+      if (count > 1 || inLoop(item)) repeated.add(name);
+    }
+    repeatedComponents.set(source, repeated);
+  }
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (
+      ts.isFunctionDeclaration(parent) &&
+      parent.name &&
+      repeated.has(parent.name.text)
+    )
+      return true;
+    if (
+      (ts.isArrowFunction(parent) || ts.isFunctionExpression(parent)) &&
+      ts.isVariableDeclaration(parent.parent) &&
+      ts.isIdentifier(parent.parent.name) &&
+      repeated.has(parent.parent.name.text)
+    )
+      return true;
+  }
+  return false;
+}
+
+const styleKeys = new Set([
+  "color",
+  "backgroundColor",
+  "fontSize",
+  "margin",
+  "padding",
+  "borderRadius",
+  "width",
+  "height",
+]);
+
+function attributeName(attribute: ts.JsxAttribute, source: ts.SourceFile) {
+  return attribute.name.getText(source);
+}
+
+function styleLocation(
   element: ts.JsxElement,
-): Candidate | undefined {
+  source: ts.SourceFile,
+):
+  | { location: NonNullable<VisualLocation["style"]>; style: VisualStyle }
+  | undefined {
+  const opening = element.openingElement;
+  const attrs = opening.attributes.properties;
+  if (attrs.some(ts.isJsxSpreadAttribute)) return;
+  const styles = attrs.filter(
+    (attr): attr is ts.JsxAttribute =>
+      ts.isJsxAttribute(attr) && attributeName(attr, source) === "style",
+  );
+  if (styles.length > 1) return;
+  if (!styles.length)
+    return {
+      location: {
+        kind: "insert",
+        start: opening.tagName.end,
+        end: opening.tagName.end,
+      },
+      style: {},
+    };
+  const init = styles[0].initializer;
   if (
-    !safeElement(element, source) ||
-    inRepeatedExpression(element) ||
-    element.children.length !== 1
+    !init ||
+    !ts.isJsxExpression(init) ||
+    !init.expression ||
+    !ts.isObjectLiteralExpression(init.expression)
   )
     return;
-  const child = element.children[0];
+  const object = init.expression;
+  const properties: Record<string, { start: number; end: number }> = {};
+  const style: VisualStyle = {};
+  let wrap = false;
+  const seen = new Set<string>();
+  for (const prop of object.properties) {
+    if (ts.isSpreadAssignment(prop)) {
+      wrap = true;
+      for (const key of Object.keys(style))
+        delete (style as Record<string, unknown>)[key];
+      continue;
+    }
+    if (
+      !ts.isPropertyAssignment(prop) ||
+      !(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))
+    ) {
+      wrap = true;
+      for (const key of Object.keys(style))
+        delete (style as Record<string, unknown>)[key];
+      continue;
+    }
+    const name = prop.name.text;
+    if (seen.has(name)) wrap = true;
+    seen.add(name);
+    if (!styleKeys.has(name)) continue;
+    delete (style as Record<string, unknown>)[name];
+    properties[name] = {
+      start: prop.initializer.getStart(source),
+      end: prop.initializer.end,
+    };
+    const value = prop.initializer;
+    if (
+      (name === "color" || name === "backgroundColor") &&
+      ts.isStringLiteral(value) &&
+      /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(value.text)
+    )
+      (style as Record<string, string>)[name] = value.text;
+    else if (
+      name !== "color" &&
+      name !== "backgroundColor" &&
+      ts.isNumericLiteral(value)
+    )
+      (style as Record<string, number>)[name] = Number(value.text);
+  }
+  return {
+    location: {
+      kind: "object",
+      start: object.getStart(source),
+      end: object.end,
+      properties,
+      wrap,
+      appendAt: object.properties.length
+        ? object.properties[object.properties.length - 1].end
+        : object.getStart(source) + 1,
+    },
+    style,
+  };
+}
+
+function simpleText(
+  element: ts.JsxElement,
+  source: ts.SourceFile,
+): { text: string; range: VisualRange } | undefined {
+  const children = element.children;
+  if (children.length !== 1) return;
+  const child = children[0];
   let text: string;
   let start: number;
   let end: number;
@@ -132,7 +291,107 @@ function literalCandidate(
     start = child.getStart(source);
     end = child.end;
   } else return;
-  if (!text || text.length > maxText) return;
+  if (text.length > maxText) return;
+  return { text, range: { start, end, kind: "jsx" } };
+}
+
+function passiveAttributes(element: ts.JsxElement, source: ts.SourceFile) {
+  // A duplicate must never carry an identity, a test selector or an event handler.
+  return element.openingElement.attributes.properties.every((attr) => {
+    if (!ts.isJsxAttribute(attr)) return false;
+    const name = attributeName(attr, source);
+    if (name === "style") {
+      if (
+        !styleLocation(element, source) ||
+        !attr.initializer ||
+        !ts.isJsxExpression(attr.initializer) ||
+        !attr.initializer.expression ||
+        !ts.isObjectLiteralExpression(attr.initializer.expression)
+      )
+        return false;
+      return attr.initializer.expression.properties.every(
+        (prop) =>
+          ts.isPropertyAssignment(prop) &&
+          (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) &&
+          (ts.isStringLiteral(prop.initializer) ||
+            ts.isNumericLiteral(prop.initializer)),
+      );
+    }
+    return (
+      (name === "className" || name === copyAttribute) &&
+      !!attr.initializer &&
+      ts.isStringLiteral(attr.initializer)
+    );
+  });
+}
+
+// A direct child can be removed or duplicated without turning a return
+// expression or conditional branch into adjacent, invalid JSX roots.
+function structuralElement({
+  element,
+  renderSource: source,
+  binding,
+  range,
+  tag,
+}: Candidate) {
+  const parent = element.parent;
+  if (!(
+    ts.isJsxFragment(parent) ||
+    (ts.isJsxElement(parent) &&
+      tags.has(parent.openingElement.tagName.getText(source)))
+  ))
+    return false;
+  if (inRepeatedExpression(element) || !passiveAttributes(element, source))
+    return false;
+  if (binding || range) return true;
+  if (
+    ![
+      "article",
+      "div",
+      "section",
+      "header",
+      "footer",
+      "aside",
+      "ul",
+      "ol",
+      "li",
+    ].includes(tag)
+  )
+    return false;
+  // Entire static blocks are movable too. Stay conservative around live
+  // data, custom components, dynamic props, controls and expression branches.
+  const passive = (child: ts.JsxChild): boolean => {
+    if (ts.isJsxText(child)) return true;
+    if (ts.isJsxExpression(child))
+      return (
+        !!child.expression &&
+        (ts.isStringLiteral(child.expression) ||
+          ts.isNumericLiteral(child.expression))
+      );
+    if (
+      !ts.isJsxElement(child) ||
+      !safeElement(child, source) ||
+      !passiveAttributes(child, source)
+    )
+      return false;
+    if (
+      ["table", "button", "label"].includes(
+        child.openingElement.tagName.getText(source),
+      )
+    )
+      return false;
+    return child.children.every(passive);
+  };
+  return element.children.length > 0 && element.children.every(passive);
+}
+
+function literalCandidate(
+  file: string,
+  source: ts.SourceFile,
+  element: ts.JsxElement,
+): Candidate | undefined {
+  if (!safeElement(element, source) || inRepeatedExpression(element)) return;
+  const literal = simpleText(element, source);
   return {
     file,
     renderFile: file,
@@ -140,8 +399,10 @@ function literalCandidate(
     renderSource: source,
     element,
     tag: element.openingElement.tagName.getText(source),
-    text,
-    range: { start, end, kind: "jsx" },
+    text:
+      literal?.text ??
+      "<" + element.openingElement.tagName.getText(source) + ">",
+    ...(literal ? { range: literal.range } : {}),
   };
 }
 
@@ -285,9 +546,14 @@ function workbenchCandidates(modules: Record<string, string>): Candidate[] {
     )
       continue;
     const text = prop.initializer.text;
-    if (!text || text.length > maxText) continue;
+    if (text.length > maxText) continue;
     const elements = visit(renderer, (item) => {
-      if (!ts.isJsxElement(item) || !safeElement(item, renderer)) return false;
+      if (
+        !ts.isJsxElement(item) ||
+        !safeElement(item, renderer) ||
+        inRepeatedExpression(item)
+      )
+        return false;
       if (item.openingElement.tagName.getText(renderer) !== tag) return false;
       const children = item.children.filter(
         (child) => !ts.isJsxText(child) || !!child.text.trim(),
@@ -317,11 +583,76 @@ function workbenchCandidates(modules: Record<string, string>): Candidate[] {
       tag,
       text,
       property,
+      binding: (() => {
+        const child = elements[0].children.find((item) =>
+          ts.isJsxExpression(item),
+        )!;
+        return { start: child.getStart(renderer), end: child.end };
+      })(),
       range: {
         start: prop.initializer.getStart(source),
         end: prop.initializer.end,
         kind: "string",
       },
+    });
+  }
+  // A duplicate is a private literal, marked so it remains discoverable even
+  // after the original bound label is removed. Never inspect arbitrary shared UI.
+  const copies = visit(
+    renderer,
+    (item) =>
+      ts.isJsxElement(item) &&
+      safeElement(item, renderer) &&
+      !inRepeatedExpression(item) &&
+      item.openingElement.attributes.properties.some(
+        (attr) =>
+          ts.isJsxAttribute(attr) &&
+          attributeName(attr, renderer) === copyAttribute &&
+          !!attr.initializer &&
+          ts.isStringLiteral(attr.initializer) &&
+          attr.initializer.text === "true",
+      ),
+  ) as ts.JsxElement[];
+  for (const element of copies) {
+    const literal = simpleText(element, renderer);
+    if (!literal) continue;
+    result.push({
+      file: "src/" + workbenchFile,
+      renderFile: "src/" + workbenchFile,
+      source: renderer,
+      renderSource: renderer,
+      element,
+      tag: element.openingElement.tagName.getText(renderer),
+      text: literal.text,
+      range: literal.range,
+    });
+  }
+
+  // The table is rendered by Workbench, but its columns and filters belong
+  // to the plugin config. Focus Runner on that config rather than shared UI.
+  const tables = visit(
+    renderer,
+    (item) =>
+      ts.isJsxElement(item) &&
+      safeElement(item, renderer) &&
+      item.openingElement.tagName.getText(renderer) === "table" &&
+      !inRepeatedExpression(item),
+  ) as ts.JsxElement[];
+  if (tables.length === 1) {
+    const columns = properties.find(
+      (item) =>
+        ts.isPropertyAssignment(item) &&
+        item.name.getText(source) === "columns",
+    );
+    result.push({
+      file: "src/" + path,
+      renderFile: "src/" + workbenchFile,
+      source,
+      renderSource: renderer,
+      element: tables[0],
+      tag: "table",
+      text: "Records table",
+      line: line(source, columns ?? declaration),
     });
   }
   return result;
@@ -356,15 +687,59 @@ export function analyzeVisualSource(files: IdeFiles): VisualAnalysis {
   }
 
   const targets: VisualTarget[] = [];
-  const ranges: Record<string, VisualRange> = {};
+  const ranges: Record<string, VisualLocation> = {};
   const insertions = new Map<string, Insertion[]>();
-  for (const candidate of candidates.slice(0, maxTargets)) {
-    if (
-      candidate.source.getLineAndCharacterOfPosition(candidate.range.start)
-        .line >= 100_000
-    )
-      continue;
-    const id = "v" + crypto.randomUUID();
+  const selected = candidates
+    .slice(0, maxTargets)
+    .filter(
+      (candidate) =>
+        (candidate.line ??
+          (candidate.range
+            ? candidate.source.getLineAndCharacterOfPosition(
+                candidate.range.start,
+              ).line + 1
+            : line(candidate.source, candidate.element))) < 100_000,
+    );
+
+  // Group by JSX parent first. Children inside a static card must not
+  // interrupt an otherwise contiguous sequence of sibling cards.
+  const structural = new Set(selected.filter(structuralElement));
+  const byParent = new Map<ts.Node, Candidate[]>();
+  for (const candidate of structural) {
+    const parent = candidate.element.parent;
+    const list = byParent.get(parent) ?? [];
+    list.push(candidate);
+    byParent.set(parent, list);
+  }
+  const groups = new Map<Candidate, string>();
+  for (const list of byParent.values()) {
+    list.sort(
+      (a, b) =>
+        a.element.getStart(a.renderSource) - b.element.getStart(b.renderSource),
+    );
+    let group: string | undefined;
+    for (let i = 1; i < list.length; i++) {
+      const previous = list[i - 1],
+        candidate = list[i];
+      const source = candidate.renderSource;
+      if (
+        source.text
+          .slice(previous.element.end, candidate.element.getStart(source))
+          .trim()
+      ) {
+        group = undefined;
+        continue;
+      }
+      group ??= "g" + crypto.randomUUID();
+      groups.set(previous, group);
+      groups.set(candidate, group);
+    }
+  }
+  const ids = new Map(
+    selected.map((candidate) => [candidate.element, "v" + crypto.randomUUID()]),
+  );
+  for (const candidate of selected) {
+    const id = ids.get(candidate.element)!;
     const {
       source,
       renderSource,
@@ -376,17 +751,54 @@ export function analyzeVisualSource(files: IdeFiles): VisualAnalysis {
       property,
       range,
     } = candidate;
+    const styling = styleLocation(element, renderSource);
+    const canStructure = structural.has(candidate);
+    const parentId = ts.isJsxElement(element.parent)
+      ? ids.get(element.parent)
+      : undefined;
+    const group = groups.get(candidate);
+    const targetLine =
+      candidate.line ??
+      (range
+        ? source.getLineAndCharacterOfPosition(range.start).line + 1
+        : line(source, element));
     targets.push({
       id,
       file,
-      line: source.getLineAndCharacterOfPosition(range.start).line + 1,
+      line: targetLine,
       tag,
       text,
       ...(property ? { property } : {}),
       renderFile,
       renderLine: line(renderSource, element),
+      ...(range ? {} : { textEditable: false }),
+      ...(parentId ? { parentId } : {}),
+      ...(styling ? { style: styling.style } : {}),
+      ...(canStructure ? { canDuplicate: true, canDelete: true } : {}),
+      ...(group ? { group } : {}),
     });
-    ranges[id] = range;
+    ranges[id] = {
+      file,
+      renderFile,
+      ...(range ? { text: range } : {}),
+      ...(styling ? { style: styling.location } : {}),
+      ...(canStructure
+        ? {
+            structure: {
+              file: renderFile,
+              start: element.getStart(renderSource),
+              end: element.end,
+              ...(group ? { group } : {}),
+              ...(candidate.binding
+                ? {
+                    binding: candidate.binding,
+                    cloneAt: element.openingElement.tagName.end,
+                  }
+                : {}),
+            },
+          }
+        : {}),
+    };
     const list = insertions.get(renderFile) ?? [];
     list.push({
       at: element.openingElement.tagName.end,

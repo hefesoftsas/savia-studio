@@ -24,7 +24,8 @@ import {
 } from "../../api/src/assistant/plugin-authoring.ts";
 import { createCompanionRunnerModel } from "../../api/src/companion-runner/model.ts";
 import { pluginCheckBrowser } from "./plugin-check-browser.mts";
-import { exampleDrafts } from "./preview-plugin-diff.mts";
+import { serializePluginProject } from "@savia/plugin-authoring/project";
+import { privateTasksDraft, exampleDrafts } from "./preview-plugin-diff.mts";
 
 const studio = fileURLToPath(
   new URL("../../../packages/studio-server/", import.meta.url),
@@ -120,6 +121,13 @@ try {
     reducedMotion: "reduce",
   });
   page.setDefaultTimeout(20000);
+  // The first navigation can include Vite's cold dependency optimization.
+  page.setDefaultNavigationTimeout(150000);
+  if (process.env.SAVIA_STUDIO_SCREENSHOTS) {
+    page.on("pageerror", (error) =>
+      console.error("Workspace error", error.message.slice(0, 200)),
+    );
+  }
   const errors: Error[] = [];
   let projectPath = "";
   page.on("pageerror", (error) => errors.push(error));
@@ -190,7 +198,11 @@ try {
   const revisions = () => read<PluginProjectRevision[]>("/revisions");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  const click = (name: string) => button(name).click();
+  const click = (name: string) => {
+    if (process.env.SAVIA_STUDIO_SCREENSHOTS)
+      console.log("Studio action", name);
+    return button(name).click();
+  };
   const frame = page.frameLocator(".plugin-ide-frame");
   const input = page.getByLabel("Texto visible", { exact: true });
   const saved = () =>
@@ -204,11 +216,22 @@ try {
       n + "/" + n + " correctas",
       { timeout: 22000 },
     );
+  async function restoreSelected() {
+    await click("Restaurar versión");
+    await click("Confirmar restauración");
+    // Wait for the selected revision to close after the server commit, not
+    // an earlier "saved" state from before the restore was enqueued.
+    await expect(button("Todas las versiones")).toHaveCount(0, {
+      timeout: 30000,
+    });
+    await saved();
+  }
   async function send(prompt: string, output: unknown) {
     outputs.push(output);
     await page.locator("#plugin-ide-prompt").fill(prompt);
     await click("Enviar a la IA");
   }
+  console.log("Loading the Studio workspace from local Vite.");
   await page.goto(origin + entry);
   await button("Crear con Runner").waitFor({ timeout: 60000 });
   await click("Crear con Runner");
@@ -296,7 +319,7 @@ try {
   await page.reload();
   await click("Example Tasks");
   await click("Editar visualmente");
-  await input.waitFor();
+  await input.waitFor({ timeout: 45000 });
   await frame.getByText("Example Tasks", { exact: true }).first().click();
   await expect(input).toHaveValue("Example Tasks");
   const title = 'Tareas <Q4> "equipo" 😀';
@@ -359,8 +382,7 @@ try {
     frame.getByText("Example Tasks", { exact: true }).first(),
   ).toBeVisible();
   await page.locator(".plugin-ide-preview-target button").last().click();
-  await click("Restaurar versión");
-  await click("Confirmar restauración");
+  await restoreSelected();
   await expect
     .poll(async () => (await revisions()).map((row) => row.origin))
     .toEqual(["restore", "visual", "initial"]);
@@ -371,6 +393,317 @@ try {
   console.log(
     "Visual diff, export, reopen, mobile preview, apply and restore passed. No publication or external requests.",
   );
+  await click("Volver a proyectos");
+  await page.setViewportSize({ width: 1360, height: 880 });
+  const starter = privateTasksDraft(tasks);
+  const sourceId = JSON.parse(starter["savia-extension.json"]).id;
+  const previousPath = projectPath;
+  const chooser = page.waitForEvent("filechooser");
+  await click("Importar copia privada");
+  await (
+    await chooser
+  ).setFiles({
+    name: "tasks-starter.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(serializePluginProject(starter)),
+  });
+  await button("Editar visualmente").waitFor();
+  await saved();
+  assert.notEqual(projectPath, previousPath);
+  const originalCopy = (await read<Draft>()).files;
+  assert.notEqual(
+    JSON.parse(originalCopy["savia-extension.json"]).id,
+    sourceId,
+  );
+  assert.equal(
+    originalCopy["original-source.json"],
+    starter["original-source.json"],
+  );
+  assert.deepEqual(
+    (await revisions()).map((row) => row.origin),
+    ["initial"],
+  );
+
+  const capture = async (name: string) => {
+    if (process.env.SAVIA_STUDIO_SCREENSHOTS)
+      await page.screenshot({
+        path: join(process.env.SAVIA_STUDIO_SCREENSHOTS, name + ".png"),
+      });
+  };
+  const inspector = page.locator(".plugin-visual-inspector");
+  const order = inspector.locator(".plugin-visual-order button");
+  const table = frame.getByTestId("tasks-table");
+  const tableRows = table.locator("tbody tr");
+  const pickTable = async () => {
+    await tableRows.first().locator("td").first().click();
+    await expect(
+      inspector.getByLabel("Elemento seleccionado").locator("option:checked"),
+    ).toHaveText("Tabla");
+  };
+  await click("Editar visualmente");
+  await input.waitFor();
+  await expect(tableRows).toHaveCount(4);
+  await expect(order).toHaveCount(2);
+  if (pluginCheckBrowser.name() === "chromium") {
+    // The opaque frame can only ask for a move. Until confirmation in the
+    // host the original order remains intact.
+    await frame.locator("header h1").dragTo(frame.locator("header h1 + p"));
+    const confirm = inspector.getByRole("button", {
+      name: /^Mover .*Example Tasks/,
+    });
+    await expect(confirm).toBeVisible();
+    await expect(order.first()).toContainText("Example Tasks");
+    await confirm.click();
+    await expect(order.last()).toContainText("Example Tasks", {
+      timeout: 30000,
+    });
+    await click("Subir");
+    await expect(order.first()).toContainText("Example Tasks", {
+      timeout: 30000,
+    });
+  }
+  await order.first().dragTo(order.last());
+  await expect(order.last()).toContainText("Example Tasks", { timeout: 30000 });
+  await expect(frame.locator("header h1:first-of-type")).toBeVisible();
+  await expect(frame.locator("header h1 + p")).toHaveCount(0);
+  await click("Subir");
+  await expect(order.first()).toContainText("Example Tasks", {
+    timeout: 30000,
+  });
+  await click("Duplicar");
+  await expect(order).toHaveCount(3, { timeout: 30000 });
+  await expect(frame.locator("header h1")).toHaveCount(2);
+  await click("Eliminar");
+  await expect(order).toHaveCount(2, { timeout: 30000 });
+  await expect(frame.locator("header h1")).toHaveCount(1);
+  await click("Descartar edición");
+  await expect(order.first()).toContainText("Example Tasks", {
+    timeout: 30000,
+  });
+  await expect(button("Descartar edición")).toHaveCount(0);
+  await frame.locator("header h1").click();
+  await input.fill("Tareas del equipo");
+  await pickTable();
+  await expect(input).toHaveCount(0);
+  const background = inspector.getByLabel("Fondo HEX");
+  await background.fill("#e9f5ff");
+  await expect(table).toHaveCSS("background-color", "rgb(233, 245, 255)");
+  await click("Restablecer estilo");
+  await expect(table).not.toHaveCSS("background-color", "rgb(233, 245, 255)");
+  await background.fill("#e9f5ff");
+  await inspector.getByLabel("Letra", { exact: true }).fill("16");
+  await inspector.getByLabel("Margen", { exact: true }).fill("4");
+  await expect(table).toHaveCSS("font-size", "16px");
+  await expect(table).toHaveCSS("margin-top", "4px");
+  await expect(button("Probar cambios")).toBeEnabled();
+  await inspector.locator(".plugin-visual-fields").evaluate((node) => {
+    node.scrollTop = 0;
+  });
+  await capture("tasks-inspector");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(button("Probar cambios")).toBeVisible();
+  await capture("tasks-inspector-phone");
+  await page.setViewportSize({ width: 1360, height: 880 });
+  await click("Probar cambios");
+  await ready(1);
+  await expect(table).toHaveCSS("background-color", "rgb(233, 245, 255)");
+  await expect(frame.locator("header h1")).toHaveText("Tareas del equipo");
+  await saved();
+  const visualPatch = (await read<Draft>()).pendingProposal!.patch;
+  assert.deepEqual(visualPatch.edits.map((edit) => edit.file).sort(), [
+    "src/packages/plugin-example-tasks/entry.tsx",
+    "src/packages/plugin-ui/src/workbench.tsx",
+  ]);
+  assert(Buffer.byteLength(JSON.stringify(visualPatch)) < 4096);
+  const submit = async () => {
+    await click("Aplicar cambios");
+    await expect(page.locator(".plugin-ide-proposal")).toHaveCount(0);
+    await saved();
+  };
+  await submit();
+  const design = (await read<Draft>()).files;
+  assert.deepEqual(await applyDraftPatch(originalCopy, visualPatch), design);
+  await click("Editar visualmente");
+  await input.waitFor();
+  await pickTable();
+  await click("Pedir a Runner");
+  await send("Añade un filtro de tareas urgentes", {
+    message: "Added urgent filter",
+    edits: [
+      {
+        file: "entry.tsx",
+        find: 'filters: [{ value: "all", label: "All" }]',
+        replace:
+          'filters: [{ value: "all", label: "Todas" }, {value:"urgent",label:"Urgentes"}]',
+      },
+      {
+        file: "entry.tsx",
+        find: "matches: () => true",
+        replace:
+          'matches: (record, filter) => filter === "all" || String(record.name).startsWith("Urgente")',
+      },
+    ],
+  });
+  await expect(frame.getByTestId("filter-urgent")).toBeVisible({
+    timeout: 30000,
+  });
+  await ready(1);
+  assert.equal(prompts.at(-1)?.runnerEdit?.selection?.tag, "table");
+  assert.equal(
+    prompts.at(-1)?.runnerEdit?.path,
+    "src/packages/plugin-example-tasks/entry.tsx",
+  );
+  await expect(tableRows).toHaveCount(4);
+  await frame.getByTestId("filter-urgent").click();
+  await expect(tableRows).toHaveCount(2);
+  await frame.getByTestId("filter-all").click();
+  await expect(tableRows).toHaveCount(4);
+  await submit();
+  await page.locator(".plugin-ide-verification > button").click();
+  await click("Generar pruebas con Runner");
+  const checks = [
+    {
+      name: "Filtro de urgentes",
+      steps: [
+        { action: "expectRowCount", testId: "tasks-table", count: 4 },
+        { action: "click", testId: "filter-urgent" },
+        { action: "expectRowCount", testId: "tasks-table", count: 2 },
+        { action: "click", testId: "filter-all" },
+        { action: "expectRowCount", testId: "tasks-table", count: 4 },
+      ],
+    },
+  ];
+  await send("Comprueba los dos filtros de la tabla", {
+    message: "Added checks",
+    checks: checks.map((check) => ({
+      ...check,
+      steps: check.steps.map(({ action, testId, count }) => ({
+        action,
+        testId,
+        value: String(count ?? ""),
+      })),
+    })),
+  });
+  await ready(2);
+  const requested = prompts.at(-1)?.runnerEdit;
+  assert(requested?.generateChecks);
+  assert.deepEqual(
+    requested.testTargets?.map((target) => target.testId).sort(),
+    ["filter-all", "filter-urgent", "tasks-table"],
+  );
+  await saved();
+  const withChecks = await read<Draft>();
+  assert.deepEqual(
+    withChecks.pendingProposal!.patch.edits.map((edit) => edit.file),
+    ["preview.json"],
+  );
+  await submit();
+  const snapshot = (await read<Draft>()).files;
+  assert.deepEqual(JSON.parse(snapshot["preview.json"]).checks, checks);
+  assert.equal(
+    snapshot["original-source.json"],
+    withChecks.files["original-source.json"],
+  );
+  for (const [label, width] of [
+    ["Móvil", 390],
+    ["Tableta", 768],
+    ["Escritorio", 1280],
+  ] as const) {
+    await click(label + " · " + width + " px");
+    await expect(page.locator(".plugin-preview-viewport")).toHaveAttribute(
+      "data-width",
+      String(width),
+    );
+    await ready(2);
+    await expect
+      .poll(() => frame.locator("body").evaluate(() => window.innerWidth))
+      .toBe(width);
+    await expect(tableRows).toHaveCount(4);
+    if (width === 390) await capture("tasks-mobile");
+  }
+  const historyRows = await revisions();
+  assert.deepEqual(
+    historyRows.map((row) => row.origin),
+    ["runner", "runner", "visual", "initial"],
+  );
+  assert(historyRows.slice(0, 3).every((row) => row.kind === "diff"));
+  await click("Historial");
+  await page.getByRole("button", { name: /Versión 1\b/ }).click();
+  await click("Comparar vistas");
+  const dialog = page.getByRole("dialog", { name: "Comparar vistas" });
+  const before = dialog.frameLocator("iframe").first();
+  const after = dialog.frameLocator("iframe").last();
+  await expect(before.locator("header h1")).toHaveText("Example Tasks", {
+    timeout: 30000,
+  });
+  await expect(after.locator("header h1")).toHaveText("Tareas del equipo", {
+    timeout: 30000,
+  });
+  await expect(after.getByTestId("filter-urgent")).toBeVisible();
+  await expect(dialog.locator("iframe").first()).toHaveAttribute(
+    "sandbox",
+    "allow-scripts",
+  );
+  await capture("tasks-compare");
+  await dialog
+    .getByLabel("Comparar con")
+    .selectOption(String(historyRows[2].version));
+  await expect(after.getByTestId("tasks-table")).toHaveCSS(
+    "background-color",
+    "rgb(233, 245, 255)",
+    { timeout: 20000 },
+  );
+  await expect(after.getByTestId("filter-urgent")).toHaveCount(0);
+  await dialog.getByRole("button", { name: /Ver cambios de código/ }).click();
+  await expect(dialog.locator(".plugin-comparison-files button")).toHaveCount(
+    2,
+  );
+  await expect(dialog.locator(".plugin-comparison-files")).not.toContainText(
+    "preview.json",
+  );
+  await dialog.getByLabel("Comparar con").selectOption("draft");
+  await expect(dialog.locator(".plugin-comparison-files")).toContainText(
+    "preview.json",
+  );
+  await dialog.getByRole("button", { name: "Visual", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dialog.getByRole("button", { name: "Móvil · 390 px" }).click();
+  await expect(after.getByTestId("filter-urgent")).toBeVisible({
+    timeout: 30000,
+  });
+  await capture("tasks-compare-phone");
+  await click("Cerrar comparación");
+  await page.setViewportSize({ width: 1360, height: 880 });
+  assert.deepEqual((await read<Draft>()).files, snapshot);
+  await restoreSelected();
+  const restoredRows = await revisions();
+  assert.equal(restoredRows[0].origin, "restore");
+  assert.equal(restoredRows[0].restoredFrom, historyRows.at(-1)!.version);
+  assert.equal(restoredRows[0].kind, "diff");
+  assert.deepEqual(restoredRows.slice(1), historyRows);
+  assert.deepEqual((await read<Draft>()).files, originalCopy);
+  await click("Ejecutar vista previa");
+  await ready(1);
+  await expect(tableRows).toHaveCount(4);
+  await expect(frame.getByTestId("filter-urgent")).toHaveCount(0);
+  await expect(frame.locator("header h1")).toHaveText("Example Tasks");
+  assert.equal(prompts.length, 6);
+  assert.equal(outputs.length, 0);
+  assert.deepEqual(errors, []);
+  console.log(
+    "Tasks private import, drag, structure, styles, focused Runner, generated checks, viewport widths, version comparison and restore passed.",
+  );
+} catch (reason) {
+  if (process.env.SAVIA_STUDIO_SCREENSHOTS && browser) {
+    const page = browser.contexts()[0]?.pages()[0];
+    await page
+      ?.screenshot({
+        path: join(process.env.SAVIA_STUDIO_SCREENSHOTS, "failure.png"),
+        timeout: 8000,
+      })
+      .catch(() => {});
+  }
+  throw reason;
 } finally {
   await browser?.close();
   await server?.close();

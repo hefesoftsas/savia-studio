@@ -41,7 +41,12 @@ it("terminates the isolated worker after a successful inspection", async () => {
     }),
   );
   const inspection = await result;
-  expect(inspection.targets).toHaveLength(2);
+  expect(inspection.targets.map((target) => target.tag)).toEqual([
+    "section",
+    "h2",
+    "p",
+    "button",
+  ]);
   expect(workers[0].terminate).toHaveBeenCalledOnce();
 });
 

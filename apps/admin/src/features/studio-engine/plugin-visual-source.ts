@@ -7,7 +7,11 @@ import type {
 } from "./plugin-visual-source-types";
 
 export { applyVisualEdits } from "./plugin-visual-source-edits";
-export type { VisualTarget } from "./plugin-visual-source-types";
+export type {
+  VisualTarget,
+  VisualStyle,
+  VisualStructureEdit,
+} from "./plugin-visual-source-types";
 
 type Response =
   { id: number; analysis: VisualAnalysis } | { id: number; error: string };
