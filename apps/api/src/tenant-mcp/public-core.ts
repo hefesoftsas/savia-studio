@@ -1,3 +1,4 @@
+import { dialectFor } from "@savia/db/dialect";
 import { sanitizeAssistantCopy } from "@savia/studio-shared/plugin-store";
 import { comparisonOperation, readComparison } from "./quote-comparison";
 import { quoteAgentLinks, quoteHandoffUrl } from "../public-forms/agent-links";
@@ -27,7 +28,12 @@ export async function publicCoreTools(
   const [forms, report] = await Promise.all([
     db
       .prepare(
-        "SELECT id,title,kind,return_result FROM public_forms WHERE tenant_id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?) ORDER BY id",
+        // Trial links are available only through their own consent-scoped
+        // assistant endpoint. Never advertise them as tenant tools.
+        `SELECT id,title,kind,return_result FROM public_forms
+         WHERE tenant_id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)
+           AND (kind <> 'quote' OR ${dialectFor(db).jsonType("snapshot", "$.previewTrial")} IS NULL)
+         ORDER BY id`,
       )
       .bind(tenant, now)
       .all<{

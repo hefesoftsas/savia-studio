@@ -3,6 +3,7 @@ import { makeConfig } from "@savia/studio-shared/metadata";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { previewTrialFields } from "../src/public-forms/preview-trial";
 import type { PublicQuoteAdapter } from "../src/public-forms/service";
+import { publicCoreTools } from "../src/tenant-mcp/public-core";
 import { createPublicLinkToken } from "../src/public-links/lifecycle";
 import { platformAdministratorAuthenticator } from "./auth-fixtures";
 import { seedTenantAgency } from "./tenant-fixtures";
@@ -378,4 +379,15 @@ it("fails closed for disabled, mismatched, malformed or non-Preview trial fixtur
   for (const fn of Object.values(other.quote))
     expect(fn).not.toHaveBeenCalled();
   await expectNoRecords();
+});
+
+it("keeps trial tools off the tenant MCP server while allowing a direct assistant handoff", async () => {
+  const { app } = setup();
+  expect(await publicCoreTools(env.DB, tenant, origin)).toEqual([]);
+  expect((await app.request(origin + base + "/agent")).status).toBe(200);
+  await env.DB.prepare("UPDATE public_forms SET snapshot=? WHERE id=?")
+    .bind(JSON.stringify({ ...marker, previewTrial: false }), id)
+    .run();
+  expect(await publicCoreTools(env.DB, tenant, origin)).toEqual([]);
+  expect((await app.request(origin + base + "/agent")).status).toBe(404);
 });
