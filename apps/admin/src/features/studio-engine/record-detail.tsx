@@ -1,4 +1,5 @@
 import { RecordSyncRetry } from "@/local-data/record-sync-retry";
+import { useOnlineStatus } from "@/offline/use-online-status";
 import { canPreloadRoutes } from "@/route-preload";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
 import { getSessionGeneration } from "@/auth/session-scope";
@@ -6,7 +7,7 @@ import { intlLocale, useAppLocale } from "@/i18n/core";
 import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
 import { FieldValueDisplay } from "./field-value-display";
-const RecordHistory = lazy(() => import("./record-history"));
+const RecordHistory = preloadablePage(() => import("./record-history"));
 import { supportsRecordHistory } from "./record-history-client";
 import { canDuplicateRecord } from "./record-duplication";
 import { CreateOfficeAttachment } from "./create-office-attachment";
@@ -30,7 +31,8 @@ import {
 } from "./collection-capabilities";
 import { getStudioRuntime } from "./runtime";
 import { api, downloadCrm } from "./api";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { preloadablePage } from "@/preloadable-page";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -217,6 +219,7 @@ export default function RecordDetail({
     [saving, setSaving] = useState(false),
     [fileError, setFileError] = useState("");
   const collectionLinks = Boolean(onNavigate);
+  const online = useOnlineStatus();
   const requestCollection = Boolean(object.config.studio?.requestPage?.crud);
   const managedCustomer = !supportsLocalRecordTools(object);
   const capabilities = collectionCapabilities(object);
@@ -302,10 +305,11 @@ export default function RecordDetail({
       ),
   });
   const files = useQuery({
-    enabled: !managedCustomer,
+    enabled: !managedCustomer && online,
     queryKey: ["record-files", object.name, record.id],
     queryFn: () => api<{ data: FileInfo[] }>(`/files/${base}`),
   });
+  const filesOffline = !online && !files.data && !saving && !fileError;
   const current = detailData?.record ?? record;
   const legacyRelations = detailData?.relations ?? [];
   const selectedLegacyRelation = tab.startsWith("legacy-relation:")
@@ -470,6 +474,8 @@ export default function RecordDetail({
     onRefresh();
   }
   function attachmentValue(field: string) {
+    if (filesOffline)
+      return t("Conéctate para consultar los archivos adjuntos.");
     if (files.isPending) return t("Cargando archivos…");
     if (files.error)
       return (
@@ -1019,17 +1025,16 @@ export default function RecordDetail({
           {tab === "history" &&
             supportsRecordHistory(object) &&
             capabilities.read && (
-              <Suspense
+              <RecordHistory.Route
                 fallback={<p role="status">{t("Cargando historial…")}</p>}
-              >
-                <RecordHistory
-                  object={object}
-                  recordId={record.id}
-                  onRestored={() => {
+                pageProps={{
+                  object,
+                  recordId: record.id,
+                  onRestored: () => {
                     void client.invalidateQueries();
-                  }}
-                />
-              </Suspense>
+                  },
+                }}
+              />
             )}
           {tab === "tasks" && (
             <TaskPanel
@@ -1038,7 +1043,12 @@ export default function RecordDetail({
               onChange={refresh}
             />
           )}
-          {tab === "files" && (
+          {tab === "files" && filesOffline && (
+            <p role="status" className="op-muted">
+              {t("Conéctate para consultar los archivos adjuntos.")}
+            </p>
+          )}
+          {tab === "files" && !filesOffline && (
             <section>
               <div className="mb-3 flex justify-end">
                 <CreateOfficeAttachment

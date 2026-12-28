@@ -1,19 +1,63 @@
 # Savia Companion
 
+## Desktop chat
+
+Open **Chat → model name → Providers** to use the local OpenCode Go profile
+or connect OpenAI, Claude, OpenRouter or an OpenAI-compatible API. Search
+models, compare replies, edit questions, review attachments and optionally
+save an encrypted history. Runner keeps working independently. See the
+[desktop chat guide](desktop-chat.md) for setup, privacy, presets, file
+limits, shortcuts and how to stop a response.
+
+On macOS, open [Chat → Live agents](desktop-chat.md#run-codex-or-opencode-on-macos)
+to run the installed Codex or OpenCode CLI in a trusted project. Select native
+models and skills, follow live activity and review requests for tool access.
+
+For a personal local build, [use an existing subscription](desktop-chat.md#use-an-existing-subscription)
+to select eligible ChatGPT models without an API key. You can also connect
+Savia tools from Claude and chat there with a Claude subscription.
+
 ## Companion Runner
 
 The desktop Companion can connect to a Savia API from its **Runner** tab. For
 local development, enter `http://127.0.0.1:8787` or the origin of the local API.
-Generate a Runner key in **Connections**, paste it into Companion, and select
-**Start Runner**. The key lasts 30 days and can be replaced or revoked from
-Connections. An existing Savia OAuth access token with `savia.api.read` and
+Select **Get a key** to open **Connections** on that instance. Generate a Runner
+key, paste it into Companion, then select **Connect**. Choose your models and
+select **Start Runner** to take jobs. The key lasts 30 days. You can replace
+or revoke it from **Connections**. An existing Savia OAuth access token with `savia.api.read` and
 `savia.api.write` also works. A diagnostic can verify the
 connection. Personal **Connections** shows the last authenticated heartbeat
-and the active AI capability for your account.
+and the active AI capabilities for your account. The separate recording
+connection uses its own credentials.
 
 On macOS, the Runner keeps polling while the Companion window is hidden or
 minimized. Keep the Mac awake and connected. Quitting Companion or putting
 the Mac to sleep interrupts polling.
+
+### Models and agent activity
+
+**Runner → Models** has separate choices for the agent and transcription.
+The agent handles chat, images and documents, including recording summaries.
+The audio choice applies to transcription jobs only. Both start with the existing
+Muse Ember 1.1 setting. See [model configuration](model-configuration.md#desktop-companion-runner)
+for alternatives and audio limitations. Changing a choice applies to the next
+task and leaves work in progress on its original model. The selection alone
+does not submit a job.
+
+While the Runner is working, its tab shows an activity light. The status panel
+shows the current operation and elapsed time. **Agent activity** opens the
+latest local task automatically. Expand a task to review its timestamps, model,
+file transfers, tool requests, delivery attempts and outcome. For example,
+a request to search files means the model asked Savia to do so. Savia checks
+permissions and handles execution separately. Check the originating conversation
+for the result. A task such as a diagnostic can finish without using a model.
+
+The desktop app keeps up to ten local task histories in memory, with up to 32
+steps each. Changing connections or quitting clears the steps. The list also
+shows recent jobs available from Savia. Remote jobs have no local steps.
+The activity view leaves out prompts, replies, tool arguments, file contents,
+keys and raw provider errors. If delivery is **Unconfirmed**, check the result
+in Savia before submitting the task again.
 
 ### Remembering a Runner connection
 
@@ -21,7 +65,10 @@ Keys stay in memory by default. Select **Save in the keychain and reconnect
 on launch** before connecting to save a verified key in the operating
 system credential store. Each desktop app identifier and server origin
 (scheme, hostname and port) has its own entry, separate from recording
-credentials. Use **Change** and enter another address to switch servers.
+credentials. Model choices stay in memory unless you save the key. With a
+saved key, Companion also saves the two choices for that server. If saving
+a change fails, the previous choices stay active. Use **Change** and enter
+another address to switch servers.
 Editing the address clears the key field. **Use saved key for this server**
 retrieves only that server's key.
 
@@ -31,12 +78,13 @@ becomes available again. A late response cannot replace a manually entered
 connection.
 
 On launch, Companion reconnects to the last saved server. By default, select
-**Start Runner** to take jobs. After saving a verified key, you can select
-**Start processing on launch** for that key. This setting travels with the
-keychain entry. Manually looking up a key never starts processing. **Stop
-Runner** pauses the current run. Clear the checkbox to stay stopped on the
-next launch. Replacing the saved key resets the checkbox. A new server can
-report the key expiration date. A warning appears in the final seven days.
+**Start Runner** to take jobs. After saving a verified key, open **Startup
+and connection** to enable **Start processing on launch** for that key. The setting
+stays with the keychain entry. Manually looking up a key never starts processing. **Stop
+Runner** stops new claims and allows work already requested to finish.
+Clear the checkbox to stay stopped on the next launch. Replacing the saved
+key resets the checkbox. If the server reports the expiration date, a warning
+appears in the final seven days.
 
 On macOS, **Open at macOS login** independently controls a per-user LaunchAgent
 for this application identifier. It takes effect on the next sign-in. It stores
@@ -75,7 +123,8 @@ A stale lease cannot finish the reclaimed job. AI and external operations
 are never re-executed automatically after a crash. Verify their outcome before
 submitting new work.
 
-Stop the Runner and select **Forget key and disconnect** to remove the
+Stop the Runner and open **Startup and connection**. Choose **Disconnect** to
+clear an in-memory key, or **Forget key and disconnect** to remove the
 current server's local key. Revocation is separate and is available in
 **Connections** on Savia. If the system credential store is unavailable,
 check its permissions. A successful server connection alone does not
@@ -96,28 +145,30 @@ to another instance follows that instance's own settings, refreshed every
 connection. Older servers that omit section information retain the previous
 recording behavior and do not supply workspace links.
 
-The Runner uses the `opencode-go` credential in the local OpenCode profile and
-defaults to Muse Spark 1.3 Contributor. In **Assistant options**, choose
-**Savia Companion Runner** to use it for a text conversation or virtual
-employee. The same Runner model is available for text edits in Pages and for
-plugin authoring and inline code suggestions in Studio. Savia still checks
+The desktop Runner uses the `opencode-go` credential in the local OpenCode
+profile. Without that credential, you can still run a diagnostic. In
+**Assistant options**, choose **Savia Companion Runner** to use the device's
+agent model for a text conversation or virtual employee. The same model is
+available for text edits in Pages, plugin authoring and inline code
+suggestions in Studio. Savia still checks
 access and executes authorized assistant tools on the server. The selected
-context is processed by OpenCode Go,
-whose Contributor model may use prompts and responses for training.
+context is sent to OpenCode Go. Review the selected model's usage and data
+terms before sharing sensitive content.
 
 The assistant defaults to the configured OpenRouter model. It reports when the
 Runner is unavailable and leaves the provider selection in place so you can
 retry or choose OpenRouter. On an updated Companion, the assistant can analyze
-attached PNG, JPEG, and WebP images through Muse Spark. Each Runner request can
-include up to 512 KiB of images. Connections indicates when image analysis is
+attached PNG, JPEG, and WebP images with the selected agent model. Each
+Runner request can include up to 512 KiB of images. Connections indicates when image analysis is
 available for your Runner.
 
 In **Recordings**, choose **Transcription provider** for the audio and
 **Summary provider** for the notes. OpenRouter is the default for both.
-Companion Runner transcribes WAV and captured Ogg Opus with Muse Spark 1.3
-Contributor, and macOS Companion converts imported M4A and MP3 to WAV before
-submitting them. The short-lived Runner job fetches the owner's authorized
-audio and removes the transfer copy after processing. Session jobs keep both
+For Companion Runner, select an audio-capable transcription model on the
+device. It can process WAV and captured Ogg Opus. macOS Companion converts
+imported M4A and MP3 to WAV before submission. The short-lived Runner job
+fetches the owner's authorized audio and removes the transfer copy after
+processing. Session jobs keep both
 provider choices while running. Retries can change the provider for remaining
 work, and existing transcripts can be summarized independently.
 In local development, `pnpm dev` runs the session queue when
@@ -170,7 +221,7 @@ unpassed hardware/provider gates and the remaining epic scope.
 | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | [Workspace instructions](../../apps/companion/README.md)                              | Run the available CLI and tests; understand current limits.                       |
 | [Desktop language](desktop-language.md)                                               | OS/WebView detection, Spanish fallback, and window-only language selection.       |
-| [OpenRouter model configuration](model-configuration.md)                              | Configure independent OpenRouter transcription, summary, image, and voice models. |
+| [Model configuration](model-configuration.md)                                         | Choose desktop Runner models and manage the separate OpenRouter defaults.         |
 | [Live-flow smoke test](live-flow-smoke.md)                                            | Real storage, playback, OpenRouter notes and the remaining macOS capture failure. |
 | [Implementation status](implementation-status.md)                                     | Implemented prototype scope and remaining epic gates.                             |
 | [Architecture and research](architecture.md)                                          | Deployment decision, component boundaries, reusable OSS and source links.         |

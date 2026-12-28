@@ -30,6 +30,30 @@ function audio(seconds = 0.1) {
 }
 const config = { apiKey: "test-key", model: "test/summary" };
 describe("Companion bounded provider adapter", () => {
+  it("preserves the locally selected transcription model", async () => {
+    const service = new CompanionService({
+      executeTranscription: async () => ({
+        text: "Local transcript.",
+        model: "gemini-4-argon",
+      }),
+    });
+    await expect(
+      service.transcribe(
+        { model: config.model },
+        {
+          source: "microphone",
+          audio: { data: audio(), format: "wav" },
+          provider: "companion-runner",
+          consent: true,
+        },
+        "owner",
+      ),
+    ).resolves.toMatchObject({
+      text: "Local transcript.",
+      model: "gemini-4-argon",
+    });
+  });
+
   it("transcribes validated WAV through the signed-in Runner and bypasses OpenRouter", async () => {
     const fetch = vi.fn();
     const executeTranscription = vi.fn(async () => "The test words.");

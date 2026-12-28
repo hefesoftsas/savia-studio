@@ -1,12 +1,49 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
-import { modules } from "../../apps/admin/scripts/personal-modules.mjs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { officeRequiredContent } from "./audit.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "../..");
+// The offline harness ships only the compiled web root and the capture scripts.
+// Read the exact release under test instead of assuming a fixed package version.
+async function moduleVersions(webRoot) {
+  if (!webRoot) {
+    const { modules } = await import(
+      pathToFileURL(
+        resolve(repoRoot, "apps/admin/scripts/personal-modules.mjs"),
+      )
+    );
+    return Object.fromEntries(
+      Object.entries(modules).map(([key, descriptor]) => [
+        key,
+        descriptor.version,
+      ]),
+    );
+  }
+  const directory = resolve(webRoot, "workspace-modules");
+  const versions = {};
+  for (const id of await readdir(directory)) {
+    const key = /^custom\.personal-([a-z][a-z0-9-]*)$/.exec(id)?.[1];
+    if (!key) continue;
+    const releases = (await readdir(resolve(directory, id))).filter((name) =>
+      /^\d+\.\d+\.\d+$/.test(name),
+    );
+    if (releases.length !== 1)
+      throw new Error("Expected one compiled release for " + id);
+    const [version] = releases;
+    const manifest = JSON.parse(
+      await readFile(resolve(directory, id, version, "manifest.json"), "utf8"),
+    );
+    if (manifest.id !== id || manifest.version !== version)
+      throw new Error("Mismatched release manifest for " + id);
+    versions[key] = version;
+  }
+  return versions;
+}
+const versions = await moduleVersions(process.env.PERSONAL_VISUAL_WEB_ROOT);
 const baseUrl = new URL(
   process.env.PERSONAL_VISUAL_BASE_URL ?? "http://127.0.0.1:5173",
 );
@@ -57,6 +94,7 @@ const browser = await chromium.launch({
 const scenarios = [
   { id: "my-day", route: "/#/my-day", title: "My Day" },
   { id: "my-pages", route: "/#/pages", title: "My Pages" },
+  { id: "office-suite", route: "/#/office-suite", title: "Suite de ofimática" },
   {
     id: "recordings",
     route: "/#/companion-recordings?tab=files",
@@ -275,6 +313,21 @@ async function installFixtures(
       return;
     }
     const path = requestUrl.pathname;
+    if (
+      screen === "office-suite" &&
+      /^\/v1\/(?:office-documents|connected-office-documents)(?:\/|$)/.test(
+        path,
+      ) &&
+      route.request().method() !== "GET"
+    ) {
+      unexpectedApiRequests.push(
+        `Blocked write: ${route.request().method()} ${path}`,
+      );
+      await route.fulfill(
+        fixtureResponse({ error: { code: "VISUAL_WRITE_BLOCKED" } }, 405),
+      );
+      return;
+    }
     let response;
 
     if (path === "/api/auth/admin/refresh") {
@@ -392,18 +445,50 @@ async function installFixtures(
         data: {
           bookingTenantIds: !certify || screen === "bookings" ? [42] : [],
           "my-day": !certify || screen === "my-day",
+          "office-suite": !certify || screen === "office-suite",
           pages: !certify || screen === "pages",
           "companion-recordings": !certify || screen === "companion-recordings",
-          moduleVersions: Object.fromEntries(
-            (certify
-              ? [screen]
-              : ["bookings", "pages", "companion-recordings", "my-day"]
-            ).map((key) => [key, modules[key].version]),
-          ),
+          moduleVersions: certify
+            ? versions[screen]
+              ? { [screen]: versions[screen] }
+              : {}
+            : versions,
         },
       });
     } else if (path === "/v1/office-settings") {
-      response = fixtureResponse({ data: { enabled: false } });
+      response = fixtureResponse({
+        data: { enabled: screen === "office-suite" },
+      });
+    } else if (path === "/v1/office-documents") {
+      response = fixtureResponse({
+        data: [
+          {
+            id: "office-plan",
+            name: "Plan comercial.docx",
+            mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            size: 8192,
+            version: 2,
+            role: "owner",
+            ownerName: "Alex Rivera",
+            updatedAt: "2026-12-10T15:00:00.000Z",
+          },
+          {
+            id: "office-budget",
+            name: "Presupuesto anual.xlsx",
+            mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            size: 4096,
+            version: 1,
+            role: "reader",
+            ownerName: "María López",
+            updatedAt: "2026-12-09T15:00:00.000Z",
+          },
+        ],
+      });
+    } else if (
+      path === "/v1/connected-office-documents" ||
+      path === "/v1/connected-office-documents/providers"
+    ) {
+      response = fixtureResponse({ data: [] });
     } else if (path === "/v1/tenants/current") {
       response = fixtureResponse({
         data: { name: "Savia", kind: "commercial", id: 42 },
@@ -688,6 +773,7 @@ async function installFixtures(
 const requiredContent = {
   "my-day": ["My day", "Product planning", "Customer interview"],
   "my-pages": ["Q4 customer roadmap", "Interview notes"],
+  "office-suite": officeRequiredContent,
   recordings: [
     "Customer interview.wav",
     "The team will follow up with a revised proposal.",
@@ -714,9 +800,11 @@ try {
           ? "my-day"
           : scenario.id === "my-pages"
             ? "pages"
-            : scenario.id.startsWith("recording")
-              ? "companion-recordings"
-              : "bookings";
+            : scenario.id === "office-suite"
+              ? "office-suite"
+              : scenario.id.startsWith("recording")
+                ? "companion-recordings"
+                : "bookings";
       const theme = viewport.dark ? "dark" : "light";
       const context = await browser.newContext({
         viewport,
@@ -729,25 +817,28 @@ try {
       const page = await context.newPage();
       await page.clock.install();
       await page.clock.setFixedTime(visualInstant);
-      await page.addInitScript(() => {
-        localStorage.setItem("savia.locale", "en");
-        localStorage.setItem(
-          "savia.pwa.install-banner-dismissed",
-          String(Date.now()),
-        );
-        localStorage.setItem(
-          "savia.consent.cookies",
-          JSON.stringify({
-            version: 1,
-            decidedAt: new Date().toISOString(),
-            optional: { analytics: false, marketing: false },
-          }),
-        );
-        Object.defineProperty(navigator, "onLine", {
-          configurable: true,
-          get: () => true,
-        });
-      });
+      await page.addInitScript(
+        (locale) => {
+          localStorage.setItem("savia.locale", locale);
+          localStorage.setItem(
+            "savia.pwa.install-banner-dismissed",
+            String(Date.now()),
+          );
+          localStorage.setItem(
+            "savia.consent.cookies",
+            JSON.stringify({
+              version: 1,
+              decidedAt: new Date().toISOString(),
+              optional: { analytics: false, marketing: false },
+            }),
+          );
+          Object.defineProperty(navigator, "onLine", {
+            configurable: true,
+            get: () => true,
+          });
+        },
+        scenario.id === "office-suite" ? "es" : "en",
+      );
       const consoleErrors = [];
       const failedResponses = [];
       const failedRequests = [];
@@ -792,9 +883,21 @@ try {
         theme,
       );
       const assets = [];
+      const scripts = [];
+      const editorRequests = [];
+      page.on("response", (response) => {
+        const url = new URL(response.url());
+        if (
+          response.ok() &&
+          url.origin === baseUrl.origin &&
+          /^\/assets\/[\w-]+\.js$/.test(url.pathname)
+        )
+          scripts.push(url.pathname);
+      });
       page.on("request", (request) => {
         const path = new URL(request.url()).pathname;
         if (path.startsWith("/workspace-modules/")) assets.push(path);
+        if (/^\/office(?:\/|$)/.test(path)) editorRequests.push(path);
       });
       const started = performance.now();
       const url = new URL(scenario.route, baseUrl);
@@ -858,6 +961,14 @@ try {
       const audit = certify
         ? await (await import("./audit.mjs")).auditScreen(page)
         : undefined;
+      if (audit && scenario.id === "office-suite") {
+        audit.content = requiredContent[scenario.id].filter((text) =>
+          bodyText.includes(text),
+        );
+        audit.officeSearch = await page
+          .getByRole("textbox", { name: "Buscar documentos" })
+          .isVisible();
+      }
       const finalUrl = page.url();
       const h1 = await page.locator("main h1").allTextContents();
       if (audit) {
@@ -882,6 +993,8 @@ try {
         screen,
         theme,
         assets,
+        scripts,
+        editorRequests,
         readyMs,
         audit,
         scenario: scenario.id,

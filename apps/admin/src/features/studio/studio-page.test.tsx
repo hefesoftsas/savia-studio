@@ -126,6 +126,109 @@ function mountPluginStudio(services: AppServices, route = "/plugin-studio") {
 }
 describe("Studio tenant integration", () => {
   it.each([
+    ["/studio?tenantId=101&object=projects", 403],
+    ["/studio?tenantId=101&object=projects", 503],
+    ["/studio?tenantId=101&view=dashboards&object=projects", 0],
+    ["/studio?tenantId=101&view=edit&object=projects", 0],
+    ["/studio?tenantId=101&view=designer&object=projects", 0],
+    [
+      "/studio/plugins/acme.claims/claims/board?tenantId=101&object=projects",
+      0,
+    ],
+    ["/studio?object=projects", 0],
+    ["/studio?tenantId=101", 0],
+  ] as const)(
+    "never requests offline record access for %s after status %i",
+    async (route, status) => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+      );
+      const offlineRecordsAccess = vi.fn();
+      const services = servicesFor([]);
+      Object.assign(services, { localData: { offlineRecordsAccess } });
+      vi.mocked(services.apiClient.get).mockRejectedValue(
+        status
+          ? new ApiClientError(status, "HTTP_ERROR", "Failed to fetch")
+          : new TypeError("Failed to fetch"),
+      );
+      mount(services, route);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        status ? "Failed to fetch" : "Conecta para verificar tu acceso",
+      );
+      expect(offlineRecordsAccess).not.toHaveBeenCalled();
+      expect(workspaceRendered).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    ["opening", "records"],
+    ["ready", "records"],
+    ["ready", "edit&record=one"],
+    ["ready", "create"],
+  ])(
+    "recovers when a disconnected workspace is %s during reconnection to %s",
+    async (phase, view) => {
+      const online = vi
+        .spyOn(navigator, "onLine", "get")
+        .mockReturnValue(false);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+      );
+      const services = servicesFor([tenant]);
+      vi.mocked(services.apiClient.get).mockRejectedValueOnce(
+        new TypeError("Failed to fetch"),
+      );
+      const access = {
+        tenantId: 101,
+        apiBasePath: tenant.apiBasePath,
+        collection: "projects",
+        scope: "exact",
+        expiresAt: Date.now() + 60_000,
+      };
+      let discard!: (value: { close: () => void }) => void;
+      const pending = new Promise((resolve) => {
+        discard = resolve;
+      });
+      const open = vi.fn(async (_path: string, proof?: typeof access) =>
+        proof && phase === "opening" ? pending : undefined,
+      );
+      Object.assign(services, {
+        localData: {
+          offlineRecordsAccess: vi.fn().mockResolvedValue(access),
+          open,
+        },
+      });
+      mount(services, `/studio?tenantId=101&view=${view}&object=projects`);
+      await waitFor(() =>
+        expect(open).toHaveBeenCalledWith(tenant.apiBasePath, access),
+      );
+      const previous =
+        phase === "ready" ? await screen.findByText(/Espacio CRM/) : undefined;
+      online.mockReturnValue(true);
+      act(() => window.dispatchEvent(new Event("online")));
+      await waitFor(() =>
+        expect(
+          vi
+            .mocked(services.apiClient.get)
+            .mock.calls.filter(([path]) => path === "/v1/tenant-workspaces"),
+        ).toHaveLength(2),
+      );
+      const active = await screen.findByText(/Espacio CRM/);
+      if (previous) {
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(active).toBe(previous);
+      } else {
+        expect(open).toHaveBeenLastCalledWith(tenant.apiBasePath);
+        const close = vi.fn();
+        await act(async () => discard({ close }));
+        expect(close).toHaveBeenCalledOnce();
+        expect(screen.getByText(/Espacio CRM/)).toBe(active);
+      }
+    },
+  );
+  it.each([
     ["reports", "dashboards"],
     ["workflows", "automations"],
     ["automations", "automations"],

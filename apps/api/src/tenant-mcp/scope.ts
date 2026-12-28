@@ -6,7 +6,15 @@ import { denyAccess } from "../auth/access-registry";
 export const tenantMcpRequests = new WeakMap<Request, number>();
 export function scopeMcpActor(request: Request, actor: AppActor) {
   const tenantId = tenantMcpRequests.get(request);
-  if (tenantId === undefined) return actor;
+  return tenantId === undefined ? actor : mcpWorkspaceActor(actor, tenantId);
+}
+
+export function mcpWorkspaceActor(actor: AppActor, tenantId: number) {
+  if (
+    actor.workspaceTenantId !== undefined &&
+    actor.workspaceTenantId !== tenantId
+  )
+    return denyAccess();
   if (actor.credential?.kind !== "oauth") return denyAccess();
   const memberships = actor.memberships.filter(
     (m) => m.isActive && (m.tenantId ?? m.agencyId) === tenantId,

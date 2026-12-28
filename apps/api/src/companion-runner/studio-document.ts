@@ -7,6 +7,7 @@ import {
   type ExecuteStudioDocumentWithRunner,
 } from "../studio/document-analysis";
 import { executeCompanionInferenceJob } from "./inference";
+import { companionAgentModelSchema } from "./model";
 import {
   createCompanionRunnerService,
   type CompanionRunnerOptions,
@@ -33,7 +34,10 @@ const inputSchema = z
   })
   .strict();
 const resultSchema = z
-  .object({ analysis: z.string().trim().min(1).max(20_000) })
+  .object({
+    analysis: z.string().trim().min(1).max(20_000),
+    model: companionAgentModelSchema.optional(),
+  })
   .strict();
 
 export function studioDocumentRunnerOptions(
@@ -46,6 +50,7 @@ export function studioDocumentRunnerOptions(
     isPdf: boolean,
   ): RunnerKindDefinition => ({
     capability,
+    acceptsModel: true,
     scope: SAVIA_WRITE_SCOPE,
     inputSchema: inputSchema.refine(
       ({ filename }) =>
@@ -200,6 +205,7 @@ export function createStudioDocumentRunner(
       isPdf ? studioDocumentRunnerCapability : studioOfficeRunnerCapability,
       AbortSignal.any([context.signal, AbortSignal.timeout(68_000)]),
     );
-    return resultSchema.parse(result).analysis;
+    const parsed = resultSchema.parse(result);
+    return parsed.model ? parsed : parsed.analysis;
   };
 }

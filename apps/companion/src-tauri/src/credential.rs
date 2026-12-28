@@ -7,7 +7,12 @@
 //! capture spool, logs, or manifests.
 use serde::{Deserialize, Serialize};
 
+// Preserve the existing recording credential for the standard edition. A
+// side-by-side Personal install must not restore, replace or delete it.
+#[cfg(not(feature = "personal-chatgpt"))]
 const SERVICE: &str = "Savia Companion";
+#[cfg(feature = "personal-chatgpt")]
+const SERVICE: &str = "Savia Companion Personal";
 const ACCOUNT: &str = "savia-api-credential";
 const MAX_STORED_BYTES: usize = 16 * 1024;
 
@@ -90,6 +95,18 @@ pub fn diagnostic_error(error: &keyring::Error) -> (&'static str, Option<i64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_keychain_entry_is_scoped_to_the_desktop_edition() {
+        let config = if cfg!(feature = "personal-chatgpt") {
+            include_str!("../tauri.personal.conf.json")
+        } else {
+            include_str!("../tauri.conf.json")
+        };
+        let config: serde_json::Value = serde_json::from_str(config).unwrap();
+        assert_eq!(config["productName"], service());
+        assert_eq!(account(), "savia-api-credential");
+    }
 
     #[test]
     fn diagnostic_categories_exclude_invalid_values_and_bad_secret_bytes() {

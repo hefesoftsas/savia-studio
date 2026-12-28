@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Savia Companion Personal",
+  "identifier": "com.hefesoft.savia.companion.personal",
+  "bundle": {
+    "shortDescription": "Personal desktop chat, Savia Runner and meeting capture",
+    "longDescription": "A personal, local build of Savia Companion with optional ChatGPT plan sign-in."
+  }
+}

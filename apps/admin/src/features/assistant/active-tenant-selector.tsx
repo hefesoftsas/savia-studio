@@ -46,8 +46,10 @@ export type ActiveTenantClient = {
 
 export function ActiveTenantSelector({
   client,
+  onScope,
 }: {
   client: ActiveTenantClient;
+  onScope?: (id: number | null | undefined) => void;
 }) {
   const t = useMessages(messages);
   const sessionGeneration = useSessionGeneration();
@@ -117,6 +119,23 @@ export function ActiveTenantSelector({
   const tenants = currentState?.tenants ?? [];
   const activeTenantId = currentState?.activeTenantId;
   const readFailed = loadError === sessionGeneration;
+
+  // An empty, verified account is distinct from an unresolved tenant.
+  useEffect(() => {
+    if (!onScope) return;
+    if (
+      !currentState ||
+      !Array.isArray(currentState.tenants) ||
+      readFailed ||
+      saving
+    )
+      return onScope(undefined);
+    const { activeTenantId, tenants } = currentState;
+    if (activeTenantId == null && !tenants.length) return onScope(null);
+    const id =
+      activeTenantId ?? (tenants.length === 1 ? tenants[0].id : undefined);
+    onScope(tenants.some((tenant) => tenant.id === id) ? id : undefined);
+  }, [currentState, readFailed, saving, onScope]);
 
   if (currentState && tenants.length < 2) return null;
   if (!currentState) {

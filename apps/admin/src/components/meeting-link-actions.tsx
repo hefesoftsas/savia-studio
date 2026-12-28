@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Copy, Share2 } from "lucide-react";
 import { useMessages, type MessageCatalog } from "@/i18n/core";
-import { IconButtonWithTooltip } from "@/components/admin/icon-button-with-tooltip";
+import { LabeledIconButton } from "@/components/ui/labeled-icon-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -87,7 +87,7 @@ function LinkActions({ url, compact }: { url: string; compact: boolean }) {
           { share: true, label: t("Share meeting link"), Icon: Share2 },
         ].map(({ share, label, Icon }) =>
           compact ? (
-            <IconButtonWithTooltip
+            <LabeledIconButton
               key={label}
               label={label}
               title={label}
@@ -96,7 +96,7 @@ function LinkActions({ url, compact }: { url: string; compact: boolean }) {
               onClick={() => void act(share)}
             >
               <Icon aria-hidden="true" className="size-4" />
-            </IconButtonWithTooltip>
+            </LabeledIconButton>
           ) : (
             <Button
               key={label}

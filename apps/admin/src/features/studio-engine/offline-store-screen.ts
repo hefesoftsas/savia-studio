@@ -3,12 +3,10 @@ import { useOnlineStatus } from "@/offline/use-online-status";
 import { getStudioRuntime } from "./runtime";
 import { pluginApiFetch } from "./api";
 
-const cacheName = "savia-offline-store-screens-v1";
-const maxScreens = 16;
+import { cacheName } from "./offline-store-cache";
+export { clearOfflineStoreScreens } from "./offline-store-cache";
 
-export async function clearOfflineStoreScreens() {
-  await globalThis.caches?.delete(cacheName).catch(() => undefined);
-}
+const maxScreens = 16;
 
 export function useOfflineStoreScreen({
   enabled,

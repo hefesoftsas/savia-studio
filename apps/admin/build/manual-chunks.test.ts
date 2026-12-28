@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { build } from "vite";
 import { expect, it } from "vitest";
+import { shared } from "../scripts/personal-modules.mjs";
+import { workspaceModulesPlugin } from "./workspace-modules";
 import {
   saviaCodeSplitting,
   adminModuleChunk,
@@ -70,6 +72,91 @@ it.each([
   },
 );
 
+it("keeps optional workspace exports and routing out of the public locale graph", async () => {
+  const entry = "/fixture/main.js";
+  const ui = "/fixture/apps/admin/src/i18n/core.ts";
+  const shell = "/fixture/apps/admin/src/components/admin/page-skeletons.tsx";
+  const library = "/fixture/node_modules/ra-core/dist";
+  const store = library + "/store/useStore.js";
+  const editor = library + "/form/Editor.js";
+  const router = "/fixture/node_modules/react-router-dom/dist/index.mjs";
+  const react = "/fixture/node_modules/react/index.js";
+  const host = workspaceModulesPlugin();
+  // The workspace loader needs the complete package namespace at runtime.
+  // The startup entry needs only React and the localization hook.
+  const modules: Record<string, string> = {
+    [entry]: `import { useLocale } from "${ui}";
+      import { render } from "react";
+      render(useLocale());
+      globalThis.openWorkspace = () => import("${shell}");`,
+    [ui]: 'export {useLocale} from "ra-core";',
+    [react]: "module.exports = {render: (x) => console.log(x)}",
+    [library + "/index.js"]:
+      `export * from "${store}"; export * from "${editor}";`,
+    [store]: 'export const useLocale = () => "es";',
+    [editor]: 'export const Editor = () => "Optional workspace editor";',
+    [router]: 'export function Link() {return "Routes"}',
+    [shell]: `import {dependencies} from "virtual:savia-workspace-modules";
+      import {useLocale} from "ra-core";
+      import {Link} from "react-router-dom";
+      export async function open() { return [(await dependencies["ra-core"]()).Editor, useLocale, Link]; }`,
+    "/fixture/stub.js": "export default {};",
+  };
+  const result = await build({
+    configFile: false,
+    logLevel: "silent",
+    plugins: [
+      { name: host.name, resolveId: host.resolveId, load: host.load },
+      {
+        name: "shared-dependencies",
+        enforce: "pre",
+        resolveId(id) {
+          if (id in modules) return id;
+          if (id === "ra-core") return library + "/index.js";
+          if (id === "react") return react;
+          if (id === "react-router-dom") return router;
+          if (
+            shared.includes(id) ||
+            id === "@/features/personal-plugins/workspace-plugin-frame"
+          )
+            return "/fixture/stub.js";
+        },
+        load: (id) => modules[id],
+      },
+    ],
+    build: {
+      write: false,
+      rollupOptions: {
+        input: entry,
+        output: { codeSplitting: saviaCodeSplitting },
+      },
+    },
+  });
+  const chunks = [result]
+    .flat()
+    .flatMap((r) => r.output)
+    .filter((chunk) => chunk.type === "chunk");
+  const visited = new Set<string>();
+  function collect(name: string) {
+    if (visited.has(name)) return;
+    visited.add(name);
+    chunks.find((chunk) => chunk.fileName === name)!.imports.forEach(collect);
+  }
+  chunks
+    .filter((chunk) => chunk.isEntry)
+    .forEach((chunk) => collect(chunk.fileName));
+  const initial = chunks
+    .filter((chunk) => visited.has(chunk.fileName))
+    .flatMap((chunk) => chunk.moduleIds);
+  expect(initial).toEqual(expect.arrayContaining([react, store]));
+  for (const optional of [editor, router]) {
+    expect(chunks.some((chunk) => chunk.moduleIds.includes(optional))).toBe(
+      true,
+    );
+    expect(initial).not.toContain(optional);
+  }
+});
+
 it("matches resolved package paths rather than .pnpm peer-dependency directory names", () => {
   expect(
     saviaManualChunk(
@@ -107,7 +194,17 @@ it("keeps public controls and private session hooks in separate chunks", () => {
   const resolve = (path: string) =>
     adminModuleChunk("/repo/apps/admin/src/" + path);
   expect(resolve("components/ui/button.tsx")).toBe("ui-base");
-  expect(resolve("i18n/core.ts")).toBe("ui-base");
+  expect(resolve("i18n/core.ts")).toBe("boot-common");
+  expect(resolve("offline/connectivity-status.ts")).toBe("boot-common");
+  expect(
+    adminModuleChunk("/repo/node_modules/ra-core/dist/store/useStore.js"),
+  ).toBe("boot-common");
+  expect(
+    adminModuleChunk("/repo/node_modules/ra-core/dist/form/Form.js"),
+  ).toBeUndefined();
+  expect(
+    saviaManualChunk("/repo/node_modules/react-router-dom/dist/index.mjs"),
+  ).toBe("router-vendor");
   expect(resolve("auth/admin-authorize-url.ts")).toBe("tenant-host");
   expect(resolve("auth/session-generation.ts")).toBe("http-common");
   expect(resolve("preloadable-page.tsx")).toBeUndefined();
@@ -138,7 +235,12 @@ it("groups only the private React Admin contexts and query client dependencies",
   expect(privateContextChunk("/repo/src/auth/usePermissions.js")).toBeNull();
   const query = "/repo/node_modules/@tanstack/query-core/build/modern/";
   expect(saviaManualChunk(query + "queryClient.js")).toBe("query-vendor");
-  expect(saviaManualChunk(query + "infiniteQueryObserver.js")).toBeUndefined();
+  // Unread notifications share a hook module with the paged inbox.
+  expect(saviaManualChunk(query + "infiniteQueryObserver.js")).toBe(
+    "query-vendor",
+  );
+  expect(saviaManualChunk(query + "queriesObserver.js")).toBeUndefined();
+  expect(saviaManualChunk(query + "hydration.js")).toBeUndefined();
 });
 
 it("groups the small static list icons without bundling the configurable catalog", () => {
@@ -155,8 +257,18 @@ it("groups the small static list icons without bundling the configurable catalog
     expect(saviaManualChunk(path)).toBe("list-icons");
     expect(saviaManualChunk(path + "?savia-configurable-icon")).toBeUndefined();
   }
+  // Both public meetings and private tools share these actions.
+  for (const icon of ["copy", "share-2"]) {
+    expect(saviaManualChunk(root + icon + ".mjs")).toBe("icons");
+  }
   expect(saviaManualChunk(root + "rocket.mjs")).toBeUndefined();
   expect(saviaManualChunk(root + "table-2.mjs.map")).toBeUndefined();
+  expect(saviaManualChunk(root + "circle-question-mark.mjs")).toBe(
+    "loading-ui",
+  );
+  expect(
+    saviaManualChunk(root + "circle-question-mark.mjs?savia-configurable-icon"),
+  ).toBeUndefined();
 });
 
 it("keeps small display controls separate from session and editor dependencies", () => {
@@ -184,7 +296,6 @@ it("groups small list helpers without pulling in designer or validation code", (
   const shared = "/repo/packages/studio-shared/src/";
   for (const name of [
     "canonical-json",
-    "record-runtime",
     "record-table-columns",
     "field-label-values",
     "map-location-value",
@@ -197,6 +308,7 @@ it("groups small list helpers without pulling in designer or validation code", (
       "/repo/apps/admin/src/features/studio-engine/table-scroll.ts",
     ),
   ).toBe("record-helpers");
+  expect(adminModuleChunk(shared + "record-runtime.ts")).toBe("session-hooks");
   expect(adminModuleChunk(shared + "record-validation.ts")).toBeUndefined();
   expect(
     adminModuleChunk(
@@ -224,7 +336,8 @@ it("keeps optional menu and navigation controls outside the boot primitives", ()
   expect(
     bootPrimitiveChunk("/repo/apps/admin/src/components/ui/label.tsx?import"),
   ).toBe("boot-primitives");
-  expect(resolve("react-dialog")).toBeNull();
+  // The mobile sheet and notification bell open dialogs. Switches belong to the organizer.
+  expect(resolve("react-dialog")).toBe("boot-primitives");
   expect(resolve("react-switch")).toBeNull();
   expect(resolve("react-collection")).toBeNull();
   expect(resolve("react-menu")).toBeNull();
@@ -284,10 +397,13 @@ it("groups only the shell extension contracts and the static download icon", () 
     "packages/studio-shared/src/plugin-api.ts",
   ])
     expect(adminModuleChunk("/repo/" + file)).toBe("session-hooks");
-  for (const file of ["index", "runtime", "solution"])
+  for (const file of ["index", "runtime"])
     expect(
       adminModuleChunk(`/repo/packages/release-catalog/src/${file}.ts`),
-    ).toBeUndefined();
+    ).toBe("workspace-registry");
+  expect(
+    adminModuleChunk("/repo/packages/release-catalog/src/solution.ts"),
+  ).toBeUndefined();
   const icon = "/repo/node_modules/lucide-react/dist/esm/icons/download.mjs";
   expect(saviaManualChunk(icon)).toBe("loading-ui");
   expect(saviaManualChunk(icon + "?savia-configurable-icon")).toBeUndefined();
@@ -399,7 +515,12 @@ it("combines the Studio list transport and captions without eager history or des
   const resolve = group.name;
   if (typeof resolve !== "function") throw new Error("Missing isolated groups");
   expect(group.includeDependenciesRecursively).toBe(false);
-  for (const file of ["api.ts", "record-path.ts", "record-history-client.ts"]) {
+  for (const file of [
+    "api.ts",
+    "record-path.ts",
+    "record-history-client.ts",
+    "runtime.ts",
+  ]) {
     expect(resolve(root + "features/studio-engine/" + file)).toBe("studio-api");
   }
   for (const file of ["record-list.ts", "studio-screen-actions.ts"]) {
@@ -408,7 +529,6 @@ it("combines the Studio list transport and captions without eager history or des
   for (const file of [
     "features/studio-engine/record-history.tsx",
     "features/studio-engine/record-history-settings-form.tsx",
-    "features/studio-engine/runtime.ts",
     "i18n/locales/studio.ts",
     "i18n/locales/records.ts",
   ]) {
@@ -462,4 +582,23 @@ it("initializes shared navigation and registry exports before the hosted catalog
   expect(session?.moduleIds).toContain(values);
   expect(session?.moduleIds).not.toContain(catalog);
   expect(session?.imports).toEqual([]);
+});
+
+it("keeps the early session independent of UI and separates meeting logos from the lookup catalog", () => {
+  expect(
+    adminModuleChunk("/repo/packages/studio-shared/src/plugin-screens.ts"),
+  ).toBe("tenant-host");
+  expect(
+    adminModuleChunk(
+      "/repo/packages/studio-shared/src/plugin-locale-react.tsx",
+    ),
+  ).toBe("ui-base");
+  expect(
+    saviaManualChunk("/repo/node_modules/ra-core/dist/i18n/useTranslate.js"),
+  ).toBe("ui-base");
+  for (const logo of ["google-calendar", "microsoft-teams", "zoom"]) {
+    const file = "/repo/node_modules/@thesvg/react/dist/" + logo + ".js";
+    expect(saviaManualChunk(file)).toBe("meeting-icons");
+    expect(saviaManualChunk(file + "?savia-configurable-icon")).toBeUndefined();
+  }
 });

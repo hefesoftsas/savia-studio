@@ -17,7 +17,11 @@ function subscribe(listener: () => void) {
   };
 }
 
-const snapshot = () => runtime;
+export const getNotificationRuntime = () => runtime;
 export function useNotificationRuntime() {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  return useSyncExternalStore(
+    subscribe,
+    getNotificationRuntime,
+    getNotificationRuntime,
+  );
 }

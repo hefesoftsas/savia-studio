@@ -66,13 +66,25 @@ import {
   studioCacheOwner,
 } from "@/features/studio-engine/studio-query-cache";
 import { isReadAccessDenied } from "@/queries/read-state";
+import { isOfflineError } from "@/offline/offline-error";
+import {
+  getOnlineStatus,
+  subscribeOnlineStatus,
+} from "@/offline/connectivity-status";
+import { useOfflineRecordsAccess } from "./use-offline-records-access";
 import type { QueryClient } from "@tanstack/react-query";
 import { LocalSyncStatus } from "@/local-data/sync-status";
-import type { LocalWorkspace } from "@/local-data/workspaces";
+import type {
+  LocalWorkspace,
+  OfflineRecordsAccess,
+} from "@/local-data/workspaces";
 import { useRealtimeTopics } from "@/realtime/use-realtime";
 import { StudioRoot } from "@/route-pages";
 import "./embedded.css";
 
+const StudioEngine = StudioRoot.withPlaceholder(() => (
+  <RouteLoading variant="screens" />
+));
 const DashboardBuilder = lazy(
   () => import("../studio-engine/dashboard-builder"),
 );
@@ -125,6 +137,7 @@ export function StudioPage({
         scope: NonNullable<typeof scope>;
         tenants: StudioTenant[];
         error?: string;
+        disconnected?: boolean;
         source?: StudioTenant[];
       }
     | undefined
@@ -141,8 +154,32 @@ export function StudioPage({
   const [refreshingScope, setRefreshingScope] = useState<typeof scope>();
   const current = catalog?.scope === scope ? catalog : undefined;
   const tenants = current?.tenants ?? [];
-  const loading = !current;
-  const error = current?.error;
+  const {
+    tenantId: requestedTenantId,
+    object,
+    view,
+  } = parseStudioSearch(params.toString());
+  const offline = useOfflineRecordsAccess(
+    services,
+    sessionGeneration,
+    !!current?.disconnected &&
+      !tenants.length &&
+      !pluginStudio &&
+      location.pathname === "/studio" &&
+      (view === "records" ||
+        view === "create" ||
+        (view === "edit" && !!params.get("record"))),
+    requestedTenantId,
+    object,
+  );
+  const loading = !current || offline.pending;
+  const error = offline.pending
+    ? undefined
+    : current?.disconnected && !getOnlineStatus()
+      ? offline.access
+        ? undefined
+        : t("Conecta para verificar tu acceso al espacio de trabajo.")
+      : current?.error;
   const refreshing = scope !== undefined && refreshingScope === scope;
 
   useEffect(() => {
@@ -186,6 +223,13 @@ export function StudioPage({
             scope,
             tenants:
               !denied && previous?.scope === scope ? previous.tenants : [],
+            // Only a transport failure can start recovery. An intermittent
+            // outage on reconnect must leave an already open editor mounted.
+            disconnected:
+              !denied &&
+              isOfflineError(cause) &&
+              ((!cause?.status && navigator.onLine === false) ||
+                (previous?.scope === scope && previous.disconnected)),
             error,
           }));
         })
@@ -200,16 +244,26 @@ export function StudioPage({
     )
       refresh();
     window.addEventListener(STUDIO_TENANTS_CHANGED, refresh);
+    const unsubscribe = subscribeOnlineStatus(() => {
+      if (getOnlineStatus()) refresh();
+    });
     return () => {
       active = false;
       window.removeEventListener(STUDIO_TENANTS_CHANGED, refresh);
+      unsubscribe();
     };
   }, [scope]);
 
-  const { tenantId: requestedTenantId } = parseStudioSearch(params.toString());
   const recordLink = !pluginStudio && !!params.get("record");
-  const selected =
-    (recordLink || isPluginScreenPath) && requestedTenantId === undefined
+  const selected: StudioTenant | undefined = offline.access
+    ? {
+        id: `tenant:${offline.access.tenantId}`,
+        tenantId: offline.access.tenantId,
+        kind: "tenant",
+        label: t("Studio"),
+        apiBasePath: offline.access.apiBasePath,
+      }
+    : (recordLink || isPluginScreenPath) && requestedTenantId === undefined
       ? undefined
       : selectStudioTenant(tenants, requestedTenantId);
   useEffect(() => {
@@ -277,7 +331,14 @@ export function StudioPage({
       </label>
     ) : null;
 
-  const inlineActions = isMobile && selected && headerActions && !loading && !dashboards && !pluginStudio && params.get("view") !== "audit";
+  const inlineActions =
+    isMobile &&
+    selected &&
+    headerActions &&
+    !loading &&
+    !dashboards &&
+    !pluginStudio &&
+    params.get("view") !== "audit";
   const tenantContext = (
     <div className="flex flex-wrap items-center gap-2">
       {tenantSelector}
@@ -313,7 +374,10 @@ export function StudioPage({
           : "@container min-w-0 w-full"
       }
     >
-      {!inlineActions && selected && headerActions && params.get("view") !== "audit" ? (
+      {!inlineActions &&
+      selected &&
+      headerActions &&
+      params.get("view") !== "audit" ? (
         isMobile ? (
           <div className="mb-3 flex min-w-0 justify-end">{tenantContext}</div>
         ) : (
@@ -416,6 +480,7 @@ export function StudioPage({
         </Suspense>
       ) : selected ? (
         <StudioWorkspace
+          offline={offline.access}
           mobileActions={inlineActions ? tenantContext : null}
           key={`${sessionGeneration}:${selected.id}`}
           services={services}
@@ -518,6 +583,7 @@ function StudioRoom({ tenantId }: { tenantId: number }) {
 }
 
 function StudioWorkspace({
+  offline,
   mobileActions,
   services,
   tenant,
@@ -531,6 +597,7 @@ function StudioWorkspace({
 }: {
   services: AppServices;
   tenant: StudioTenant;
+  offline?: OfflineRecordsAccess;
   sessionGeneration: number;
   query: string;
   mobileActions?: import("react").ReactNode;
@@ -549,13 +616,18 @@ function StudioWorkspace({
     () => createEmbeddedTransport(services.apiClient, tenant.apiBasePath),
     [tenant.apiBasePath, services.apiClient],
   );
-  const [readyTransport, setReadyTransport] = useState<typeof transport | null>(
-    null,
-  );
-  const [workspace, setWorkspace] = useState<LocalWorkspace>();
+  const [ready, setReady] = useState<{
+    transport: typeof transport;
+    workspace?: LocalWorkspace;
+    access?: OfflineRecordsAccess;
+  }>();
+  // Reopen a still-pending offline request when the live catalog arrives.
+  // Once installed, keep the editor and its unsaved input across reconnects.
+  const openingAccess = ready?.transport === transport ? ready.access : offline;
   const [startupError, setStartupError] = useState<string>();
   const [studioClient, setStudioClient] = useState<QueryClient | null>(null);
   useLayoutEffect(() => {
+    setStartupError(undefined);
     let active = true;
     const isCurrent = () =>
       active &&
@@ -586,7 +658,11 @@ function StudioWorkspace({
       else
         void (async () => {
           try {
-            return (await services.authSession?.getIdentity?.())?.id;
+            return (
+              await services.authSession?.getIdentity?.({
+                waitForAvatar: false,
+              })
+            )?.id;
           } catch {
             return undefined;
           }
@@ -618,22 +694,26 @@ function StudioWorkspace({
           services.apiClient.requestResponse("/v1/request-pages" + path, init),
         navigate: (query, replace) => navigate.current(query, replace),
       });
-      setWorkspace(local);
-      setReadyTransport(() => transport);
+      setReady({ transport, workspace: local, access: openingAccess });
     };
     if (pluginStudio) install();
     else if (services.localData) {
-      void services.localData
-        .open(tenant.apiBasePath)
-        .then(install)
-        .catch((error) => {
-          if (isCurrent())
-            setStartupError(
-              error instanceof Error
+      const opening = openingAccess
+        ? services.localData.open(tenant.apiBasePath, openingAccess)
+        : services.localData.open(tenant.apiBasePath);
+      void opening.then(install).catch((error) => {
+        if (isCurrent())
+          setStartupError(
+            openingAccess &&
+              error instanceof Error &&
+              error.message ===
+                "Conecta para verificar tu acceso al espacio de trabajo."
+              ? t("Conecta para verificar tu acceso al espacio de trabajo.")
+              : error instanceof Error
                 ? error.message
                 : t("No se pudo abrir el espacio local."),
-            );
-        });
+          );
+      });
     } else install();
     return () => {
       active = false;
@@ -642,7 +722,14 @@ function StudioWorkspace({
       opened?.close();
       setStudioRuntime({ embedded: false });
     };
-  }, [transport, pluginStudio, sessionGeneration, services, tenant.id]);
+  }, [
+    transport,
+    pluginStudio,
+    sessionGeneration,
+    services,
+    tenant.id,
+    openingAccess,
+  ]);
   if (startupError)
     return (
       <div role="alert" className="p-4 text-sm text-destructive">
@@ -653,7 +740,7 @@ function StudioWorkspace({
   return (
     <>
       {!pluginStudio && <StudioRoom tenantId={tenant.tenantId} />}
-      {readyTransport !== transport || !studioClient ? (
+      {ready?.transport !== transport || !studioClient ? (
         <RouteLoading variant="screens" />
       ) : (
         <div
@@ -664,7 +751,7 @@ function StudioWorkspace({
           }
           title={pluginStudio ? undefined : t("Studio")}
         >
-          <LocalSyncStatus workspace={workspace} actions={mobileActions}>
+          <LocalSyncStatus workspace={ready.workspace} actions={mobileActions}>
             {pluginsPage ? (
               <Suspense fallback={<RouteLoading variant="screens" />}>
                 <PluginStoreManager
@@ -689,7 +776,7 @@ function StudioWorkspace({
                   apiClient={services.apiClient}
                   tenantId={tenant.tenantId}
                 >
-                  <StudioRoot
+                  <StudioEngine
                     embedded
                     search={query}
                     queryClient={studioClient}

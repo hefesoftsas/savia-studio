@@ -3,6 +3,7 @@ import { mcpMappingSchema } from "@savia/studio-shared/mcp-sources";
 import { pluginDevelopmentOpenApiPaths } from "./plugin-development-openapi";
 import { pluginEditorOpenApiPaths } from "./plugin-editor-openapi";
 import { hubspotObjects } from "../external-crm/hubspot-workspace-catalog";
+import { notificationRequests } from "@savia/studio-server/notifications/routes";
 import { recordPerformanceUpdateSchema } from "@savia/studio-server/schema";
 import {
   documentDeliveryRequestSchema,
@@ -174,7 +175,12 @@ function fieldSchema(field: StudioObject["config"]["fields"][string]): Schema {
     if (field.type === "DateTime" || c.dateTime === true)
       value.format = "date-time";
     if (field.type === "Time") value.pattern = "^([01]\\d|2[0-3]):[0-5]\\d$";
-    if (field.type === "Dropdown" && !c.relation)
+    if (
+      field.type === "Dropdown" &&
+      !c.relation &&
+      !c.collectionOptions &&
+      !c.collectionRelation
+    )
       value.enum = (field.options ?? []).map((o) => o.value);
   }
   // Empty optional values normalize to null; conditional requirements are evaluated by the shared engine.
@@ -191,6 +197,7 @@ function fieldSchema(field: StudioObject["config"]["fields"][string]): Schema {
       : {}),
     ...(c.formula ? { readOnly: true, "x-crm-formula": c.formula } : {}),
     ...(c.relation ? { "x-crm-relation": c.relation } : {}),
+    ...(c.collectionOptions ? { "x-crm-collection-options": true } : {}),
     ...(c.unique ? { "x-crm-unique": true } : {}),
     ...(c.visibleWhen ? { "x-crm-visible-when": c.visibleWhen } : {}),
     ...(c.requiredWhen ? { "x-crm-required-when": c.requiredWhen } : {}),
@@ -1319,8 +1326,18 @@ export async function dynamicOpenApi(
   const notificationRoutes = [
     ["/notifications", "get", "List personal notifications", null],
     ["/notifications/count", "get", "Count personal notifications", null],
-    ["/notifications/read-all", "post", "Mark inbox as read", null],
-    ["/notifications/{id}/read", "post", "Mark notification read state", null],
+    [
+      "/notifications/read-all",
+      "post",
+      "Mark account and current workspace inbox as read",
+      notificationRequests.readAllBody,
+    ],
+    [
+      "/notifications/{id}/read",
+      "post",
+      "Mark notification read state",
+      notificationRequests.readBody,
+    ],
     ["/notifications/{id}/archive", "post", "Archive notification", null],
     [
       "/notifications/{id}/resolve",
@@ -1335,7 +1352,12 @@ export async function dynamicOpenApi(
       null,
     ],
     ["/notifications/follows", "get", "List followed collections", null],
-    ["/notifications/follow", "post", "Follow a collection", null],
+    [
+      "/notifications/follow",
+      "post",
+      "Follow a collection",
+      notificationRequests.followBody,
+    ],
     [
       "/notifications/follow/{collection}",
       "delete",
@@ -1349,20 +1371,32 @@ export async function dynamicOpenApi(
       summary,
       tags: ["Notifications"],
       parameters:
-        path.includes("{id}") || path.includes("{collection}")
-          ? [
-              {
-                in: "path",
-                name: path.includes("{id}") ? "id" : "collection",
-                required: true,
-                schema: { type: "string" },
-              },
-            ]
-          : [],
+        path === "/notifications" || path === "/notifications/count"
+          ? Object.entries(notificationRequests.inboxQuery.shape)
+              .filter(
+                ([name]) => path === "/notifications" || name === "filter",
+              )
+              .map(([name, schema]) =>
+                parameter(
+                  name,
+                  "query",
+                  z.toJSONSchema(schema, { io: "input" }),
+                ),
+              )
+          : path.includes("{id}") || path.includes("{collection}")
+            ? [
+                {
+                  in: "path",
+                  name: path.includes("{id}") ? "id" : "collection",
+                  required: true,
+                  schema: { type: "string" },
+                },
+              ]
+            : [],
       ...(body
         ? {
             requestBody: {
-              required: true,
+              required: path !== "/notifications/read-all",
               content: json(z.toJSONSchema(body)),
             },
           }

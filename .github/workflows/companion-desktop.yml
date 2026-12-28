@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "apps/companion/**"
+      - "docs/companion/skills/**"
+      - "docs/companion/agents/**"
       - "apps/runner/native/**"
       - ".github/workflows/companion-desktop.yml"
   workflow_dispatch:
@@ -38,5 +40,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @savia/companion build
+      - name: Test chat and provider interactions
+        if: runner.os == 'macOS'
+        run: pnpm --filter @savia/companion test
       - run: cargo test --locked
         working-directory: apps/companion/src-tauri
+      - name: Test personal sign-in with local fixtures
+        run: cargo test --locked --features personal-chatgpt
+        working-directory: apps/companion/src-tauri
+      - name: Test native chat transports
+        run: cargo test --locked
+        working-directory: apps/runner/native

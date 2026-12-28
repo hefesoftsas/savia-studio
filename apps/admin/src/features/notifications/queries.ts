@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSessionReadsPaused } from "@/auth/logout-progress";
 import { useSessionGeneration } from "@/auth/session-scope";
+import { useOnlineStatus } from "@/offline/use-online-status";
 import { useRealtimeQuery } from "@/realtime/use-realtime-query";
 import {
   notificationClient,
@@ -21,11 +22,19 @@ function inboxReadMeta(sessionGeneration: number) {
   };
 }
 
+// Admin queries also run on disconnected starts so the local replica can
+// serve them. The inbox and its header badge both require a live API.
+function useNotificationReadsEnabled() {
+  const online = useOnlineStatus();
+  const paused = useSessionReadsPaused();
+  return online && !paused;
+}
+
 export function useUnreadNotifications(
   client: NotificationClient = notificationClient,
 ) {
   const sessionGeneration = useSessionGeneration();
-  const enabled = !useSessionReadsPaused();
+  const enabled = useNotificationReadsEnabled();
   const queryKey = notificationReadKey(sessionGeneration, "unread-count");
   useRealtimeQuery({
     topics: ["notifications"],
@@ -51,7 +60,7 @@ export function useNotificationInbox(
   client: NotificationClient = notificationClient,
 ) {
   const sessionGeneration = useSessionGeneration();
-  const enabled = !useSessionReadsPaused();
+  const enabled = useNotificationReadsEnabled();
   const queryKey = notificationReadKey(sessionGeneration, "inbox", filter);
   useRealtimeQuery({
     topics: ["notifications"],

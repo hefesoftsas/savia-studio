@@ -1,5 +1,5 @@
+import { SaviaRequestWorkspaceContext } from "./savia-request-context";
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -49,7 +49,7 @@ import {
 } from "@/auth/session-scope";
 import { isReadAccessDenied } from "@/queries/read-state";
 
-type WorkspaceValue = {
+export type WorkspaceValue = {
   active: boolean;
   view: SaviaRequestView;
   flows: FlowSummary[];
@@ -91,8 +91,6 @@ type WorkspaceValue = {
     run?: { mode: string; status: string; createdAt: string },
   ): void;
 };
-
-const SaviaRequestWorkspaceContext = createContext<WorkspaceValue | null>(null);
 
 export type SaviaRequestView = "flow" | "secretos";
 

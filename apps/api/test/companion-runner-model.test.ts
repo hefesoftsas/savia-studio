@@ -15,6 +15,30 @@ import {
 
 const modelId = "muse-ember-1.1";
 
+it("preserves an allowlisted Runner model in response metadata", async () => {
+  const run = vi.fn().mockResolvedValue({
+    ...completion({ content: "Selected model." }),
+    model: "gpt-5.6-luna",
+  });
+  const result = await generateText({
+    model: createCompanionRunnerModel(run),
+    prompt: "Hello",
+  });
+  expect(result.response.modelId).toBe("gpt-5.6-luna");
+  expect(run.mock.calls[0][0].model).toBe(modelId);
+  run.mockResolvedValue({
+    ...completion({ content: "Hello" }),
+    model: "unknown-model",
+  });
+  await expect(
+    generateText({
+      model: createCompanionRunnerModel(run),
+      prompt: "Hello",
+      maxRetries: 0,
+    }),
+  ).rejects.toThrow();
+});
+
 function completion(message: Record<string, unknown>, finishReason = "stop") {
   return {
     id: "runner-completion",
@@ -35,10 +59,15 @@ it("encodes a Savia image as a user-scoped inline vision job", async () => {
   const run = vi.fn().mockResolvedValue(completion({ content: "Green." }));
   const result = await generateText({
     model: createCompanionRunnerModel(run),
-    messages: [{
-      role: "user",
-      content: [{ type: "text", text: "Name the color." }, { type: "image", image: new URL(url) }],
-    }],
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Name the color." },
+          { type: "image", image: new URL(url) },
+        ],
+      },
+    ],
   });
   expect(result.text).toBe("Green.");
   const request = companionVisionRequestSchema.parse(run.mock.calls[0][0]);
@@ -49,10 +78,12 @@ it("encodes a Savia image as a user-scoped inline vision job", async () => {
       { type: "image_url", image_url: { url } },
     ],
   });
-  expect(companionVisionRequestSchema.safeParse({
-    ...request,
-    messages: [{ ...request.messages[0], role: "assistant" }],
-  }).success).toBe(false);
+  expect(
+    companionVisionRequestSchema.safeParse({
+      ...request,
+      messages: [{ ...request.messages[0], role: "assistant" }],
+    }).success,
+  ).toBe(false);
 });
 
 it("uses the Companion model and executes registered tools on the Savia server", async () => {
@@ -142,13 +173,23 @@ it("keeps labor research separate from model output and rejects foreign URLs", a
   const laborEvidence = { statute: null, court: [] };
   const result = { ...completion({ content: "Respuesta" }), laborEvidence };
   const run = vi.fn().mockResolvedValue(result);
-  const model = createCompanionRunnerModel(run, { labor: { topic: "despido", received } });
-  expect((await generateText({ model, prompt: "caso" })).text).toBe("Respuesta");
+  const model = createCompanionRunnerModel(run, {
+    labor: { topic: "despido", received },
+  });
+  expect((await generateText({ model, prompt: "caso" })).text).toBe(
+    "Respuesta",
+  );
   expect(run.mock.calls[0][0].laborTopic).toBe("despido");
   expect(received).toHaveBeenCalledWith(laborEvidence);
-  run.mockResolvedValue({ ...result, laborEvidence: {
-    statute: { title: "Ley", excerpt: "texto", url: "https://example.org/" }, court: [],
-  } });
-  await expect(generateText({ model, prompt: "caso", maxRetries: 0 })).rejects.toThrow();
+  run.mockResolvedValue({
+    ...result,
+    laborEvidence: {
+      statute: { title: "Ley", excerpt: "texto", url: "https://example.org/" },
+      court: [],
+    },
+  });
+  await expect(
+    generateText({ model, prompt: "caso", maxRetries: 0 }),
+  ).rejects.toThrow();
   expect(received).toHaveBeenCalledTimes(1);
 });

@@ -139,7 +139,9 @@ export default function PluginProjectWorkspace({
   const key = (id: string) =>
     `savia:plugin-project:${encodeURIComponent(owner.current)}:${tenantId}:${id}`;
   async function requireOwner(expectedOwner: string) {
-    const identity = await services.authSession.getIdentity();
+    const identity = await services.authSession.getIdentity({
+      waitForAvatar: false,
+    });
     if (
       String(identity?.id) !== expectedOwner ||
       owner.current !== expectedOwner
@@ -623,7 +625,9 @@ export default function PluginProjectWorkspace({
     mounted.current = true;
     let cancelled = false;
     void (async () => {
-      const identity = await services.authSession.getIdentity();
+      const identity = await services.authSession.getIdentity({
+        waitForAvatar: false,
+      });
       if (cancelled) return;
       if (!identity?.id) throw new Error("A signed-in identity is required.");
       owner.current = String(identity.id);

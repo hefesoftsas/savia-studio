@@ -107,3 +107,17 @@ condition = "AND"
 paths = ['''^apps/admin/src/features/savia-request/request-transfer\.test\.ts$''']
 regexTarget = "line"
 regexes = ['''^\s*"curl -u account:private https://example\.test/items",\s*$''']
+
+[[allowlists]]
+description = "Synthetic RS256 test JWT in Companion ChatGPT OAuth unit test"
+condition = "AND"
+paths = ['''^apps/companion/src-tauri/src/chat_plan/oauth/jwt\.rs$''']
+regexTarget = "secret"
+regexes = ['''^eyJhbGciOiJSUzI1NiIsImtpZCI6InRlc3Qta2V5In0\.eyJpc3MiOiJodHRwczovL2F1dGgub3BlbmFpLmNvbSIsImF1ZCI6Im9haWFwcF90ZXN0IiwiZXhwIjoyMDAwLCJpYXQiOjkwMCwic3ViIjoic3ViamVjdCIsIm5vbmNlIjoibm9uY2UiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZX0\.rqhphHOUpdbGFljscqP-O-qx4SX9TxHoDestbaTUtDgiSIMtiKtbNLFiT3cQxAEi2uLex2ZBUSfizHhesme31DCR_E8H_H_9ZkHW56iojnqffXb0UTvP321Rw25LlCYJTydDcU-vu-USzKjm-Qhj2XasX79aPvTctBnRzbwylSP7w_sX1TtKBp9ixXQDpTp5iafuaPNfqsEnY2MxKLLeqcvg0vCcC2bQM12jTCQUfTEUifs8m4VEnLaGtEYtyTPtm7i0hnLAo-2RsciphKbzMrj24IzzTJlFzHOv1b-qFcYaeRPu3sJO3lPc3jfYlEVqH-FqgczsF4RFIFMjTwna4g$''']
+
+[[allowlists]]
+description = "Synthetic compatible provider ID fixture in Companion chat catalog unit test"
+condition = "AND"
+paths = ['''^apps/companion/src/chat/catalog\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^compatible-0123456789abcdef0123456789abcdef$''']

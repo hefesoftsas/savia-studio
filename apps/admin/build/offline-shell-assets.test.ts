@@ -1,5 +1,56 @@
 import { expect, it } from "vitest";
-import { collectOfflineShellAssets } from "./offline-shell-assets";
+import {
+  collectOfflineShellAssets,
+  offlineShellManifest,
+} from "./offline-shell-assets";
+
+it("keeps the emitted stylesheet and rejects a missing JavaScript placeholder", () => {
+  const page = { url: "index.html", revision: "page" };
+  const style = { url: "assets/table.css", revision: "style" };
+  const icon = { url: "icon.png", revision: "icon" };
+  const entries = [
+    page,
+    style,
+    icon,
+    { url: "assets/optional.js", revision: "optional" },
+    { url: "flows-ui/index.html", revision: "flows" },
+  ];
+  const required = new Map([[style.url, 20]]);
+  expect(offlineShellManifest(entries, required)).toEqual([page, style, icon]);
+  required.set("assets/table.js", 0);
+  expect(() => offlineShellManifest(entries, required)).toThrow(
+    "Missing offline shell assets: assets/table.js",
+  );
+});
+
+it("leaves legacy artwork online while keeping the current logo fallback, icons and splash offline", () => {
+  const current = [
+    "savia-logo-large-480.webp",
+    "savia-logo-large.png",
+    "apple-touch-icon-v5.png",
+    "savia-icon-192-v3.png",
+    "savia-icon-512-v3.png",
+    "savia-maskable-192-v5.png",
+    "savia-maskable-512-v5.png",
+    "savia-splash-192-v1.png",
+    "favicon-32-v3.png",
+    "site.webmanifest",
+  ].map((url) => ({ url }));
+  const legacy = [
+    "logo.png",
+    ...[3, 4].flatMap((version) => [
+      `apple-touch-icon-v${version}.png`,
+      `savia-maskable-192-v${version}.png`,
+      `savia-maskable-512-v${version}.png`,
+    ]),
+  ].map((url) => ({ url }));
+  expect(offlineShellManifest([...legacy, ...current], new Map())).toEqual(
+    current,
+  );
+  expect(offlineShellManifest(legacy, new Map([["logo.png", 1]]))).toEqual([
+    { url: "logo.png" },
+  ]);
+});
 
 it("precaches record routes and their static closure without traversing optional editors or icon catalogs", () => {
   const chunk = (
@@ -56,6 +107,7 @@ it("precaches record routes and their static closure without traversing optional
     "session.js": chunk("session.js", "session"),
     "private-app.js": chunk("private-app.js", "/src/app.tsx", ["shared.js"]),
     "management.js": chunk("management.js", "/api/administration-providers.ts"),
+    "guide.js": chunk("guide.js", "/components/tour/screen-guide.ts"),
     "tenants.js": chunk("tenants.js", "/tenants/tenant-pages.tsx", [
       "tenant-form.js",
     ]),
@@ -78,6 +130,24 @@ it("precaches record routes and their static closure without traversing optional
       [],
       ["records.js", "studio.js", "replica.js", "spreadsheet.js"],
     ),
+    "office-home.js": chunk(
+      "office-home.js",
+      "/office-suite/office-suite-page.tsx",
+      ["office-api.js"],
+      ["office-engine.js"],
+    ),
+    "office-api.js": chunk("office-api.js", "/office/office-api.ts"),
+    "pages-home.js": chunk(
+      "pages-home.js",
+      "/pages/pages-page.tsx",
+      ["list.js"],
+      ["archive.js", "editor.js"],
+    ),
+    "list.js": chunk("list.js", "/pages/index-client.ts"),
+    "archive.js": chunk("archive.js", "/pages/page-archive.tsx", [
+      "archive-dialog.js",
+    ]),
+    "archive-dialog.js": chunk("archive-dialog.js", "archive-dialog"),
     "audit.js": chunk("audit.js", "/studio-engine/audit-panel.tsx"),
     "plugin-frame.js": {
       ...chunk("plugin-frame.js", "", ["plugin-bridge.js"]),
@@ -138,8 +208,15 @@ it("precaches record routes and their static closure without traversing optional
       "entry.js",
       "private-app.js",
       "refresh.js",
+      "office-home.js",
+      "office-api.js",
+      "pages-home.js",
+      "list.js",
+      "archive.js",
+      "archive-dialog.js",
       "session.js",
       "management.js",
+      "guide.js",
       "tenants.js",
       "tenant-form.js",
       "sidebar-drag.js",

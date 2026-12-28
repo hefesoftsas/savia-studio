@@ -24,12 +24,19 @@ import {
 } from "@/auth/session-scope";
 import { isReadAccessDenied } from "@/queries/read-state";
 import type { AppServices } from "@/app-services";
+import type { WorkspaceRoute } from "@/features/tenants/workspace-route";
 import { RoleEditor } from "./role-editor";
 import { AssignmentEditor } from "./assignment-editor";
 import { WorkspaceOptionsPanel } from "@/features/workspace-options/workspace-options-panel";
 import { workspaceOptionMessages } from "@/features/workspace-options/messages";
 const AuditBrowser = lazy(() => import("./audit-browser"));
-export function RolePages({ services }: { services: AppServices }) {
+export function RolePages({
+  services,
+  workspace,
+}: {
+  services: AppServices;
+  workspace?: WorkspaceRoute;
+}) {
   const t = useMessages(accessMessages);
   const optionText = useMessages(workspaceOptionMessages);
   const paused = useSessionReadsPaused();
@@ -48,6 +55,7 @@ export function RolePages({ services }: { services: AppServices }) {
   }>();
 
   const hasResolvedInitialScopes = useRef(false);
+  const requestedTenantId = workspace?.requestedTenantId;
   const scopesKey = useMemo(
     () => ["access-control", "scopes", generation],
     [generation],
@@ -69,9 +77,14 @@ export function RolePages({ services }: { services: AppServices }) {
     if (!scopes.data || paused || scopesDenied) return;
     if (!hasResolvedInitialScopes.current) {
       hasResolvedInitialScopes.current = true;
-      if (!requestedScope && scopes.data.length) {
-        setSelectedScope(`tenant:${scopes.data[0].tenantId}`);
-      }
+      const initial =
+        requestedTenantId === undefined
+          ? scopes.data[0]
+          : scopes.data.find(
+              (entry) => String(entry.tenantId) === requestedTenantId,
+            );
+      if (!requestedScope && initial)
+        setSelectedScope(`tenant:${initial.tenantId}`);
       return;
     }
     if (
@@ -83,7 +96,14 @@ export function RolePages({ services }: { services: AppServices }) {
       setSelectedScope("");
       setEditor(undefined);
     }
-  }, [scopes.data, requestedScope, selectedScope, paused, scopesDenied]);
+  }, [
+    scopes.data,
+    requestedTenantId,
+    requestedScope,
+    selectedScope,
+    paused,
+    scopesDenied,
+  ]);
   useEffect(() => {
     if (paused) return;
     const refreshScopes = async () => {
@@ -179,9 +199,12 @@ export function RolePages({ services }: { services: AppServices }) {
             <select
               className="h-11 min-w-0 max-w-full rounded-md border bg-background px-3 md:min-w-48"
               value={scope}
-              disabled={scopes.isFetching}
+              disabled={!scopes.data?.length || scopes.isFetching}
               onChange={(e) => {
-                setSelectedScope(e.target.value);
+                const id = e.target.value.slice("tenant:".length);
+                if (workspace && id !== requestedTenantId)
+                  workspace.selectTenant(id);
+                else setSelectedScope(e.target.value);
                 setEditor(undefined);
               }}
             >

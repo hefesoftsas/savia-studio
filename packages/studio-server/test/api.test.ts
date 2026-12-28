@@ -56,7 +56,9 @@ afterAll(async () => {
 });
 describe("Hono + real isolated D1", () => {
   it("seeds idempotently and ignores tenant IDs supplied by clients", async () => {
-    await json("/bootstrap", "POST");
+    const seeded = await request("/bootstrap", "POST");
+    expect(seeded.status).toBe(200);
+    expect(seeded.headers.has("X-Savia-Bootstrap-Replica")).toBe(false);
     expect((await json("/objects")).data).toHaveLength(5);
     await platform.env.DB.prepare(
       "INSERT INTO studio_objects(tenant_id,name,label,config) VALUES (?,?,?,?)",
@@ -1280,7 +1282,9 @@ it("only snapshots missing schema versions for the bootstrapped tenant", async (
       { method: "POST" },
       platform.env,
     );
-  expect((await bootstrap()).status).toBe(200);
+  const first = await bootstrap();
+  expect(first.status).toBe(200);
+  expect(first.headers.get("X-Savia-Bootstrap-Replica")).toBe("unchanged");
   await db
     .prepare(
       "UPDATE studio_objects SET label='Changed' WHERE tenant_id=? AND name='probe'",

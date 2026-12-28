@@ -2,11 +2,18 @@
 
 The visual capture harness renders the real Admin React routes with local,
 synthetic API fixtures. It captures desktop and mobile views for My Day, My
-Pages, Recordings (audio files and sessions), Bookings management, and an
+Pages, Office, Recordings (audio files and sessions), Bookings management, and an
 individual public booking link with a selected appointment date and time. The
 public booking capture stops on availability. It does not submit a reservation.
 It does not write to Savia APIs or contact external services. Requests outside
 the selected localhost Admin origin are blocked in the browser.
+
+The standard run produces 14 captures across seven scenarios. Certification
+adds a dark tablet to each scenario for 21 captures. The Spanish Office
+screen includes the new document controls and two synthetic saved files.
+It checks the workspace before opening an editor. No document is created.
+An isolated production build supplies exactly one release manifest per
+module to the offline harness. Development runs use the local catalog.
 
 ## Run
 

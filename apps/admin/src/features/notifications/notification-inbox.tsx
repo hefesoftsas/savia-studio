@@ -3,6 +3,8 @@ import { useTranslate } from "ra-core";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
+import { getOnlineStatus } from "@/offline/connectivity-status";
+import { useOnlineStatus } from "@/offline/use-online-status";
 import {
   getSessionGeneration,
   useSessionGeneration,
@@ -77,14 +79,16 @@ export function NotificationInbox({
   const t = (key: string) => translate(`savia.notificationInbox.${key}`);
   const queryClient = useQueryClient();
   const sessionGeneration = useSessionGeneration();
+  const online = useOnlineStatus();
   const inbox = useNotificationInbox(filter, client);
   const isCurrentSession = () => sessionGeneration === getSessionGeneration();
-  const canRunAction = () =>
+  const hasInboxAccess = () =>
     isCurrentSession() &&
     !getSessionReadsPaused() &&
     queryClient.getQueryData(
       notificationReadKey(sessionGeneration, "inbox", filter),
     ) !== undefined;
+  const canRunAction = () => getOnlineStatus() && hasInboxAccess();
 
   const refresh = () => {
     const queryKeys = [
@@ -94,7 +98,7 @@ export function NotificationInbox({
         .findAll({ queryKey: notificationReadKey(sessionGeneration, "inbox") })
         .map(({ queryKey }) => queryKey),
     ];
-    if (getSessionReadsPaused())
+    if (getSessionReadsPaused() || !getOnlineStatus())
       return Promise.all(
         queryKeys.map((queryKey) =>
           queryClient.invalidateQueries({
@@ -125,7 +129,7 @@ export function NotificationInbox({
         if (isCurrentSession()) return refresh();
       });
     } catch {
-      if (canRunAction())
+      if (hasInboxAccess())
         setActionError({ sessionGeneration, message: t("actionError") });
     } finally {
       setBusy((current) => {
@@ -182,7 +186,7 @@ export function NotificationInbox({
           type="button"
           variant="outline"
           size="sm"
-          disabled={busyIds.size > 0 || inbox.data === undefined}
+          disabled={!online || busyIds.size > 0 || inbox.data === undefined}
           onClick={() => void run("read-all", markAllRead)}
         >
           {busyIds.has("read-all") ? (
@@ -222,7 +226,12 @@ export function NotificationInbox({
       </div>
 
       <div className="mt-4 flex flex-col gap-3">
-        {inbox.isPending && (
+        {!online && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("offline")}
+          </p>
+        )}
+        {online && inbox.isPending && (
           <div
             role="status"
             aria-label={t("loading")}
@@ -244,14 +253,14 @@ export function NotificationInbox({
           </div>
         )}
 
-        {inbox.isRefetchError && (
+        {online && inbox.isRefetchError && (
           <ReadRefreshStatus
             error={t("loadError")}
             onRetry={() => void refresh()}
           />
         )}
 
-        {inbox.isError && inbox.data === undefined && (
+        {online && inbox.isError && inbox.data === undefined && (
           <Alert variant="destructive" className="rounded-2xl">
             <CircleAlert aria-hidden="true" />
             <AlertTitle>{t("loadError")}</AlertTitle>
@@ -381,7 +390,7 @@ export function NotificationInbox({
                                 ? undefined
                                 : "col-span-2"
                             }
-                            disabled={busyItem}
+                            disabled={!online || busyItem}
                             onClick={() =>
                               void run(item.id, () =>
                                 client.setRead(item.id, true),
@@ -405,7 +414,7 @@ export function NotificationInbox({
                             variant="ghost"
                             size="sm"
                             className="col-span-2 max-md:order-first max-md:bg-accent max-md:text-accent-foreground"
-                            disabled={busyItem}
+                            disabled={!online || busyItem}
                             onClick={() =>
                               void run(item.id, () => client.resolve(item.id))
                             }
@@ -433,7 +442,7 @@ export function NotificationInbox({
                             variant="ghost"
                             size="sm"
                             className={unread ? undefined : "col-span-2"}
-                            disabled={busyItem}
+                            disabled={!online || busyItem}
                             onClick={() =>
                               void run(item.id, () => client.archive(item.id))
                             }
@@ -457,7 +466,7 @@ export function NotificationInbox({
             );
           })}
         </ul>
-        {inbox.hasNextPage && (
+        {online && inbox.hasNextPage && (
           <div className="flex flex-col items-center gap-2 py-2">
             {inbox.isFetchNextPageError && (
               <p role="alert" className="text-sm text-destructive">

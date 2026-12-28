@@ -1,5 +1,10 @@
 import { pushQueuedBundles, resolveBundleFromServer } from "./bundle-sync";
 import { liveQuery, type Subscription } from "dexie";
+import {
+  getOnlineStatus,
+  subscribeOnlineStatus,
+  verifyOnlineStatus,
+} from "@/offline/connectivity-status";
 import type { StudioRecord } from "@savia/studio-shared/metadata";
 import type { CollectionManifest, PullBatch, SyncTransport } from "./contracts";
 import type { LocalStore } from "./store";
@@ -107,10 +112,15 @@ export async function syncOnce(
       (!requestedCollection || collection.name === requestedCollection) &&
       collection.capability !== "remote",
   );
-  // The bundle scan already read the whole queue. A later commit wakes the
-  // coordinator and preempts a background pull. For non-empty queues keep
-  // the fresh per-collection reads after bundle acknowledgements.
+  // Recheck which collections still have work after bundle acknowledgements.
+  // The index includes rejected predecessors as well as pending changes.
+  // A later commit wakes the coordinator and preempts an automatic pull.
+  const queuedCollections =
+    hadQueuedWrites && collections.length > 1
+      ? new Set(await store.db.outbox.orderBy("collection").uniqueKeys())
+      : undefined;
   for (const collection of hadQueuedWrites ? collections : []) {
+    if (queuedCollections && !queuedCollections.has(collection.name)) continue;
     if (collection.capability === "read-write") {
       const mutations = await store.db.outbox
         .where("collection")
@@ -276,11 +286,27 @@ export function createSyncCoordinator(
     attempt = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let subscription: Subscription | undefined;
+  let unsubscribeConnectivity: (() => void) | undefined;
   const controllers = new Set<AbortController>();
   let generation = 0;
-  let backgroundController: AbortController | undefined;
-  let backgroundPull = false;
-  let prioritizeWrites = false;
+  let fullPass = 0;
+  let completedFullPass = 0;
+  // A slow bootstrap can overlap the entire first automatic sync. Check
+  // that interval in this coordinator only, without any wall-clock cutoff.
+  const watchFullSync = () => {
+    const before = fullPass;
+    const owner = generation;
+    return () =>
+      started &&
+      generation === owner &&
+      completedFullPass > before &&
+      completedFullPass === fullPass;
+  };
+  // Only automatic work can yield. A manual refresh or an explicitly
+  // requested collection must finish before reporting success.
+  let automaticController: AbortController | undefined;
+  let automaticPhase: "manifest" | "push" | "pull" = "manifest";
+  let yieldBeforePull = false;
   const foreground = new Map<string, Promise<void>>();
   const synchronize = async (
     collection?: string,
@@ -289,15 +315,21 @@ export function createSyncCoordinator(
   ) => {
     const controller = new AbortController();
     controllers.add(controller);
-    if (background) backgroundController = controller;
+    const pass = collection ? undefined : ++fullPass;
+    if (background) {
+      automaticController = controller;
+      automaticPhase = "manifest";
+    }
     store.setSyncing(true);
     try {
       await syncOnce(
         store,
         async (path, init) => {
-          if (background && path.startsWith("/api/local-sync/pull/")) {
-            backgroundPull = true;
-            if (prioritizeWrites) controller.abort();
+          if (automaticController === controller) {
+            if (path.startsWith("/api/local-sync/pull/")) {
+              automaticPhase = "pull";
+              if (yieldBeforePull) controller.abort();
+            } else if (init?.method === "POST") automaticPhase = "push";
           }
           controller.signal.throwIfAborted();
           const response = await transport(path, {
@@ -309,15 +341,27 @@ export function createSyncCoordinator(
         },
         expectedPrincipalId,
         collection,
-        onManifest,
+        onManifest &&
+          (async () => {
+            await onManifest();
+            controller.signal.throwIfAborted();
+            // A cached view is now authorized and can render. The same pass
+            // continues with the verified policy, but unrelated pulls may yield.
+            if (!collection && started) {
+              automaticController = controller;
+              automaticPhase = "push";
+              yieldBeforePull = false;
+            }
+          }),
       );
-      if (!collection) {
+      if (pass !== undefined) {
         await store.db.syncState.put({
           collection: "$sync",
           hydrated: true,
           lastSyncedAt: Date.now(),
         });
         store.setSyncError();
+        if (!controller.signal.aborted) completedFullPass = pass;
       }
     } catch (error) {
       if (
@@ -338,10 +382,7 @@ export function createSyncCoordinator(
     } finally {
       store.setSyncing(false);
       controllers.delete(controller);
-      if (backgroundController === controller) {
-        backgroundController = undefined;
-        backgroundPull = false;
-      }
+      if (automaticController === controller) automaticController = undefined;
     }
   };
   let lastPending = new Set<string>();
@@ -354,9 +395,19 @@ export function createSyncCoordinator(
   };
   const run = async () => {
     if (!started || running || foreground.size) return;
+    // The online event wakes the coordinator immediately. Keep the regular
+    // watchdog in case the browser misses it, without reporting a sync error
+    // for every local edit while the device is deliberately disconnected.
+    if (!getOnlineStatus()) {
+      schedule(60_000);
+      // Recover when the browser's hint changed without an online event.
+      if (typeof window !== "undefined" && navigator.onLine)
+        void verifyOnlineStatus({ background: true });
+      return;
+    }
     running = true;
     requested = false;
-    prioritizeWrites = false;
+    yieldBeforePull = false;
     try {
       // Without Web Locks, fail closed: a per-tab mutex cannot prevent duplicate pushes.
       if (!globalThis.navigator?.locks) {
@@ -378,7 +429,7 @@ export function createSyncCoordinator(
       // One central watchdog catches remote changes and leader tab closure; no screen polling.
       schedule(requested ? 5_000 : 60_000);
     } catch (error) {
-      if (prioritizeWrites && (error as Error)?.name === "AbortError") {
+      if (yieldBeforePull && (error as Error)?.name === "AbortError") {
         schedule(0);
         return;
       }
@@ -398,11 +449,12 @@ export function createSyncCoordinator(
   const start = () => {
     if (started) return;
     started = true;
-    globalThis.addEventListener?.("online", requestSync);
-    subscription = liveQuery(async () =>
-      (await store.db.outbox.toArray())
-        .filter((m) => m.state === "pending")
-        .map((m) => m.mutationId),
+    if (typeof window !== "undefined")
+      unsubscribeConnectivity = subscribeOnlineStatus(() => {
+        if (getOnlineStatus()) requestSync();
+      });
+    subscription = liveQuery(() =>
+      store.db.outbox.where("state").equals("pending").primaryKeys(),
     ).subscribe({
       next: (value) => {
         const added = value.some((id) => !lastPending.has(id));
@@ -410,15 +462,16 @@ export function createSyncCoordinator(
         if (!added || !started) return;
         // A local commit may arrive while an unrelated collection is pulling.
         // Yield at a read boundary only. Never abort an in-flight push for this.
-        if (backgroundController) {
-          prioritizeWrites = true;
-          if (backgroundPull) backgroundController.abort();
+        if (automaticController) {
+          yieldBeforePull = true;
+          if (automaticPhase === "pull") automaticController.abort();
         }
         requestSync();
       },
     });
     void store.db.outbox
-      .filter((m) => m.state === "pending")
+      .where("state")
+      .equals("pending")
       .count()
       .then((pending) => {
         if (!started) return;
@@ -435,7 +488,8 @@ export function createSyncCoordinator(
     generation++;
     for (const controller of controllers) controller.abort();
     subscription?.unsubscribe();
-    globalThis.removeEventListener?.("online", requestSync);
+    unsubscribeConnectivity?.();
+    unsubscribeConnectivity = undefined;
   };
   const syncNow = (
     collection?: string,
@@ -462,9 +516,13 @@ export function createSyncCoordinator(
       };
       if (await ready()) return;
       // Provisioning and the initial access check take priority over polling.
-      // Aborted pushes keep their durable mutation IDs and are safe to retry.
-      if (collection || onManifest) backgroundController?.abort();
-      const resumeAfterRecovery = Boolean((await store.status()).syncError);
+      // Do not cut off an in-flight write. Wait for its acknowledgement,
+      // then yield at the next pull boundary.
+      if (automaticController && (collection || onManifest)) {
+        yieldBeforePull = true;
+        if (automaticPhase !== "push") automaticController.abort();
+      }
+      const resumeAfterRecovery = store.hasSyncError;
       await navigator.locks.request(
         `savia-sync:${store.scope}`,
         { mode: "exclusive" },
@@ -533,5 +591,5 @@ export function createSyncCoordinator(
       controllers.delete(controller);
     }
   };
-  return { start, requestSync, syncNow, resolveBundle, stop };
+  return { start, requestSync, syncNow, watchFullSync, resolveBundle, stop };
 }

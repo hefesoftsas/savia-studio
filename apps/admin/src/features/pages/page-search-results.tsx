@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ChevronRight, FileText, Folder } from "lucide-react";
 import { useAppLocale, useMessages, intlLocale } from "@/i18n/core";
 import type { PageSummary } from "./client";
-import { pagesMessages } from "./messages";
+import { pagesHomeMessages } from "./home-messages";
 
 export type PageSearchResult = PageSummary & { excerpt?: string };
 
@@ -40,7 +40,7 @@ export function PageSearchResultContent({
   page: PageSearchResult;
   query: string;
 }) {
-  const t = useMessages(pagesMessages);
+  const t = useMessages(pagesHomeMessages);
   const locale = intlLocale(useAppLocale());
   const excerpt = page.excerpt?.trim();
   const updated = formattedUpdatedDate(page.updatedAt, locale);
@@ -74,7 +74,7 @@ export function PageSearchResults({
   empty: string;
   sortByTitle?: boolean;
 }) {
-  const t = useMessages(pagesMessages);
+  const t = useMessages(pagesHomeMessages);
   const locale = intlLocale(useAppLocale());
   const sorted = sortByTitle
     ? [...pages].sort(

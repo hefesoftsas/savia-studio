@@ -1,6 +1,12 @@
 import type { MessageCatalog } from "../core";
 
 export const recordListMessages = {
+  Importar: ["Importar", "Import", "Importar"],
+  "Importar y exportar": [
+    "Importar y exportar",
+    "Import and export",
+    "Importar e exportar",
+  ],
   "Changes on the server": [
     "Cambios en el servidor",
     "Changes on the server",

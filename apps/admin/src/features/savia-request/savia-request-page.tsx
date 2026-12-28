@@ -1,5 +1,5 @@
 import { Workflow, LockKeyhole } from "lucide-react";
-import { lazy, Suspense } from "react";
+import { preloadablePage } from "@/preloadable-page";
 import { useCanAccess } from "ra-core";
 import type { AppServices } from "@/app-services";
 import { RouteLoading } from "@/components/admin/route-loading";
@@ -7,7 +7,7 @@ import { SaviaRequestWorkspace } from "@/route-pages";
 import { useSaviaRequestWorkspace } from "./savia-request-provider";
 import { SaviaRequestScopeBar } from "./savia-request-scope-bar";
 
-const SaviaRequestDocs = lazy(async () => {
+const SaviaRequestDocs = preloadablePage(async () => {
   const module = await import("./savia-request-docs");
   return { default: module.SaviaRequestDocs };
 });
@@ -61,9 +61,11 @@ export function SaviaRequestPage({
         <SaviaRequestScopeBar />
       </section>
     );
+  const Screen = docs ? SaviaRequestDocs : SaviaRequestWorkspace;
   return (
-    <Suspense fallback={<RouteLoading label="Cargando Savia Request…" />}>
-      {docs ? <SaviaRequestDocs /> : <SaviaRequestWorkspace />}
-    </Suspense>
+    <Screen.Route
+      pageProps={{}}
+      fallback={<RouteLoading label="Cargando Savia Request…" />}
+    />
   );
 }

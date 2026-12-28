@@ -236,7 +236,11 @@ export function registerStudioRoutes(
         503,
       );
     // Members use already-installed shared collections; bootstrapping must not mutate schema.
-    if (!manager && readOnlyBootstrap) return c.json({ ok: true });
+    if (!manager && readOnlyBootstrap) {
+      if (requestedPath === "/api/bootstrap")
+        c.header("X-Savia-Bootstrap-Replica", "unchanged");
+      return c.json({ ok: true });
+    }
     let path = requestedPath;
     if (
       c.req.method === "GET" &&

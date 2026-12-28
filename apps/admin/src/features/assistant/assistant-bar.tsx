@@ -1,10 +1,6 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { preloadablePage } from "@/preloadable-page";
+import { canPreloadRoutes } from "@/route-preload";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,10 +19,9 @@ import {
   subscribePluginAssistantProvider,
 } from "@savia/studio-shared/plugin-assistant-store";
 
-const loadPanel = () => import("./assistant-panel");
-const AssistantPanel = lazy(loadPanel);
+const AssistantPanel = preloadablePage(() => import("./assistant-panel"));
 function preparePanel() {
-  void loadPanel().catch(() => undefined);
+  if (canPreloadRoutes()) void AssistantPanel.preload().catch(() => undefined);
 }
 
 export function AssistantBar({
@@ -73,7 +68,9 @@ export function AssistantBar({
             !mobileNavigation &&
               "h-10 shrink-0 gap-2 rounded-lg px-3",
           )}
-          onFocus={preparePanel}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") preparePanel();
+          }}
           onPointerDown={preparePanel}
           aria-label={t("Abrir asistente")}
         >
@@ -85,7 +82,8 @@ export function AssistantBar({
       </SheetTrigger>
 
       {visited && (
-        <Suspense
+        <AssistantPanel.Route
+          pageProps={{ open, externalProvider }}
           fallback={
             <SheetContent className="w-full gap-0 sm:max-w-xl">
               <SheetHeader className="min-h-15 justify-center border-b px-4 py-3 pr-16">
@@ -98,9 +96,7 @@ export function AssistantBar({
               </p>
             </SheetContent>
           }
-        >
-          <AssistantPanel open={open} externalProvider={externalProvider} />
-        </Suspense>
+        />
       )}
     </Sheet>
   );

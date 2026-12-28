@@ -1,10 +1,15 @@
-import { startCatalogRead, type MetadataRead } from "./catalog-read";
+import {
+  invalidateObjectCatalog,
+  startCatalogRead,
+  type MetadataRead,
+} from "./catalog-read";
 import { getSessionGeneration } from "@/auth/session-scope";
 import type { AuthSession } from "@/auth/auth-session";
 import type { ApiClient } from "@/api/api-client";
 import { createEmbeddedTransport } from "@/api/embedded-transport";
 import type { openLocalStore } from "./store";
 import {
+  offlineStudioLease,
   readWorkspaceMetadata,
   writeWorkspaceMetadata,
   removeWorkspacePluginMetadata,
@@ -16,6 +21,13 @@ export type LocalWorkspace = Awaited<
   ReturnType<ReturnType<typeof createWorkspaceManager>["open"]>
 >;
 export type CachedRecordsPreparation = "ready" | "invalidated" | "unavailable";
+export type OfflineRecordsAccess = {
+  tenantId: number;
+  apiBasePath: string;
+  collection: string;
+  scope: string;
+  expiresAt: number;
+};
 
 export function createWorkspaceManager(
   session: AuthSession,
@@ -24,12 +36,14 @@ export function createWorkspaceManager(
 ) {
   const active = new Set<{
     close: () => void;
+    scope: string;
+    requestSync: () => void;
     store: Awaited<ReturnType<typeof openLocalStore>>;
   }>();
   let generation = 0;
   const revalidatedMetadata = new Map<string, MetadataRead>();
   const principalScope = async () => {
-    const identity = await session.getIdentity();
+    const identity = await session.getIdentity({ waitForAvatar: false });
     if (identity?.id == null || !String(identity.id).trim())
       throw new Error("No se pudo verificar la identidad.");
     return JSON.stringify([environment, String(identity.id)]);
@@ -47,7 +61,38 @@ export function createWorkspaceManager(
     const scope = JSON.stringify([principal, apiBasePath, permissions]);
     return { scope, principal, permissions, current, expected, owner };
   };
+  const offlineRecordsAccess = async (
+    tenantId: number,
+    collection: string,
+  ): Promise<OfflineRecordsAccess | undefined> => {
+    if (navigator.onLine !== false || !collection || !session.checkOfflineLease)
+      return;
+    const lease = await offlineStudioLease(environment, tenantId);
+    if (!lease) return;
+    const apiBasePath = `/v1/studio/${tenantId}`;
+    const principal = JSON.stringify([environment, lease.principalId]);
+    const scope = JSON.stringify([principal, apiBasePath, lease.permissions]);
+    return {
+      tenantId,
+      apiBasePath,
+      collection,
+      scope,
+      expiresAt: lease.expiresAt,
+    };
+  };
   return {
+    /** Changes made through the API outside Studio's embedded transport. */
+    async reconcileRemoteChange(apiBasePath: string, catalogChanged: boolean) {
+      const { scope, current } = await workspaceScope(apiBasePath);
+      if (!current()) return;
+      if (catalogChanged)
+        await invalidateObjectCatalog(scope, revalidatedMetadata);
+      if (!current()) return;
+      for (const workspace of active) {
+        if (workspace.scope === scope) workspace.requestSync();
+      }
+    },
+    offlineRecordsAccess,
     async cachedMetadata<T>(
       apiBasePath: string,
       load: (signal: AbortSignal) => Promise<T>,
@@ -86,7 +131,7 @@ export function createWorkspaceManager(
         void refresh(false).catch(() => undefined);
       return saved;
     },
-    async open(apiBasePath: string) {
+    async open(apiBasePath: string, offline?: OfflineRecordsAccess) {
       const [
         { scope, principal, permissions, expected, owner, current },
         runtime,
@@ -94,9 +139,14 @@ export function createWorkspaceManager(
         workspaceScope(apiBasePath),
         loadLocalWorkspaceRuntime(),
       ]);
-      if (!current()) throw new Error("La sesión cambió.");
-      const { openLocalStore, createSyncCoordinator, createLocalTransport } =
-        runtime;
+      if (!current() || (offline && offline.scope !== scope))
+        throw new Error("La sesión cambió.");
+      const {
+        openLocalStore,
+        createSyncCoordinator,
+        createLocalTransport,
+        usesNativeRecordStorage,
+      } = runtime;
       const store = await openLocalStore(scope);
       if (expected !== generation || owner !== getSessionGeneration()) {
         store.close();
@@ -107,6 +157,13 @@ export function createWorkspaceManager(
       const coordinator = createSyncCoordinator(store, network, principalId);
       let closed = false;
       const opening = new Map<string, Promise<CachedRecordsPreparation>>();
+      let verifiedOpening = false;
+      const beginBootstrap = () => {
+        const checked = verifiedOpening;
+        verifiedOpening = false;
+        const syncedDuringRequest = coordinator.watchFullSync();
+        return () => !closed && current() && (checked || syncedDuringRequest());
+      };
       const hasCachedRecords = async (collection: string) => {
         if (closed || expected !== generation) return false;
         return store.db.transaction(
@@ -122,11 +179,34 @@ export function createWorkspaceManager(
               !blocked &&
               definition &&
               definition.capability !== "remote" &&
+              (!offline ||
+                (usesNativeRecordStorage(definition.object) &&
+                  !definition.object.config.studio?.requestPage)) &&
               state?.hydrated,
             );
           },
         );
       };
+      if (offline) {
+        try {
+          const [lease, prepared] = await Promise.all([
+            offlineRecordsAccess(offline.tenantId, offline.collection),
+            hasCachedRecords(offline.collection),
+          ]);
+          if (
+            !current() ||
+            !prepared ||
+            lease?.scope !== scope ||
+            lease.expiresAt <= Date.now()
+          )
+            throw new Error(
+              "Conecta para verificar tu acceso al espacio de trabajo.",
+            );
+        } catch (error) {
+          store.close();
+          throw error;
+        }
+      }
       const prepareCachedRecords = (collection: string) => {
         const pending = opening.get(collection);
         if (pending) return pending;
@@ -146,11 +226,8 @@ export function createWorkspaceManager(
             void coordinator
               .syncNow(undefined, true, async () => {
                 checkedManifest = true;
-                resolve(
-                  (await hasCachedRecords(collection))
-                    ? "ready"
-                    : "invalidated",
-                );
+                verifiedOpening = await hasCachedRecords(collection);
+                resolve(verifiedOpening ? "ready" : "invalidated");
               })
               .then(
                 () => {
@@ -190,19 +267,28 @@ export function createWorkspaceManager(
         await coordinator.syncNow(collection, force);
       };
       async function hasOfflineAccess() {
-        if (closed || expected !== generation || !session.checkOfflineLease)
-          return false;
+        if (closed || !current() || !session.checkOfflineLease) return false;
         try {
-          await session.checkOfflineLease(String(JSON.parse(principal)[1]));
-          return (
-            !closed &&
-            expected === generation &&
-            !(await store.authorizationError())
-          );
+          // An already mounted editor can outlive another tab's change of
+          // permissions, catalog grant or account. Recheck the exact replica.
+          if (offline && navigator.onLine === false) {
+            const lease = await offlineRecordsAccess(
+              offline.tenantId,
+              offline.collection,
+            );
+            if (lease?.scope !== scope) return false;
+          } else await session.checkOfflineLease(principalId, permissions);
+          const blocked = await store.authorizationError();
+          return !closed && current() && !blocked;
         } catch {
           return false;
         }
       }
+      const accessDenied = () =>
+        Response.json(
+          { error: "Offline access has expired." },
+          { status: 403 },
+        );
       const offlineTransport = createLocalTransport(
         store,
         async () =>
@@ -222,18 +308,24 @@ export function createWorkspaceManager(
         store.close();
         throw new Error("La sesión cambió.");
       }
+      const localTransport = createLocalTransport(
+        store,
+        network,
+        syncNow,
+        coordinator.requestSync,
+        revalidatedMetadata,
+        beginBootstrap,
+      );
       const workspace = {
         authorizationErrorOnOpen,
         principalId,
         store,
         scope,
-        transport: createLocalTransport(
-          store,
-          network,
-          syncNow,
-          coordinator.requestSync,
-          revalidatedMetadata,
-        ),
+        transport: async (path: string, init?: RequestInit) => {
+          if (navigator.onLine === false && !(await hasOfflineAccess()))
+            return accessDenied();
+          return localTransport(path, init);
+        },
         async canOpenOfflineScreen(collection: string) {
           if (!(await hasOfflineAccess())) return false;
           const [definition, state] = await Promise.all([
@@ -251,11 +343,7 @@ export function createWorkspaceManager(
           );
         },
         offlineScreenTransport: async (path: string, init?: RequestInit) => {
-          if (!(await hasOfflineAccess()))
-            return Response.json(
-              { error: "Offline access has expired." },
-              { status: 403 },
-            );
+          if (!(await hasOfflineAccess())) return accessDenied();
           return offlineTransport(path, init);
         },
         resolveBundle: async (mutationId: string, mode: "server" | "local") => {

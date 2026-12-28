@@ -17,7 +17,7 @@ import {
   PageSearchResultContent,
   type PageSearchResult,
 } from "@/features/pages/page-search-results";
-import { pagesMessages } from "@/features/pages/messages";
+import { pagesHomeMessages } from "@/features/pages/home-messages";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useMessages } from "@/i18n/core";
@@ -47,9 +47,13 @@ function batchKey(needed: string[]) {
   return [...needed].sort().join("\u0000");
 }
 
-export function PagesCloudflareSearch({ client }: { client: PagesClient }) {
+export function PagesCloudflareSearch({
+  client,
+}: {
+  client: Pick<PagesClient, "api">;
+}) {
   const t = useMessages(tenantPagesSearchMessages);
-  const pagesT = useMessages(pagesMessages);
+  const pagesT = useMessages(pagesHomeMessages);
   const navigate = useNavigate();
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);

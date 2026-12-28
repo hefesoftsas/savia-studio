@@ -1,13 +1,9 @@
-import { pagesSidebarMessages } from "./pages-sidebar-messages";
+import { publicPageMessages } from "./public-page-messages";
+import { pagesHomeMessages } from "./home-messages";
 import type { MessageCatalog } from "@/i18n/core";
 export const pagesMessages = {
-  ...pagesSidebarMessages,
-  "Save link": ["Guardar enlace", "Save link", "Salvar link"],
-  "Ticket summary private placeholder": [
-    "El resumen de tickets solo está disponible para lectores conectados.",
-    "Ticket summary is available only to connected readers.",
-    "O resumo de tickets está disponível apenas para leitores conectados.",
-  ],
+  ...publicPageMessages,
+  ...pagesHomeMessages,
   "Create short link": [
     "Crear enlace corto",
     "Create short link",
@@ -31,11 +27,6 @@ export const pagesMessages = {
   "Assigned to": ["Asignado a", "Assigned to", "Atribuído a"],
   Unassigned: ["Sin asignar", "Unassigned", "Não atribuído"],
   Folder: ["Carpeta", "Folder", "Pasta"],
-  "Untitled folder": [
-    "Carpeta sin título",
-    "Untitled folder",
-    "Pasta sem título",
-  ],
   "Folder hint": [
     "Organiza aquí tus páginas y subcarpetas.",
     "Organize your pages and subfolders here.",
@@ -47,49 +38,13 @@ export const pagesMessages = {
     "Page location",
     "Localização da página",
   ],
-  "Your pages": ["Tus páginas", "Your pages", "Suas páginas"],
-  "Pages hint": [
-    "Notas, proyectos y documentos, organizados a tu manera.",
-    "Notes, projects and documents, organized your way.",
-    "Notas, projetos e documentos, organizados do seu jeito.",
-  ],
-  "Inside folder": ["Contenido", "Contents", "Conteúdo"],
-  "Search hint": [
-    "Buscar por título o contenido…",
-    "Search by title or content…",
-    "Buscar por título ou conteúdo…",
-  ],
-  Untitled: ["Sin título", "Untitled", "Sem título"],
-  "Search pages": [
-    "Buscar páginas y contenido",
-    "Search pages and content",
-    "Buscar páginas e conteúdo",
-  ],
-  "One page search result": ["1 resultado", "1 result", "1 resultado"],
-  "Multiple page search results": [
-    "%{count} resultados",
-    "%{count} results",
-    "%{count} resultados",
-  ],
-  "Page updated date": [
-    "Actualizada: %{date}",
-    "Updated: %{date}",
-    "Atualizada: %{date}",
-  ],
   Private: ["Privada", "Private", "Privada"],
   Shared: ["Compartida", "Shared", "Compartilhada"],
-  "Team private": ["Equipo: privado", "Team: private", "Equipe: privada"],
-  "Team shared": [
-    "Equipo: compartido",
-    "Team: shared",
-    "Equipe: compartilhada",
-  ],
   Active: ["Activo", "Active", "Ativo"],
   Expired: ["Vencido", "Expired", "Expirado"],
   Subpage: ["Crear subpágina", "Create subpage", "Criar subpágina"],
   Share: ["Compartir", "Share", "Compartilhar"],
   "Share with members": ["Miembros", "Members", "Membros"],
-  "Public link": ["Enlace público", "Public link", "Link público"],
   "No team members": [
     "No hay miembros activos en este equipo.",
     "There are no active members in this team.",
@@ -141,7 +96,6 @@ export const pagesMessages = {
     "Could not load public links.",
     "Não foi possível carregar os links públicos.",
   ],
-  Retry: ["Reintentar", "Retry", "Tentar novamente"],
   "Public access notice": [
     "Cualquier persona con el enlace podrá leer esta página o carpeta y sus páginas y carpetas descendientes.",
     "Anyone with the link can read this page or folder and its descendant pages and folders.",
@@ -185,61 +139,6 @@ export const pagesMessages = {
   ],
   "Revoked public link": ["Revocado", "Revoked", "Revogado"],
   Expires: ["Vence", "Expires", "Expira"],
-  "Public page unavailable": [
-    "Página pública no disponible",
-    "Public page unavailable",
-    "Página pública indisponível",
-  ],
-  "Invalid public link": [
-    "El enlace público no es válido o ya no está disponible.",
-    "This public link is invalid or no longer available.",
-    "Este link público é inválido ou não está mais disponível.",
-  ],
-  "Public page load failed": [
-    "No se pudo cargar la página. Revisa tu conexión e inténtalo de nuevo.",
-    "Could not load this page. Check your connection and try again.",
-    "Não foi possível carregar esta página. Verifique sua conexão e tente novamente.",
-  ],
-  "Public page requests are limited. Try again after %{time}.": [
-    "Se limitaron las solicitudes de páginas públicas. Vuelve a intentarlo después de las %{time}.",
-    "Public page requests are limited. Try again after %{time}.",
-    "As solicitações de páginas públicas estão limitadas. Tente novamente depois de %{time}.",
-  ],
-  "Loading public page": [
-    "Cargando página…",
-    "Loading page…",
-    "Carregando página…",
-  ],
-  "Private collection": [
-    "Los datos de la colección no están disponibles en la vista pública.",
-    "Collection data is not available in the public view.",
-    "Os dados da coleção não estão disponíveis na visualização pública.",
-  ],
-  "Download attachment": [
-    "Descargar archivo",
-    "Download attachment",
-    "Baixar anexo",
-  ],
-  "Loading attachment": [
-    "Cargando archivo…",
-    "Loading attachment…",
-    "Carregando arquivo…",
-  ],
-  "Attachment unavailable": [
-    "No se pudo cargar el archivo.",
-    "Could not load this attachment.",
-    "Não foi possível carregar este arquivo.",
-  ],
-  Details: ["Detalles", "Details", "Detalhes"],
-  "Completed task": ["Tarea completada", "Completed task", "Tarefa concluída"],
-  "Open task": ["Tarea pendiente", "Open task", "Tarefa pendente"],
-  Breadcrumbs: ["Ruta", "Breadcrumbs", "Caminho"],
-  Subpages: ["Subpáginas", "Subpages", "Subpáginas"],
-  "No page content": [
-    "Esta página no tiene contenido.",
-    "This page has no content.",
-    "Esta página não tem conteúdo.",
-  ],
   "Back to note": ["Volver a la nota", "Back to note", "Voltar à nota"],
   "Current version": ["Versión actual", "Current version", "Versão atual"],
   "History loading": [
@@ -298,16 +197,6 @@ export const pagesMessages = {
     "Retry save",
     "Tentar salvar novamente",
   ],
-  "Retry page list": [
-    "Reintentar lista de páginas",
-    "Retry page list",
-    "Tentar carregar a lista de páginas novamente",
-  ],
-  "Page list unavailable": [
-    "No se pudo actualizar la lista de páginas.",
-    "Could not refresh the page list.",
-    "Não foi possível atualizar a lista de páginas.",
-  ],
   "Download draft": ["Descargar borrador", "Download draft", "Baixar rascunho"],
   "Export as Markdown": [
     "Exportar como Markdown",
@@ -325,11 +214,6 @@ export const pagesMessages = {
     "Subpáginas herdam o compartilhamento da página raiz.",
   ],
   "Read only": ["Solo lectura", "Read only", "Somente leitura"],
-  Empty: [
-    "Un lugar para tus ideas y proyectos",
-    "A place for your ideas and projects",
-    "Um lugar para suas ideias e projetos",
-  ],
   Start: [
     "Crea una página, escribe y conecta tus colecciones. Solo tú tendrás acceso hasta que la compartas.",
     "Create a page, write, and connect your collections. Only you have access until you share it.",
@@ -424,91 +308,4 @@ export const pagesMessages = {
   ],
   "View revision": ["Ver versión", "View version", "Ver versão"],
   More: ["Más acciones", "More actions", "Mais ações"],
-  "Pages options": [
-    "Opciones de páginas",
-    "Pages options",
-    "Opções de páginas",
-  ],
-  "Export all my pages": [
-    "Exportar todas mis páginas",
-    "Export all my pages",
-    "Exportar todas as minhas páginas",
-  ],
-  "Import pages": ["Importar páginas", "Import pages", "Importar páginas"],
-  "Pages exported": [
-    "Páginas exportadas.",
-    "Pages exported.",
-    "Páginas exportadas.",
-  ],
-  "Pages imported": [
-    "Contenido importado como copias privadas. Páginas: %{pages}; carpetas: %{folders}; archivos adjuntos: %{files}.",
-    "Imported content as private copies. Pages: %{pages}; folders: %{folders}; attachments: %{files}.",
-    "Conteúdo importado como cópias privadas. Páginas: %{pages}; pastas: %{folders}; anexos: %{files}.",
-  ],
-  "Could not export pages": [
-    "No se pudieron exportar las páginas. Inténtalo de nuevo.",
-    "Could not export pages. Try again.",
-    "Não foi possível exportar as páginas. Tente novamente.",
-  ],
-  "Could not import pages": [
-    "No se pudieron importar las páginas. Inténtalo de nuevo.",
-    "Could not import pages. Try again.",
-    "Não foi possível importar as páginas. Tente novamente.",
-  ],
-  "Pages import unconfirmed": [
-    "No se pudo confirmar la importación. Revisa Páginas antes de volver a importar el archivo.",
-    "The import could not be confirmed. Check Pages before importing the archive again.",
-    "Não foi possível confirmar a importação. Confira Páginas antes de importar o arquivo novamente.",
-  ],
-  "Import pages description": [
-    "El archivo añade páginas y carpetas como copias privadas; no reemplaza contenido existente. Incluye bloques y archivos adjuntos. No conserva historial, permisos, enlaces públicos ni vínculos a colecciones; tampoco incluye datos de colecciones.",
-    "The archive adds pages and folders as private copies; it never replaces existing content. It includes rich blocks and attachments. History, sharing, public links, collection bindings, and collection data are not included.",
-    "O arquivo adiciona páginas e pastas como cópias privadas; nunca substitui conteúdo existente. Inclui blocos e anexos. O histórico, o compartilhamento, os links públicos, os vínculos com coleções e os dados das coleções não são incluídos.",
-  ],
-  "Choose archive": [
-    "Seleccionar archivo",
-    "Choose archive",
-    "Selecionar arquivo",
-  ],
-  "Selected archive": [
-    "Archivo seleccionado",
-    "Selected archive",
-    "Arquivo selecionado",
-  ],
-  "Select archive first": [
-    "Selecciona un archivo para continuar.",
-    "Choose an archive to continue.",
-    "Selecione um arquivo para continuar.",
-  ],
-  "Invalid archive JSON": [
-    "El archivo no contiene JSON válido.",
-    "The archive is not valid JSON.",
-    "O arquivo não contém JSON válido.",
-  ],
-  "Invalid archive format": [
-    "Este archivo no es una exportación de páginas válida.",
-    "This file is not a valid Pages archive.",
-    "Este arquivo não é uma exportação válida de páginas.",
-  ],
-  "Archive too large": [
-    "El archivo supera el límite de 50 MiB.",
-    "The archive exceeds the 50 MiB limit.",
-    "O arquivo excede o limite de 50 MiB.",
-  ],
-  "Import pages hint": [
-    "Selecciona el archivo .savia-pages.json que quieres importar. Tamaño máximo: 50 MiB.",
-    "Choose the .savia-pages.json file you want to import. Maximum size: 50 MiB.",
-    "Selecione o arquivo .savia-pages.json que deseja importar. Tamanho máximo: 50 MiB.",
-  ],
-  "Importing pages": [
-    "Importando páginas…",
-    "Importing pages…",
-    "Importando páginas…",
-  ],
-  "Exporting pages": [
-    "Exportando páginas…",
-    "Exporting pages…",
-    "Exportando páginas…",
-  ],
-  "Import archive": ["Importar archivo", "Import archive", "Importar arquivo"],
 } as const satisfies MessageCatalog;

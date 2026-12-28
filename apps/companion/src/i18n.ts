@@ -1,3 +1,6 @@
+import { chatMessages } from "./chat/messages";
+import { runnerMessages } from "./runner-messages";
+
 export const locales = ["es", "en", "pt"] as const;
 
 export type Locale = (typeof locales)[number];
@@ -63,6 +66,8 @@ export function isValidSessionName(value: string): boolean {
 }
 
 const messages = {
+  ...runnerMessages,
+  ...chatMessages,
   "Companion functions": {
     es: "Funciones de Companion",
     en: "Companion functions",
@@ -84,14 +89,14 @@ const messages = {
     pt: "Gravações",
   },
   "Runner API address": {
-    es: "Dirección de API del Runner",
-    en: "Runner API address",
-    pt: "Endereço da API do Runner",
+    es: "Servidor de Savia",
+    en: "Savia server",
+    pt: "Servidor do Savia",
   },
   "Runner access token": {
-    es: "Token de acceso del Runner",
-    en: "Runner access token",
-    pt: "Token de acesso do Runner",
+    es: "Clave de Runner o token",
+    en: "Runner key or access token",
+    pt: "Chave do Runner ou token",
   },
   "Runner credentials separate": {
     es: "La clave del Runner es independiente de la conexión de grabación.",

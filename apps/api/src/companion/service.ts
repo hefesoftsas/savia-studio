@@ -3,7 +3,9 @@ import { CompanionInferenceUnavailableError } from "../companion-runner/inferenc
 import {
   companionInferenceCompletionSchema,
   companionRunnerModelId,
+  companionTranscriptionModelSchema,
   type CompanionInferenceRequest,
+  type CompanionTranscriptionModel,
 } from "../companion-runner/model";
 import { inspectOggOpus, MAX_OPUS_BYTES } from "./ogg";
 import {
@@ -51,7 +53,7 @@ export type CompanionRecordingInference = (
 export type CompanionRecordingTranscription = (
   principalId: string,
   input: { bytes: Uint8Array; format: ImportedAudioFormat; language?: string },
-) => Promise<string>;
+) => Promise<string | { text: string; model?: CompanionTranscriptionModel }>;
 
 export const summarizeSchema = z
   .object({
@@ -395,14 +397,25 @@ export class CompanionService {
     try {
       if (!principalId || !execute)
         throw new CompanionInferenceUnavailableError();
-      const text = await execute(principalId, { bytes, format, language });
-      if (typeof text !== "string" || text.length > 60_000)
+      const result = await execute(principalId, { bytes, format, language });
+      const parsed = z
+        .object({
+          text: z.string().max(60_000),
+          model: companionTranscriptionModelSchema.optional(),
+        })
+        .safeParse(typeof result === "string" ? { text: result } : result);
+      if (!parsed.success)
         throw new CompanionError(
           "PROVIDER_INVALID_RESPONSE",
           "Companion Runner returned an invalid transcript.",
           502,
         );
-      return { text, source, model: companionRunnerModelId, durationSeconds };
+      return {
+        text: parsed.data.text,
+        source,
+        model: parsed.data.model ?? companionRunnerModelId,
+        durationSeconds,
+      };
     } catch (error) {
       if (error instanceof CompanionError) throw error;
       if (error instanceof CompanionInferenceUnavailableError)

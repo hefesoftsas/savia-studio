@@ -2,7 +2,9 @@ import "fake-indexeddb/auto";
 import Dexie from "dexie";
 import { afterEach, expect, it, vi } from "vitest";
 import { createWorkspaceManager } from "./workspaces";
+import { createLocalSession, clearSessionCache } from "./session";
 import type { AuthSession } from "@/auth/auth-session";
+import { BetterAuthOAuthSession } from "@/auth/better-auth-oauth-session";
 import { ApiClient } from "@/api/api-client";
 
 function deferred<T>() {
@@ -17,6 +19,53 @@ afterEach(async () => {
   await Dexie.delete("savia-offline");
   Reflect.deleteProperty(navigator, "locks");
 });
+it("opens a verified workspace before an optional photo arrives and shares the photo with the profile menu", async () => {
+  const environment = crypto.randomUUID();
+  const photo = deferred<Response>();
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input)).pathname;
+    if (path === "/api/auth/admin/refresh")
+      return Response.json({
+        access_token: "test",
+        token_type: "Bearer",
+        expires_in: 300,
+        scope: "openid savia.api.read",
+      });
+    if (path === "/api/auth/get-session") return photo.promise;
+    if (path === "/v1/identity/me")
+      return Response.json({
+        data: { id: "verified", attributes: { displayName: "User" } },
+      });
+    throw new Error("Unexpected request");
+  });
+  const remote = new BetterAuthOAuthSession({
+    apiUrl: "https://savia.test",
+    fetcher,
+  });
+  const session = createLocalSession(remote, environment, (scope) =>
+    remote.verifySession(scope),
+  );
+  const manager = createWorkspaceManager(session, {} as ApiClient, environment);
+  try {
+    await session.checkSession();
+    const workspace = await manager.open("/embedded");
+    expect(workspace.principalId).toBe("verified");
+    await session.checkOfflineLease!("verified");
+    workspace.close();
+    const profile = session.getIdentity();
+    photo.resolve(Response.json({ user: { image: "/user.png" } }));
+    await expect(profile).resolves.toMatchObject({
+      id: "verified",
+      avatar: "https://savia.test/user.png",
+    });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  } finally {
+    photo.resolve(Response.json({}));
+    await manager.clear();
+    await clearSessionCache(environment);
+  }
+});
+
 it("preserves pending work in the retired outbox when clearing a workspace", async () => {
   const legacy = new Dexie("savia-offline");
   legacy.version(1).stores({ outbox: "++id,status" });
@@ -91,7 +140,7 @@ it("rejects an open plugin's offline reads when its workspace lease expires", as
     expect(await expired.json()).toEqual({
       error: "Offline access has expired.",
     });
-    expect(checkOfflineLease).toHaveBeenLastCalledWith("worker");
+    expect(checkOfflineLease).toHaveBeenLastCalledWith("worker", permissions);
   } finally {
     workspace.close();
     await manager.clear();
@@ -473,7 +522,53 @@ it("discards a late sidebar response after a newer authoritative read", async ()
   }
 });
 
-it.each(["session change", "catalog mutation"])(
+it("refreshes only the changed replica and discards both catalog snapshots after a delegated schema write", async () => {
+  const session = {
+    getIdentity: async () => ({ id: "member" }),
+    getPermissions: async () => ({
+      memberships: [{ tenantId: 42 }, { tenantId: 43 }],
+    }),
+  } as unknown as AuthSession;
+  let current = { data: [{ name: "tasks" }] };
+  const manager = createWorkspaceManager(
+    session,
+    new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async () => Response.json(current),
+    }),
+    "delegated-catalog",
+  );
+  const prefix = "/v1/studio/42";
+  const other = "/v1/studio/43";
+  try {
+    const workspace = await manager.open(prefix);
+    const second = await manager.open(other);
+    const sync = vi.spyOn(workspace, "requestSync");
+    const otherSync = vi.spyOn(second, "requestSync");
+    const initial = current;
+    const read = async () => (await workspace.transport("/api/objects")).json();
+    expect(await read()).toEqual(initial);
+    await manager.cachedMetadata(other, async () => initial);
+    current = { data: [...initial.data, { name: "projects" }] };
+    await manager.reconcileRemoteChange(prefix, false);
+    expect(sync).toHaveBeenCalledOnce();
+    expect(await read()).toEqual(initial);
+    await manager.reconcileRemoteChange(prefix, true);
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(otherSync).not.toHaveBeenCalled();
+    expect(await read()).toEqual(current);
+    const load = vi.fn(async () => ({ data: [] }));
+    expect(await manager.cachedMetadata(prefix, load)).toEqual(current);
+    expect(await manager.cachedMetadata(other, load)).toEqual(initial);
+    expect(load).not.toHaveBeenCalled();
+  } finally {
+    await manager.forgetMetadata();
+    await manager.clear();
+  }
+});
+
+it.each(["session change", "catalog mutation", "delegated schema change"])(
   "does not restore outdated sidebar metadata after a %s",
   async (event) => {
     const { rotateSessionScope } = await import("@/auth/session-scope");
@@ -498,6 +593,8 @@ it.each(["session change", "catalog mutation"])(
       const previous = manager.cachedMetadata(prefix, load);
       await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
       if (event === "session change") rotateSessionScope("principal-change");
+      else if (event === "delegated schema change")
+        await manager.reconcileRemoteChange(prefix, true);
       else
         await workspace.transport("/api/objects/obsolete", {
           method: "DELETE",

@@ -45,7 +45,24 @@ only imports that the host already provides. The lifecycle integration test is
 `apps/api/test/personal-plugin-lifecycle.test.ts`; run it with
 `pnpm --filter @savia/api exec vitest run test/personal-plugin-lifecycle.test.ts`.
 
-Workspace module host imports are external references. Keep the shared import
-allowlist limited to imports that appear in at least one module build; currently
-unused `react-dom/client`, `react-dom/server` and `react/jsx-dev-runtime` entries
-were removed. The bundle builder rejects any unresolved external import.
+Workspace module host imports are external references. Limit the shared import
+allowlist to imports needed by current builds or supported releases. The
+bundle builder rejects unresolved external imports. Calendar and meeting
+controls already receive localized labels. Their current bundles can show
+tooltips without loading React Admin. Earlier My Day and Bookings releases
+using `apiVersion: 1` still request `ra-core` for `useTranslate`. The host
+resolves that namespace on demand. The prepublication test builds an
+example of the earlier import contract alongside the current modules.
+
+My Day can declare the shared `CustomPluginFrame` import even on an empty
+dashboard. The host preserves this export for existing releases. After
+My Day verifies a store widget and renders it, the host loads the frame
+and the plugin assistant code. A local error boundary keeps other widgets
+mounted during a retry. Test an empty dashboard and a disabled extension
+as well as an enabled widget. Only the enabled case should request the
+frame in the page or open the sandboxed iframe. The service worker can
+cache the script separately in the background.
+
+Keep published releases immutable. Ship changed module assets under a new
+release version through the normal publication flow. An Admin host update
+alone does not replace an installed release.

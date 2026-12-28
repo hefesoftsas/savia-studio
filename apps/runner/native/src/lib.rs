@@ -10,6 +10,30 @@ use std::{
 
 const AUTH_PROVIDER: &str = "opencode-go";
 const RUNNER_MODEL: &str = "muse-ember-1.1";
+
+const AGENT_MODELS: &[&str] = &[RUNNER_MODEL, "gpt-6-luna", "gpt-5.6-luna"];
+const TRANSCRIPTION_MODELS: &[&str] = &[RUNNER_MODEL, "gemini-4-argon"];
+
+pub fn is_runner_model(model: &str) -> bool {
+    AGENT_MODELS.contains(&model)
+}
+
+pub fn is_transcription_model(model: &str) -> bool {
+    TRANSCRIPTION_MODELS.contains(&model)
+}
+
+fn select_model(
+    model: Option<&str>,
+    allowed: &[&'static str],
+) -> Result<&'static str, &'static str> {
+    let requested = model.unwrap_or(RUNNER_MODEL);
+    allowed
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == requested)
+        .ok_or("RUNNER_AI_INVALID_REQUEST")
+}
+
 const COMPLETIONS_URL: &str = "https://opencode.ai/inference/go/openai/v1/chat/completions";
 const RESPONSES_URL: &str = "https://opencode.ai/inference/go/openai/v1/responses";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -22,6 +46,7 @@ const MAX_AUDIO_BYTES: usize = 50_000_000;
 const MAX_AUDIO_BASE64_BYTES: usize = MAX_AUDIO_BYTES.div_ceil(3) * 4;
 const MAX_AUDIO_TRANSCRIPT_CHARS: usize = 60_000;
 const MAX_CONVERTED_AUDIO_BYTES: u64 = MAX_AUDIO_BYTES as u64;
+#[cfg(target_os = "linux")]
 const FFMPEG_PROBE_AUDIO_SECONDS: u16 = (MAX_CONVERTED_AUDIO_BYTES / (16_000 * 2)) as u16 + 1;
 const AUDIO_CONVERSION_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_AUTH_BYTES: u64 = 256 * 1024;
@@ -324,7 +349,7 @@ fn validate_response_format(format: &Value) -> Result<(), &'static str> {
     }
 }
 
-fn normalize_request(input: Value) -> Result<Value, &'static str> {
+fn normalize_request(input: Value, model: &str) -> Result<Value, &'static str> {
     let Some(object) = input.as_object() else {
         return Err("RUNNER_AI_INVALID_REQUEST");
     };
@@ -422,7 +447,7 @@ fn normalize_request(input: Value) -> Result<Value, &'static str> {
     }
     let mut normalized = object.clone();
     normalized.insert("messages".into(), Value::Array(normalized_messages));
-    normalized.insert("model".into(), Value::String(RUNNER_MODEL.into()));
+    normalized.insert("model".into(), Value::String(model.into()));
     normalized.insert("stream".into(), Value::Bool(false));
     if !normalized
         .get("tools")
@@ -434,7 +459,7 @@ fn normalize_request(input: Value) -> Result<Value, &'static str> {
     Ok(Value::Object(normalized))
 }
 
-fn safe_completion(response: Value) -> Result<Value, &'static str> {
+fn safe_completion(response: Value, model: &str) -> Result<Value, &'static str> {
     let Some(object) = response.as_object() else {
         return Err("RUNNER_AI_INVALID_RESPONSE");
     };
@@ -498,7 +523,7 @@ fn safe_completion(response: Value) -> Result<Value, &'static str> {
         .filter(|value| value.len() <= 64)
         .ok_or("RUNNER_AI_INVALID_RESPONSE")?;
     let mut output = json!({
-        "model": RUNNER_MODEL,
+        "model": model,
         "choices": [{
             "index": index,
             "message": safe_message,
@@ -548,14 +573,25 @@ fn valid_session_id(id: &str) -> bool {
 #[path = "labor_co.rs"]
 mod labor_co;
 
-async fn generate(mut request: Value, session_id: &str) -> Result<Value, &'static str> {
+mod chat;
+pub use chat::{
+    companion_chat_generate, compatible_host, provider_chat_generate, valid_chat_model_id,
+    provider_chat_step, AgentMemory, AgentRound, ChatCancellation, ChatTarget,
+};
+
+async fn generate(
+    mut request: Value,
+    session_id: &str,
+    model: Option<&str>,
+) -> Result<Value, &'static str> {
     if !valid_session_id(session_id) {
         return Err("RUNNER_AI_INVALID_REQUEST");
     }
     let topic = request
         .as_object_mut()
         .and_then(|obj| obj.remove("laborTopic"));
-    let mut request = normalize_request(request)?;
+    let model = select_model(model, AGENT_MODELS)?;
+    let mut request = normalize_request(request, model)?;
     let evidence = match topic.as_ref().and_then(Value::as_str) {
         Some(word) => labor_co::research(word).await,
         None => None,
@@ -606,7 +642,7 @@ async fn generate(mut request: Value, session_id: &str) -> Result<Value, &'stati
         bytes.extend_from_slice(&chunk);
     }
     let response = serde_json::from_slice(&bytes).map_err(|_| "RUNNER_AI_INVALID_RESPONSE")?;
-    let mut result = safe_completion(response)?;
+    let mut result = safe_completion(response, model)?;
     if let Some(sources) = evidence {
         result["laborEvidence"] = sources;
     }
@@ -630,6 +666,7 @@ fn pdf_responses_request(
     system: &str,
     prompt: &str,
     pdf: &[u8],
+    model: &str,
 ) -> Result<Value, &'static str> {
     if !valid_pdf_filename(filename)
         || system.is_empty()
@@ -644,7 +681,7 @@ fn pdf_responses_request(
     }
     let file_data = format!("data:application/pdf;base64,{}", STANDARD.encode(pdf));
     let request = json!({
-        "model": RUNNER_MODEL,
+        "model": model,
         "reasoning": {"effort": "low"},
         "max_output_tokens": 4000,
         "input": [
@@ -972,6 +1009,7 @@ fn audio_responses_request(
     audio_base64: String,
     audio: Vec<u8>,
     ogg_converter: fn(&[u8]) -> Result<Vec<u8>, &'static str>,
+    model: &str,
 ) -> Result<Value, &'static str> {
     validate_audio_signature(format, &audio)?;
     if audio.is_empty() || audio.len() > MAX_AUDIO_BYTES {
@@ -1023,7 +1061,7 @@ fn audio_responses_request(
         })
         .unwrap_or_default();
     let request = json!({
-        "model": RUNNER_MODEL,
+        "model": model,
         "reasoning": {"effort": "low"},
         "max_output_tokens": 32_768,
         // OpenCode Go only supplied the audio to the model when these parts
@@ -1090,12 +1128,14 @@ async fn transcribe_audio(
     language: Option<&str>,
     audio_base64: String,
     session_id: &str,
+    model: Option<&str>,
 ) -> Result<Value, &'static str> {
     transcribe_audio_with_ogg_converter(
         format,
         language,
         audio_base64,
         session_id,
+        model,
         default_ogg_converter,
     )
     .await
@@ -1106,8 +1146,10 @@ async fn transcribe_audio_with_ogg_converter(
     language: Option<&str>,
     audio_base64: String,
     session_id: &str,
+    model: Option<&str>,
     ogg_converter: fn(&[u8]) -> Result<Vec<u8>, &'static str>,
 ) -> Result<Value, &'static str> {
+    let model = select_model(model, TRANSCRIPTION_MODELS)?;
     if !valid_session_id(session_id) {
         return Err("RUNNER_AI_INVALID_REQUEST");
     }
@@ -1129,6 +1171,7 @@ async fn transcribe_audio_with_ogg_converter(
             audio_base64,
             audio,
             ogg_converter,
+            model,
         )
     })
     .await
@@ -1194,11 +1237,13 @@ async fn analyze_pdf(
     prompt: &str,
     pdf: &[u8],
     session_id: &str,
+    model: Option<&str>,
 ) -> Result<Value, &'static str> {
+    let model = select_model(model, AGENT_MODELS)?;
     if !valid_session_id(session_id) {
         return Err("RUNNER_AI_INVALID_REQUEST");
     }
-    let request = pdf_responses_request(filename, system, prompt, pdf)?;
+    let request = pdf_responses_request(filename, system, prompt, pdf, model)?;
     let response = request_responses(&request, session_id).await?;
     let analysis = extract_pdf_analysis(response)?;
     Ok(json!({ "analysis": analysis }))
@@ -1208,8 +1253,14 @@ pub fn runner_ai_ready() -> bool {
     load_api_key().is_some()
 }
 
-pub async fn runner_ai_generate(request: Value, session_id: String) -> Result<Value, String> {
-    generate(request, &session_id).await.map_err(str::to_owned)
+pub async fn runner_ai_generate(
+    request: Value,
+    session_id: String,
+    model: Option<String>,
+) -> Result<Value, String> {
+    generate(request, &session_id, model.as_deref())
+        .await
+        .map_err(str::to_owned)
 }
 
 pub async fn runner_ai_analyze_pdf(
@@ -1218,6 +1269,7 @@ pub async fn runner_ai_analyze_pdf(
     prompt: String,
     pdf_base64: String,
     session_id: String,
+    model: Option<String>,
 ) -> Result<Value, String> {
     if pdf_base64.len() > MAX_PDF_REQUEST_BYTES {
         return Err("RUNNER_AI_REQUEST_TOO_LARGE".into());
@@ -1225,9 +1277,16 @@ pub async fn runner_ai_analyze_pdf(
     let pdf = STANDARD
         .decode(pdf_base64)
         .map_err(|_| "RUNNER_AI_INVALID_REQUEST")?;
-    analyze_pdf(&filename, &system, &prompt, &pdf, &session_id)
-        .await
-        .map_err(str::to_owned)
+    analyze_pdf(
+        &filename,
+        &system,
+        &prompt,
+        &pdf,
+        &session_id,
+        model.as_deref(),
+    )
+    .await
+    .map_err(str::to_owned)
 }
 
 pub async fn runner_ai_transcribe_audio(
@@ -1235,13 +1294,20 @@ pub async fn runner_ai_transcribe_audio(
     language: Option<String>,
     audio_base64: String,
     session_id: String,
+    model: Option<String>,
 ) -> Result<Value, String> {
     if audio_base64.len() > MAX_AUDIO_BASE64_BYTES {
         return Err("RUNNER_AI_REQUEST_TOO_LARGE".into());
     }
-    transcribe_audio(&format, language.as_deref(), audio_base64, &session_id)
-        .await
-        .map_err(str::to_owned)
+    transcribe_audio(
+        &format,
+        language.as_deref(),
+        audio_base64,
+        &session_id,
+        model.as_deref(),
+    )
+    .await
+    .map_err(str::to_owned)
 }
 
 pub async fn runner_ai_transcribe_audio_with_ogg_converter(
@@ -1249,6 +1315,7 @@ pub async fn runner_ai_transcribe_audio_with_ogg_converter(
     language: Option<String>,
     audio_base64: String,
     session_id: String,
+    model: Option<String>,
     ogg_converter: fn(&[u8]) -> Result<Vec<u8>, &'static str>,
 ) -> Result<Value, String> {
     if audio_base64.len() > MAX_AUDIO_BASE64_BYTES {
@@ -1259,6 +1326,7 @@ pub async fn runner_ai_transcribe_audio_with_ogg_converter(
         language.as_deref(),
         audio_base64,
         &session_id,
+        model.as_deref(),
         ogg_converter,
     )
     .await
@@ -1306,6 +1374,7 @@ pub async fn execute_cli_request(input: Value) -> Result<Value, &'static str> {
                     .cloned()
                     .ok_or("RUNNER_AI_INVALID_REQUEST")?,
                 string("sessionId")?.to_owned(),
+                None,
             )
             .await
             .map_err(|error| sanitize_inference_error(&error))
@@ -1320,6 +1389,7 @@ pub async fn execute_cli_request(input: Value) -> Result<Value, &'static str> {
                 string("prompt")?.to_owned(),
                 string("pdfBase64")?.to_owned(),
                 string("sessionId")?.to_owned(),
+                None,
             )
             .await
             .map_err(|error| sanitize_inference_error(&error))
@@ -1337,6 +1407,7 @@ pub async fn execute_cli_request(input: Value) -> Result<Value, &'static str> {
                     .map(str::to_owned),
                 string("audioBase64")?.to_owned(),
                 string("sessionId")?.to_owned(),
+                None,
             )
             .await
             .map_err(|error| sanitize_inference_error(&error))
@@ -1379,15 +1450,140 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn default_normalize_request(input: Value) -> Result<Value, &'static str> {
+        normalize_request(input, RUNNER_MODEL)
+    }
+
+    fn default_safe_completion(input: Value) -> Result<Value, &'static str> {
+        safe_completion(input, RUNNER_MODEL)
+    }
+
+    fn default_pdf_responses_request(
+        filename: &str,
+        system: &str,
+        prompt: &str,
+        pdf: &[u8],
+    ) -> Result<Value, &'static str> {
+        pdf_responses_request(filename, system, prompt, pdf, RUNNER_MODEL)
+    }
+
+    fn default_audio_responses_request(
+        format: &str,
+        language: Option<&str>,
+        audio_base64: String,
+        audio: Vec<u8>,
+        converter: fn(&[u8]) -> Result<Vec<u8>, &'static str>,
+    ) -> Result<Value, &'static str> {
+        audio_responses_request(
+            format,
+            language,
+            audio_base64,
+            audio,
+            converter,
+            RUNNER_MODEL,
+        )
+    }
+
     fn fake_ogg_to_wav(_audio: &[u8]) -> Result<Vec<u8>, &'static str> {
         Ok(b"RIFF\x04\0\0\0WAVE".to_vec())
+    }
+
+    #[test]
+    fn model_allowlists_are_exact_and_separate() {
+        for model in [RUNNER_MODEL, "gpt-6-luna", "gpt-5.6-luna"] {
+            assert!(is_runner_model(model));
+            assert_eq!(select_model(Some(model), AGENT_MODELS), Ok(model));
+        }
+        for model in [RUNNER_MODEL, "gemini-4-argon"] {
+            assert!(is_transcription_model(model));
+            assert_eq!(select_model(Some(model), TRANSCRIPTION_MODELS), Ok(model));
+        }
+        for model in [
+            "",
+            "MUSE-EMBER-1.1",
+            " muse-ember-1.1",
+            "gpt-6-luna ",
+            "unknown",
+        ] {
+            assert!(!is_runner_model(model));
+            assert!(!is_transcription_model(model));
+            assert!(select_model(Some(model), AGENT_MODELS).is_err());
+            assert!(select_model(Some(model), TRANSCRIPTION_MODELS).is_err());
+        }
+        assert!(!is_runner_model("gemini-4-argon"));
+        assert!(select_model(Some("gemini-4-argon"), AGENT_MODELS).is_err());
+        for model in ["gpt-6-luna", "gpt-5.6-luna"] {
+            assert!(!is_transcription_model(model));
+            assert!(select_model(Some(model), TRANSCRIPTION_MODELS).is_err());
+        }
+        assert_eq!(select_model(None, AGENT_MODELS), Ok(RUNNER_MODEL));
+        assert_eq!(select_model(None, TRANSCRIPTION_MODELS), Ok(RUNNER_MODEL));
+    }
+
+    #[test]
+    fn local_model_is_applied_only_after_remote_contract_validation() {
+        let selected = select_model(Some("gpt-6-luna"), AGENT_MODELS).unwrap();
+        let request = json!({
+            "model": RUNNER_MODEL,
+            "messages": [{"role": "user", "content": "Hello"}]
+        });
+        let normalized = normalize_request(request, selected).unwrap();
+        assert_eq!(normalized["model"], selected);
+
+        for remote_model in ["gpt-6-luna", "gpt-5.6-luna", "unknown"] {
+            let request = json!({
+                "model": remote_model,
+                "messages": [{"role": "user", "content": "Hello"}]
+            });
+            assert_eq!(
+                normalize_request(request, selected),
+                Err("RUNNER_AI_INVALID_REQUEST")
+            );
+        }
+        let response = json!({
+            "model": "untrusted-provider-model",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                "message": {"role": "assistant", "content": "Hello"}}]
+        });
+        let safe = safe_completion(response, selected).unwrap();
+        assert_eq!(safe["model"], selected);
+    }
+
+    #[test]
+    fn pdf_and_audio_use_their_local_model_selections() {
+        for model in [RUNNER_MODEL, "gpt-6-luna", "gpt-5.6-luna"] {
+            let selected = select_model(Some(model), AGENT_MODELS).unwrap();
+            let request =
+                pdf_responses_request("brief.pdf", "System", "Analyze", b"%PDF-1", selected)
+                    .unwrap();
+            assert_eq!(request["model"], model);
+            assert_eq!(request["input"][1]["content"][1]["type"], "input_file");
+        }
+        for model in [RUNNER_MODEL, "gemini-4-argon"] {
+            let selected = select_model(Some(model), TRANSCRIPTION_MODELS).unwrap();
+            let audio = b"RIFF\x04\0\0\0WAVE";
+            let request = audio_responses_request(
+                "wav",
+                None,
+                STANDARD.encode(audio),
+                audio.to_vec(),
+                fake_ogg_to_wav,
+                selected,
+            )
+            .unwrap();
+            assert_eq!(request["model"], model);
+            assert_eq!(
+                request["input"][0]["content"][1]["input_audio"]["format"],
+                "wav"
+            );
+        }
     }
 
     #[test]
     fn validates_the_job_session_and_omits_unneeded_tool_options() {
         assert!(valid_session_id("a66a3fc6-29b6-4dcb-9bd0-2d9d86435db1"));
         assert!(!valid_session_id("a66a3fc6-29b6-4dcb-9bd0-2d9d86435db\n"));
-        let request = normalize_request(json!({
+        let request = default_normalize_request(json!({
             "messages": [{"role": "user", "content": "A test"}],
             "tool_choice": "none",
             "reasoning_effort": "low"
@@ -1421,7 +1617,7 @@ mod tests {
             }}
         });
 
-        let normalized = normalize_request(request).expect("supported request");
+        let normalized = default_normalize_request(request).expect("supported request");
         assert_eq!(normalized["model"], RUNNER_MODEL);
         assert_eq!(normalized["stream"], false);
         assert_eq!(normalized["tools"][0]["function"]["name"], "lookup");
@@ -1443,7 +1639,7 @@ mod tests {
             ]
         });
 
-        let normalized = normalize_request(request).expect("text-only parts");
+        let normalized = default_normalize_request(request).expect("text-only parts");
         assert_eq!(normalized["messages"][0]["content"], "You are helpful.");
         assert_eq!(
             normalized["messages"][1]["content"],
@@ -1457,13 +1653,13 @@ mod tests {
             {"type": "text", "text": "describe"},
             {"type": "image_url", "image_url": {"url": "https://example.invalid/image"}}
         ]}]});
-        assert!(normalize_request(image_request).is_err());
+        assert!(default_normalize_request(image_request).is_err());
 
         let provider_tool_request = json!({
             "messages": [{"role": "user", "content": "search"}],
             "tools": [{"type": "web_search_preview"}]
         });
-        assert!(normalize_request(provider_tool_request).is_err());
+        assert!(default_normalize_request(provider_tool_request).is_err());
 
         let provider_tool_choice = json!({
             "messages": [{"role": "user", "content": "lookup"}],
@@ -1471,7 +1667,7 @@ mod tests {
                 "name": "lookup", "provider_extension": "unsupported"
             }}
         });
-        assert!(normalize_request(provider_tool_choice).is_err());
+        assert!(default_normalize_request(provider_tool_choice).is_err());
     }
 
     #[test]
@@ -1486,7 +1682,7 @@ mod tests {
             ]}
         ]});
 
-        let normalized = normalize_request(image_request).expect("inline PNG image");
+        let normalized = default_normalize_request(image_request).expect("inline PNG image");
         assert_eq!(
             normalized["messages"][1]["content"][1]["image_url"]["detail"],
             "high"
@@ -1501,7 +1697,7 @@ mod tests {
                 {"type": "image_url", "image_url": {"url": url}}
             ]}]});
             assert!(
-                normalize_request(request).is_err(),
+                default_normalize_request(request).is_err(),
                 "unexpectedly accepted {url}"
             );
         }
@@ -1515,7 +1711,7 @@ mod tests {
                 "image_url": {"url": format!("data:image/{mime};base64,{}", STANDARD.encode(bytes))}
             }]}]});
             assert!(
-                normalize_request(request).is_ok(),
+                default_normalize_request(request).is_ok(),
                 "valid {mime} signature rejected"
             );
         }
@@ -1527,7 +1723,7 @@ mod tests {
             "image_url": {"url": format!("data:image/png;base64,{}", STANDARD.encode(oversized))}
         }]}]});
         assert_eq!(
-            normalize_request(oversized_request),
+            default_normalize_request(oversized_request),
             Err("RUNNER_AI_REQUEST_TOO_LARGE")
         );
 
@@ -1536,7 +1732,7 @@ mod tests {
                 "url": "data:image/png;base64,iVBORw0KGgo="
             }}
         ]}]});
-        assert!(normalize_request(non_user).is_err());
+        assert!(default_normalize_request(non_user).is_err());
     }
 
     #[test]
@@ -1568,7 +1764,7 @@ mod tests {
             "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6},
             "provider_metadata": "discard"
         });
-        let safe = safe_completion(response).expect("valid completion");
+        let safe = default_safe_completion(response).expect("valid completion");
         assert_eq!(safe["model"], RUNNER_MODEL);
         assert_eq!(
             safe["choices"][0]["message"]["tool_calls"][0]["function"]["name"],
@@ -1582,7 +1778,7 @@ mod tests {
 
     #[test]
     fn pdf_request_uses_fixed_responses_model_and_inline_file_data() {
-        let request = pdf_responses_request(
+        let request = default_pdf_responses_request(
             "brief.pdf",
             "Analyze faithfully.",
             "Summarize the brief.",
@@ -1603,8 +1799,12 @@ mod tests {
 
     #[test]
     fn pdf_request_rejects_unsafe_names_and_non_pdf_magic() {
-        assert!(pdf_responses_request("../brief.pdf", "system", "prompt", b"%PDF-").is_err());
-        assert!(pdf_responses_request("brief.pdf", "system", "prompt", b"not pdf").is_err());
+        assert!(
+            default_pdf_responses_request("../brief.pdf", "system", "prompt", b"%PDF-").is_err()
+        );
+        assert!(
+            default_pdf_responses_request("brief.pdf", "system", "prompt", b"not pdf").is_err()
+        );
     }
 
     #[test]
@@ -1628,7 +1828,7 @@ mod tests {
     #[test]
     fn audio_request_uses_fixed_model_inline_audio_and_optional_language() {
         let audio = b"RIFF\x04\0\0\0WAVE";
-        let request = audio_responses_request(
+        let request = default_audio_responses_request(
             "wav",
             Some("Spanish"),
             "UklGRgQAAABXQVZF".into(),
@@ -1658,7 +1858,7 @@ mod tests {
 
     #[test]
     fn audio_signatures_must_match_supported_format() {
-        assert!(audio_responses_request(
+        assert!(default_audio_responses_request(
             "wav",
             None,
             "UklGRgQAAABXQVZF".into(),
@@ -1690,7 +1890,7 @@ mod tests {
             assert!(validate_audio_signature("mp3", b"ID3\x04\0\0").is_err());
             assert!(validate_audio_signature("m4a", b"\0\0\0\x18ftypisom").is_err());
         }
-        assert!(audio_responses_request(
+        assert!(default_audio_responses_request(
             "wav",
             None,
             "AAAA".into(),
@@ -1704,9 +1904,14 @@ mod tests {
     #[test]
     fn ogg_is_converted_with_the_host_decoder_to_a_wav_attachment() {
         let ogg = b"OggS".to_vec();
-        let request =
-            audio_responses_request("ogg", None, STANDARD.encode(&ogg), ogg, fake_ogg_to_wav)
-                .expect("Ogg capture converts to a WAV request");
+        let request = default_audio_responses_request(
+            "ogg",
+            None,
+            STANDARD.encode(&ogg),
+            ogg,
+            fake_ogg_to_wav,
+        )
+        .expect("Ogg capture converts to a WAV request");
         assert_eq!(
             request["input"][0]["content"][1]["input_audio"]["format"],
             "wav"
@@ -1725,7 +1930,7 @@ mod tests {
             return;
         }
         let mp3 = include_bytes!("../../../../apps/flows/api/test/fixtures/en-us-hello.mp3");
-        let request = audio_responses_request(
+        let request = default_audio_responses_request(
             "mp3",
             None,
             STANDARD.encode(mp3),

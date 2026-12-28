@@ -15,11 +15,13 @@ every stage to pass. A failed prerequisite stops the run. The checks array
 identifies the failed stage. Each available plugin result reports its version,
 asset hashes, raw and gzip sizes, route observations and any failed checks.
 The directory also contains `screens/manifest.json`, `screens/compatibility.json`
-and the 18 screenshots. Retain the output outside the checkout.
+and the 21 screenshots. Retain the output outside the checkout.
 
-- Each authenticated scenario has one module enabled. The checks require its
-  actual entry request and reject other module paths. Module tests check
-  imports, registration, exported components and the package contents.
+- Each authenticated scenario enables only the feature under test. The
+  checks accept its bundled entry or its verified standalone release and
+  reject unrelated module paths. Office must show the document controls and
+  saved files without fetching the editor runtime. Module tests check imports,
+  registration, exported components and the package contents.
 - Desktop and mobile use the light theme. The 820 px tablet uses a dark
   workspace, including the dedicated tenant lookup. Guest appointment links
   follow the device color scheme and restore the previous theme on exit.

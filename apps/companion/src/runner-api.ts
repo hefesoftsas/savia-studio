@@ -38,8 +38,26 @@ export type RunnerLease = {
   id: string;
   kind: string;
   capability?: string;
+  acceptsModel?: true;
   lease: string;
   input?: RunnerJson;
+};
+
+export type RunnerActivityPhase =
+  | "processing"
+  | "fetching"
+  | "uploading"
+  | "delivering"
+  | "retrying"
+  | "succeeded"
+  | "failed"
+  | "unconfirmed";
+
+export type RunnerActivityEvent = {
+  id: string;
+  kind: string;
+  phase: RunnerActivityPhase;
+  attempt?: number;
 };
 
 export type RunnerMetadata = RunnerResult;
@@ -681,6 +699,19 @@ const defaultTaskApi: RunnerTaskApi = {
     uploadRunnerArtifact(origin, token, job, artifact, undefined, signal),
 };
 
+/** UI observers must never interrupt a handler or replay a receipt. */
+export function notifyRunnerObserver<T>(
+  observer: ((event: T) => void) | undefined,
+  event: T,
+) {
+  if (!observer) return;
+  try {
+    void Promise.resolve(observer(event)).catch(() => undefined);
+  } catch {
+    // Activity reporting is best effort.
+  }
+}
+
 /** Claim only capabilities present in the trusted local handler registry. */
 export async function processNextRegisteredRunnerJob(
   origin: string,
@@ -688,6 +719,7 @@ export async function processNextRegisteredRunnerJob(
   registry: RunnerTaskRegistry,
   api: RunnerTaskApi = defaultTaskApi,
   onActivity?: (state: "processing" | "delivering" | "retrying") => void,
+  onEvent?: (event: RunnerActivityEvent) => void,
 ): Promise<boolean> {
   const capabilities = [
     ...new Set(Object.values(registry).map(({ capability }) => capability)),
@@ -695,16 +727,37 @@ export async function processNextRegisteredRunnerJob(
   if (capabilities.length === 0) return false;
   const { data: job } = await api.claimRunnerJob(origin, token, capabilities);
   if (!job) return false;
-  onActivity?.("processing");
-  const handler = registry[job.kind];
-  if (!handler || job.capability !== handler.capability) {
-    await api.failRunnerJob(origin, token, {
+  const notify = (phase: RunnerActivityPhase, attempt?: number) =>
+    notifyRunnerObserver(onEvent, {
       id: job.id,
-      lease: job.lease,
-      error: {
-        code: "HANDLER_UNAVAILABLE",
-        message: "No matching registered task handler is available.",
-      },
+      kind: job.kind,
+      phase,
+      ...(attempt === undefined ? {} : { attempt }),
+    });
+  const notifyLegacy = (state: "processing" | "delivering" | "retrying") =>
+    notifyRunnerObserver(onActivity, state);
+  notifyLegacy("processing");
+  notify("processing");
+  const fail = async (error: { code: string; message: string }) => {
+    try {
+      await api.failRunnerJob(origin, token, {
+        id: job.id,
+        lease: job.lease,
+        error,
+      });
+    } catch (error) {
+      notify("unconfirmed");
+      throw error;
+    }
+    notify("failed");
+  };
+  const handler = Object.hasOwn(registry, job.kind)
+    ? registry[job.kind]
+    : undefined;
+  if (!handler || job.capability !== handler.capability) {
+    await fail({
+      code: "HANDLER_UNAVAILABLE",
+      message: "No matching registered task handler is available.",
     });
     return true;
   }
@@ -736,30 +789,40 @@ export async function processNextRegisteredRunnerJob(
     signal: controller.signal,
     fetchAsset: async (assetId, maxBytes) => {
       assertActive();
-      const bytes = await api.fetchRunnerAsset(
-        origin,
-        token,
-        { id: job.id, lease: job.lease },
-        assetId,
-        controller.signal,
-        maxBytes,
-      );
-      assertActive();
-      return bytes;
+      notify("fetching");
+      try {
+        const bytes = await api.fetchRunnerAsset(
+          origin,
+          token,
+          { id: job.id, lease: job.lease },
+          assetId,
+          controller.signal,
+          maxBytes,
+        );
+        assertActive();
+        return bytes;
+      } finally {
+        notify("processing");
+      }
     },
     uploadArtifact: async (artifact) => {
       assertActive();
       if (!api.uploadRunnerArtifact)
         throw new Error("Runner artifact upload is unavailable.");
-      const receipt = await api.uploadRunnerArtifact(
-        origin,
-        token,
-        { id: job.id, lease: job.lease },
-        artifact,
-        controller.signal,
-      );
-      assertActive();
-      return receipt;
+      notify("uploading");
+      try {
+        const receipt = await api.uploadRunnerArtifact(
+          origin,
+          token,
+          { id: job.id, lease: job.lease },
+          artifact,
+          controller.signal,
+        );
+        assertActive();
+        return receipt;
+      } finally {
+        notify("processing");
+      }
     },
     reportProgress: (progress) => {
       assertActive();
@@ -787,36 +850,41 @@ export async function processNextRegisteredRunnerJob(
   }
   if (handlerFailed || controller.signal.aborted) {
     // Avoid copying arbitrary exception messages into job state or logs.
-    await api.failRunnerJob(origin, token, {
-      id: job.id,
-      lease: job.lease,
-      error: {
-        code: controller.signal.aborted
-          ? "LEASE_RENEWAL_FAILED"
-          : (knownFailure?.code ?? "HANDLER_FAILED"),
-        message: controller.signal.aborted
-          ? "The Runner lease could not be renewed."
-          : (knownFailure?.message ?? "The registered task handler failed."),
-      },
+    await fail({
+      code: controller.signal.aborted
+        ? "LEASE_RENEWAL_FAILED"
+        : (knownFailure?.code ?? "HANDLER_FAILED"),
+      message: controller.signal.aborted
+        ? "The Runner lease could not be renewed."
+        : (knownFailure?.message ?? "The registered task handler failed."),
     });
     return true;
   }
   // Completion transport errors leave the same leased result available for retry;
   // they are not evidence that the local task handler failed.
   const completion = { id: job.id, lease: job.lease, result };
-  onActivity?.("delivering");
+  notifyLegacy("delivering");
   // The API accepts an exact replay of this receipt. Never repeat the handler,
   // renew a stale lease, or persist task content to disk.
   const backoff = [1000, 3000, 6000, 10000];
   for (let attempt = 0; ; attempt++) {
+    notify("delivering");
     try {
       await api.completeRunnerJob(origin, token, completion);
-      return true;
     } catch (error) {
-      if (error !== "RUNNER_COMPLETION_TRANSIENT" || attempt >= backoff.length)
+      if (
+        error !== "RUNNER_COMPLETION_TRANSIENT" ||
+        attempt >= backoff.length
+      ) {
+        notify("unconfirmed");
         throw error;
-      onActivity?.("retrying");
+      }
+      notifyLegacy("retrying");
+      notify("retrying", attempt + 1);
       await new Promise((resolve) => setTimeout(resolve, backoff[attempt]));
+      continue;
     }
+    notify("succeeded");
+    return true;
   }
 }

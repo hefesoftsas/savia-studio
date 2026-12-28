@@ -1,4 +1,11 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useBlocker, Link } from "react-router-dom";
 import { ApiClientError } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
@@ -89,7 +96,7 @@ async function fingerprintPageDraft({
 
 export function DocumentPane({
   document,
-  client,
+  client: { api },
   documentAccessEpoch,
   onSaved,
   onCreateChild,
@@ -102,7 +109,7 @@ export function DocumentPane({
   canLeave,
 }: {
   document: PageDocument;
-  client: PagesClient;
+  client: Pick<PagesClient, "api">;
   documentAccessEpoch: React.MutableRefObject<number>;
   onSaved(page: PageDocument): void;
   onCreateChild(): void;
@@ -114,7 +121,8 @@ export function DocumentPane({
   onDeleted(): void;
   canLeave: React.MutableRefObject<() => boolean>;
 }) {
-  const issueProviders = useIssueProviders(client.api);
+  const client = useMemo(() => new PagesClient(api), [api]);
+  const issueProviders = useIssueProviders(api);
   const t = useMessages(pagesMessages),
     editable = document.role !== "reader";
   const [draft, setDraft] = useState({

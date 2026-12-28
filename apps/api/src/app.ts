@@ -143,6 +143,8 @@ import {
 import { registerUserPreferenceRoutes } from "./routes/user-preferences";
 import { registerDashboardLayoutRoutes } from "./routes/dashboard-layout";
 import { registerPersonalCalendarRoutes } from "./personal-calendars/routes";
+import { tenantMcpRequests } from "./tenant-mcp/scope";
+import { registerAgentToolRoutes } from "./tenant-mcp/agent-tools";
 import { registerNotifications } from "@savia/studio-server/notifications/routes";
 import { createNotificationPolicy } from "./notifications";
 import { publishWorkflowInboxHint } from "./workflows";
@@ -320,6 +322,18 @@ export function createApp(
   registerRealtimeRoutes(app, db, realtime, realtimeOutboxRecoveryEnabled);
   registerSaviaRequestRoutes(app, db, saviaRequestService);
   registerSaviaFlowsRoutes(app, saviaFlows, canonicalHost);
+  registerAgentToolRoutes(app, db, new URL(oauthUrls.authorizationUrl).origin, {
+    assistantConfiguration: Boolean(assistantConfiguration),
+    externalCollections: Boolean(externalCollections),
+    companion: Boolean(
+      companion?.enabled && companion.configuration && companion.storage,
+    ),
+    flows: Boolean(
+      saviaFlows?.service &&
+      new TextEncoder().encode(saviaFlows.bridgeSecret?.trim() ?? "")
+        .byteLength >= 32,
+    ),
+  });
   registerSaviaCollectionHostRoutes(app, db, saviaFlows);
   registerSaviaFlowsInferenceHostRoutes(app, {
     db,
@@ -447,9 +461,15 @@ export function createApp(
       (method === "POST" && path === "/api/notifications/follow") ||
       (method === "DELETE" &&
         /^\/api\/notifications\/follow\/[^/]+$/.test(path));
-    const tenantIds = supportsTenantSelection
-      ? (context.req.queries("tenantId") ?? [])
-      : [];
+    // Only in-process tool dispatch can pin the inbox to its workspace.
+    // Apply the same active-tenant and credential checks as explicit follows.
+    const delegated = tenantMcpRequests.get(context.req.raw);
+    const tenantIds =
+      delegated !== undefined
+        ? [String(delegated)]
+        : supportsTenantSelection
+          ? (context.req.queries("tenantId") ?? [])
+          : [];
     let selectedTenantId: number | undefined;
     if (tenantIds.length > 0) {
       const rawTenantId = tenantIds[0];
@@ -534,6 +554,7 @@ export function createApp(
   }
   registerNotifications(app as never, {
     policy: createNotificationPolicy(db),
+    workspaceOnly: (request) => tenantMcpRequests.has(request),
     onWorkflowTaskResolved(workspace, principalId) {
       publishWorkflowInboxHint(realtime, workspace, principalId);
     },

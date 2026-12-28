@@ -33,6 +33,7 @@ import {
 } from "./plugin-editor-session";
 import EditorWorker from "@codingame/monaco-vscode-editor-api/esm/vs/editor/editor.worker?worker";
 import TextmateWorker from "@codingame/monaco-vscode-textmate-service-override/worker?worker";
+import TypeScriptWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
 import {
   editorStateSchema,
   projectFileUri,
@@ -328,8 +329,12 @@ async function start() {
       type: "module",
       name: label,
     }),
-    getWorker: (_id: string, label: string) =>
-      label === "TextMateWorker" ? new TextmateWorker() : new EditorWorker(),
+    getWorker: (_id: string, label: string) => {
+      if (label === "savia-plugin-typescript") return new TypeScriptWorker();
+      return label === "TextMateWorker"
+        ? new TextmateWorker()
+        : new EditorWorker();
+    },
   };
   await initialize({
     ...getKeybindings(),
@@ -341,6 +346,18 @@ async function start() {
     ...getTheme(),
     ...getExtensions({ enableWorkerExtensionHost: isolated }),
   });
+  // The bundled VS Code language extension registers TS and TSX only.
+  // The completion provider also serves JS and JSX directly from the worker.
+  const registered = new Set(
+    monaco.languages.getLanguages().map(({ id }) => id),
+  );
+  for (const [id, extension] of [
+    ["javascript", ".js"],
+    ["javascriptreact", ".jsx"],
+  ]) {
+    if (!registered.has(id))
+      monaco.languages.register({ id, extensions: [extension] });
+  }
   // The plugin bundle supplies these globals. Keep them in the isolated
   // language workspace, outside the files saved or published by the parent.
   const ambientUri = monaco.Uri.parse("file:///workspace/savia-globals.d.ts");

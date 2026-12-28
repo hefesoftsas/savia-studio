@@ -27,10 +27,10 @@ export const companionRunnerStatusMessages = {
     "Last seen: %{value}",
     "Última conexão: %{value}",
   ],
-  "Modelo de IA: %{value}": [
-    "Modelo de IA: %{value}",
-    "AI model: %{value}",
-    "Modelo de IA: %{value}",
+  "Los modelos se seleccionan en Savia Companion.": [
+    "Los modelos se seleccionan en Savia Companion.",
+    "Models are selected in Savia Companion.",
+    "Os modelos são selecionados no Savia Companion.",
   ],
   "Análisis de PDF disponible": [
     "Análisis de PDF disponible",
@@ -56,11 +56,6 @@ export const companionRunnerStatusMessages = {
     "Análisis de imágenes disponible",
     "Image analysis available",
     "Análise de imagens disponível",
-  ],
-  "Muse Ember 1.1": [
-    "Muse Ember 1.1",
-    "Muse Ember 1.1",
-    "Muse Ember 1.1",
   ],
   Reintentar: ["Reintentar", "Retry", "Tentar novamente"],
   "Clave del Runner": [

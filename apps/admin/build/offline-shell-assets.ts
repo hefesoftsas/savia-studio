@@ -2,6 +2,18 @@
 // static imports: optional studio panels and icon catalogs must remain on demand.
 const operationalRoutes = [
   "/src/app.tsx",
+  "/savia-request/savia-request-provider.tsx",
+  "/tour/screen-guide.ts",
+  "/tour/tour-dialog.tsx",
+  "/pwa/pwa-install-dialog.tsx",
+  "/office/office-api.ts",
+  "/office-suite/office-suite-page.tsx",
+  "/pages/page-archive.tsx",
+  "/pages/pages-sidebar.tsx",
+  "/pages/pages-page.tsx",
+  "/pages/save-link-page.tsx",
+  "/personal-integrations/my-day-page.tsx",
+  "/bookings/booking-route.tsx",
   "/consent/cookie-preferences-dialog.tsx",
   "/src/auth/initial-refresh.ts",
   "/tenants/tenant-pages.tsx",
@@ -9,6 +21,8 @@ const operationalRoutes = [
   "/users/password-reset-page.tsx",
   "/bookings/booking-workspace-picker.tsx",
   "/components/admin/account-menu.tsx",
+  "/components/tour/screen-guide.ts",
+  "/components/admin/toast.ts",
   "/pages/page-create-options.tsx",
   "/pages/document-pane.tsx",
   "/components/admin/sidebar-drag.tsx",
@@ -79,4 +93,38 @@ export function collectOfflineShellAssets(bundle: Record<string, BundleItem>) {
       visit(item.fileName);
   }
   return assets;
+}
+
+// Keep old public URLs available to installed clients without making every
+// new worker download a duplicate logo and two retired icon sets. The app
+// still needs the WebP logo, its PNG fallback and the regular v3 icons.
+const legacyArtwork = new Set([
+  "logo.png",
+  "apple-touch-icon-v3.png",
+  "apple-touch-icon-v4.png",
+  "savia-maskable-192-v3.png",
+  "savia-maskable-192-v4.png",
+  "savia-maskable-512-v3.png",
+  "savia-maskable-512-v4.png",
+]);
+
+/** Only precache files Workbox found in the completed output directory. */
+export function offlineShellManifest<T extends { url: string }>(
+  entries: readonly T[],
+  shell: ReadonlyMap<string, number>,
+) {
+  const missing = new Set(shell.keys());
+  const manifest = entries.filter(({ url }) => {
+    if (missing.delete(url)) return true;
+    return (
+      !legacyArtwork.has(url) &&
+      !url.startsWith("assets/") &&
+      !url.startsWith("flows-ui/")
+    );
+  });
+  // One 404 during installation prevents the whole worker from activating.
+  // Do not synthesize a URL or silently omit a required offline dependency.
+  if (missing.size)
+    throw new Error(`Missing offline shell assets: ${[...missing].join(", ")}`);
+  return manifest;
 }

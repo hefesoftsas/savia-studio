@@ -25,8 +25,31 @@ before the application loads. Identity, workspace permissions, and the offline
 lease still go through the normal checks before the workspace opens. Public
 links, password reset, OAuth callback, and cross-origin API configurations use
 their usual entry flows. On the first identity verification, the optional
-profile-photo request runs alongside the identity request and the profile still
-waits for proof of identity.
+profile-photo request runs alongside the identity request. The lease and
+workspace can open as soon as identity and permissions are verified. The
+profile menu joins the same photo request when it needs the image.
+
+The build keeps the private shell preloads at low priority. It hints
+the application entry first, followed by the small scripts in the same
+graph. This frees HTTP/1 connections for the refresh request while the
+larger modules download. The scheduling change adds no requests and
+leaves module evaluation, styles and the public entry unchanged.
+
+On a direct link, the profile menu or a permission check can mount before
+the route guard. They start or join the same in-flight identity verification
+for that account, permission set and revocation marker. The guard still
+performs a fresh check after that verification settles. A different owner,
+permission set or revocation marker prevents reuse of a startup response.
+An older tab cannot overwrite a newer profile or revoke it with a late error.
+An explicit denial of the permission read also stops offline access.
+
+An interrupted HTTP 4xx response still carries its original status even if the
+JSON body stalls or contains a network error message. A transport timeout
+without a server decision can reuse an unexpired offline lease. It cannot
+renew that lease. During a disconnected cold start, callers can share a failed
+refresh for up to two seconds. An explicit session check or an online request
+can retry immediately. See [offline access](../local-first-collections.md#offline-access-and-recovery)
+for the additional checks when reopening a prepared Studio collection.
 
 ## Phone and tablet sign-in
 
@@ -41,17 +64,60 @@ form and account protections.
 
 ## Admin navigation
 
-When opening My Day with an access token, Admin starts loading its page code
-alongside widget preferences. Inside the authenticated layout, focusing or
-pressing an internal link starts loading the destination module. Hovering with
+When opening the My Day agenda with an access token, Admin starts loading
+its page code alongside widget preferences. The agenda stays mounted while
+Admin checks access to Studio. Showing the Tasks link preserves the widget
+layout and any edits in progress. A direct link to
+`#/my-day?view=day-tasks` waits for Studio access and skips the agenda
+preload. An allowed visit opens Tasks. If access is denied, the user sees
+the agenda without the Tasks link.
+
+In the local browser check, an empty dashboard, a disabled extension and
+an enabled widget ran against both the original and current releases in
+Chromium and WebKit. All 12 visits made one widget preference request.
+Before preserving the agenda mount, the six WebKit visits made two
+requests each. A direct Tasks visit needed none of the agenda manifest,
+screen script or layout until the user selected Agenda. The regression
+test in `apps/admin/src/features/personal-plugins/route-registry.test.tsx`
+holds the permission result while typing into the mounted page.
+
+Inside the authenticated layout, focusing or pressing an internal link
+starts loading the destination module. Hovering with
 a mouse or pen does the same after 90 ms. Moving across links cancels the
 pending timer. These hints are skipped offline, in data saver mode and on
-connections reported as 2G or slower.
+connections reported as 2G or slower. Scheduled Studio and Savia Request
+preloads check again before reading permissions and immediately before
+starting the imports. Disconnecting during either wait drops the work.
 
-Navigation shares an in-flight import. A prepared page renders immediately
-without a module loading screen. A failed preload can be retried on navigation.
-Only page code is prepared. Access checks, data reads and nested editors
-keep their existing loading and recovery behavior.
+Navigation shares an in-flight import. User and organization list links
+also prepare their modules on intent. This does not read the directory or
+the selected user. The normal access checks still gate content. A failed
+speculative import can be retried on navigation.
+
+Admin routes, personal workspaces, Studio panels and the Savia Request
+editor keep their loading state local to the panel. An already prepared
+page can render on the first commit. A pending import mounts the screen
+with its latest props as soon as the code arrives. Leaving the route
+before that point prevents the abandoned screen from starting data reads.
+Nested content can still suspend and use the route's accessible fallback.
+
+Focusing the assistant launcher or pressing it can prepare the panel
+module. Conversation code starts loading when the panel opens. Preparing
+the launcher does not read conversations, create a thread or send a
+message. Closing the general assistant can keep one unsent plain-text
+draft in memory for the current thread and session. Reopening restores
+the draft into an empty composer only after the existing workspace check
+confirms the same tenant. Switching threads, replacing a session or
+reloading the document discards the slot. Attachments and drafts without
+a verified workspace are excluded. This does not save text in browser
+storage or send it to a provider.
+
+For a personal workspace release, Admin validates the manifest, module ID,
+version and complete list of host imports before starting asset requests.
+The integrity-checked script and optional stylesheet then load alongside
+the host dependencies. The module factory runs only when all three are
+ready. A failed load removes the stylesheet and clears the failed request.
+Sidebar slots keep their existing fallback while the module loads.
 
 ## OAuth form
 

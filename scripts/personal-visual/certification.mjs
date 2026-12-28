@@ -1,34 +1,71 @@
+import { compiledWorkspaceEntries } from "../measure-spa-build.mjs";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import { join } from "node:path";
+import { officeRequiredContent } from "./audit.mjs";
 
 const routes = {
   "my-day": ["my-day"],
   pages: ["my-pages"],
+  "office-suite": ["office-suite"],
   "companion-recordings": ["recordings", "recording-sessions"],
   bookings: ["bookings", "booking-public-one-to-one"],
 };
 
+// The home screen must not load the standalone editor or its runtime.
+export function isOfficeEditorAsset(path) {
+  return /^\/assets\/(?:office|office-page|office-editor|office-document|office-spreadsheet|office-presentation|editor|editor\.all|editor\.api|editor\.worker)-[\w-]{8}\.js$/.test(
+    path,
+  );
+}
+
+async function legacyOfficeEntry(root) {
+  const releases = await readdir(
+    join(root, "workspace-modules", "custom.personal-office-suite"),
+  ).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  if (releases.length) return undefined;
+  const files = await readdir(join(root, "assets")).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const matches = files.filter((file) =>
+    /^office-suite-page-[\w-]{8}\.js$/.test(file),
+  );
+  return matches.length === 1 ? "/assets/" + matches[0] : undefined;
+}
+
 export async function certifyScreens(root, captures) {
   const plugins = {};
+  const compiled = await compiledWorkspaceEntries(root);
   for (const [key, scenarios] of Object.entries(routes)) {
     const issues = [];
     const views = [];
     const id = "custom.personal-" + key;
     const assets = [];
     const rows = captures.filter((c) => scenarios.includes(c.scenario));
-    const scripts = new Set(
+    const descriptors = new Set(
       rows
         .flatMap((c) => c.assets)
-        .filter((path) => path.endsWith("/screen.js")),
+        .filter((path) => path.endsWith("/manifest.json")),
     );
-    const script = [...scripts][0];
-    const version = script?.split("/")[3];
-    if (
-      scripts.size !== 1 ||
+    const descriptor = [...descriptors][0];
+    const version = descriptor?.split("/")[3];
+    const base = "/workspace-modules/" + id + "/" + version + "/";
+    let bundled;
+    const legacyEntry =
+      key === "office-suite" && descriptors.size === 0
+        ? await legacyOfficeEntry(root)
+        : undefined;
+    if (legacyEntry) {
+      // Older Studio compositions have a separate Office entry and no Office catalog record.
+    } else if (
+      descriptors.size !== 1 ||
       !/^\d+\.\d+\.\d+$/.test(version ?? "") ||
-      script !== "/workspace-modules/" + id + "/" + version + "/screen.js"
+      descriptor !== base + "manifest.json"
     ) {
       issues.push("Missing or inconsistent release");
     } else {
@@ -36,6 +73,8 @@ export async function certifyScreens(root, captures) {
       const manifest = JSON.parse(
         await readFile(join(dir, "manifest.json"), "utf8"),
       );
+      const slot = Object.values(manifest.routes ?? {})[0];
+      if (slot) bundled = compiled.get(JSON.stringify([manifest, slot]));
       if (
         manifest.id !== id ||
         manifest.version !== version ||
@@ -77,18 +116,21 @@ export async function certifyScreens(root, captures) {
         const isPublic = scenario === "booking-public-one-to-one";
         if (
           c.screen !== key ||
-          (isPublic
-            ? c.assets.length > 0
-            : !c.assets.includes(script) ||
-              c.assets.some(
-                (path) =>
-                  !path.startsWith(
-                    "/workspace-modules/" + id + "/" + version + "/",
-                  ),
-              ))
+          (legacyEntry
+            ? c.assets.length > 0 || !c.scripts?.includes(legacyEntry)
+            : isPublic
+              ? c.assets.length > 0
+              : !c.assets.includes(descriptor) ||
+                (bundled
+                  ? !c.scripts?.includes(bundled) ||
+                    c.assets.includes(base + "screen.js")
+                  : !c.assets.includes(base + "screen.js")) ||
+                c.assets.some((path) => !path.startsWith(base)))
         )
           issues.push(view + " unexpected module load");
-        const audit = c.audit;
+        const audit = c.audit ?? { focus: [], unnamed: [] };
+        if (!isPublic && width === 1440 && !audit.sidebarVisible)
+          issues.push(view + " missing desktop sidebar");
         if (audit.dark !== (width === 820)) issues.push(view + " wrong theme");
         if (!audit.controls || audit.unnamed.length)
           issues.push(view + " unnamed controls");
@@ -98,6 +140,45 @@ export async function certifyScreens(root, captures) {
           audit.focus.some((f) => !f.visible)
         )
           issues.push(view + " keyboard focus");
+        if (key === "office-suite") {
+          if (
+            !audit.officeSearch ||
+            !officeRequiredContent.every((text) =>
+              audit.content?.includes(text),
+            )
+          )
+            issues.push(view + " missing Office content");
+          if (
+            !(
+              audit.action?.mode === "dialog" &&
+              audit.action.opened &&
+              audit.action.escaped
+            ) &&
+            !(
+              audit.action?.mode === "inline" &&
+              audit.action.selected &&
+              audit.action.restored
+            )
+          )
+            issues.push(view + " Office keyboard action");
+          if (
+            !legacyEntry &&
+            c.assets.some(
+              (path) =>
+                ![descriptor, base + "screen.js", base + "screen.css"].includes(
+                  path,
+                ),
+            )
+          )
+            issues.push(view + " unexpected Office module asset");
+          if (
+            !Array.isArray(c.scripts) ||
+            c.scripts.some(isOfficeEditorAsset) ||
+            !Array.isArray(c.editorRequests) ||
+            c.editorRequests.length
+          )
+            issues.push(view + " unexpected Office editor load");
+        }
         if (
           !(c.readyMs > 0) ||
           c.horizontalOverflow ||
@@ -122,6 +203,8 @@ export async function certifyScreens(root, captures) {
     }
     plugins[key] = {
       version,
+      bundled,
+      legacyEntry,
       assets,
       views,
       issues,

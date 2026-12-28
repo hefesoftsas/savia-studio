@@ -1,5 +1,8 @@
 import "./assistant-panel.css";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { useSessionGeneration } from "@/auth/session-scope";
+import type { PanelDraft } from "./assistant-conversation";
+import { preloadablePage } from "@/preloadable-page";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   History,
@@ -29,12 +32,12 @@ import { AssistantThreadList } from "./assistant-thread-list";
 import { useAssistantThreads } from "./use-assistant-threads";
 
 const loadConversation = () => import("./assistant-conversation");
-const AssistantConversation = lazy(async () => ({
+const AssistantConversation = preloadablePage(async () => ({
   default: (await loadConversation()).AssistantConversation,
-}));
-const ExternalAssistantConversation = lazy(async () => ({
+})).withLoading(ConversationLoading);
+const ExternalAssistantConversation = preloadablePage(async () => ({
   default: (await loadConversation()).ExternalAssistantConversation,
-}));
+})).withLoading(ConversationLoading);
 
 function ConversationLoading() {
   const t = useMessages(assistantSyncMessages);
@@ -74,6 +77,12 @@ export default function AssistantPanel({
   const history = useAssistantThreads(showGeneral || (open && generalStarted));
   const { threads, activeThread } = history;
   const activeThreadId = activeThread?.id ?? null;
+  const owner = useSessionGeneration();
+  // One in-memory slot, discarded on thread replacement or sign-out.
+  const panelDraft = useMemo<PanelDraft>(
+    () => ({}),
+    [owner, apiClient, activeThreadId, history.epoch],
+  );
   const [isAssistantBusy, setIsAssistantBusy] = useState(false);
   const handleRunning = useCallback(
     (busy: boolean) => {
@@ -270,8 +279,9 @@ export default function AssistantPanel({
             inert={Boolean(externalProvider)}
           >
             <AssistantConversation
-              key={`${activeThreadId}:${history.epoch}`}
+              key={`${owner}:${activeThreadId}:${history.epoch}`}
               threadId={activeThreadId ?? "fresh"}
+              panelDraft={panelDraft}
               initialMessages={activeThread?.messages ?? []}
               onSaveThread={history.save}
               onOpenHistory={handleOpenHistory}

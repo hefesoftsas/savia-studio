@@ -310,8 +310,19 @@ it("serves hydrated page changes locally with no HTTP or synchronization", async
     const second = await transport("/api/records/contacts?page=2&perPage=1");
     expect((await first.json()).data).toHaveLength(1);
     expect((await second.json()).data).toHaveLength(0);
-    expect(network).not.toHaveBeenCalled();
+    const detail = await transport("/api/record-detail/contacts/one");
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      data: { record: document, relations: [] },
+    });
+    const missing = await transport("/api/record-detail/contacts/missing");
+    expect(missing.status).toBe(404);
     expect(synchronize).not.toHaveBeenCalled();
+    await local.blockAuthorization("Revoked");
+    const blocked = await transport("/api/record-detail/contacts/one");
+    expect(blocked.status).toBe(403);
+    expect(network).not.toHaveBeenCalled();
+    expect(synchronize).toHaveBeenCalledWith("contacts");
   } finally {
     await local.destroy();
   }
@@ -344,6 +355,37 @@ it.each([
     expect(foreground).not.toHaveBeenCalled();
   },
 );
+
+it("inspects a hydrated record once without scanning the outbox", async () => {
+  const local = store();
+  const state = vi.spyOn(local.db.syncState, "get");
+  const queue = vi.spyOn(local.db.outbox, "count");
+  const network = vi.fn();
+  const transport = createLocalTransport(local as never, network, vi.fn());
+  const record = await transport("/api/records/contacts/one");
+  expect(await record.json()).toEqual({ data: document });
+  expect(state).toHaveBeenCalledExactlyOnceWith("contacts");
+  expect(queue).not.toHaveBeenCalled();
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("honors access loss during a foreground read with queued work", async () => {
+  const local = store();
+  local.db.outbox.count = async () => 1;
+  local.db.syncState.get = async () => ({ hydrated: false });
+  const read = vi.spyOn(local, "get");
+  const network = vi.fn();
+  const sync = vi.fn(async () => {
+    Object.assign(local.db.collections, { get: async () => undefined });
+    Object.assign(local, { authorizationError: async () => "Revoked" });
+  });
+  const transport = createLocalTransport(local as never, network, sync);
+  const result = await transport("/api/records/contacts/one");
+  expect(result.status).toBe(403);
+  expect(sync).toHaveBeenCalledExactlyOnceWith("contacts");
+  expect(read).not.toHaveBeenCalled();
+  expect(network).not.toHaveBeenCalled();
+});
 
 it("requests only the collection that needs provisioning when edits are queued", async () => {
   const local = store();
@@ -378,6 +420,68 @@ it("schedules post-bootstrap synchronization in the background instead of a full
   expect((await transport("/api/bootstrap", { method: "POST" })).ok).toBe(true);
   expect(background).toHaveBeenCalledOnce();
   expect(foreground).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["/api/bootstrap", "unchanged", true, false, 0],
+  ["/api/bootstrap", undefined, true, false, 1],
+  ["/api/bootstrap", "changed", true, false, 1],
+  ["/api/bootstrap", "unchanged", false, false, 1],
+  ["/api/bootstrap", "unchanged", true, true, 1],
+  ["/api/business/setup", "unchanged", true, false, 1],
+] as const)(
+  "wakes synchronization after %s (%s, verified %s, failed %s)",
+  async (path, hint, verified, failed, wakeups) => {
+    const background = vi.fn();
+    const network = vi.fn(async () =>
+      Response.json(
+        { ok: true },
+        {
+          headers: hint ? { "X-Savia-Bootstrap-Replica": hint } : {},
+        },
+      ),
+    );
+    const checked = vi.fn(() => () => verified);
+    const transport = createLocalTransport(
+      { ...store(), hasSyncError: failed } as never,
+      network,
+      vi.fn(),
+      background,
+      new Map(),
+      checked,
+    );
+    expect((await transport(path, { method: "POST" })).ok).toBe(true);
+    expect(network).toHaveBeenCalledOnce();
+    expect(background).toHaveBeenCalledTimes(wakeups);
+    expect(checked).toHaveBeenCalledTimes(path === "/api/bootstrap" ? 1 : 0);
+  },
+);
+
+it("checks for a completed sync after a slow bootstrap and starts a fresh observation on every request", async () => {
+  let completed = 0;
+  const background = vi.fn();
+  const network = vi.fn(async () => {
+    if (!completed) completed++;
+    return Response.json(
+      { ok: true },
+      { headers: { "X-Savia-Bootstrap-Replica": "unchanged" } },
+    );
+  });
+  const transport = createLocalTransport(
+    store() as never,
+    network,
+    vi.fn(),
+    background,
+    new Map(),
+    () => {
+      const before = completed;
+      return () => completed > before;
+    },
+  );
+  await transport("/api/bootstrap", { method: "POST" });
+  expect(background).not.toHaveBeenCalled();
+  await transport("/api/bootstrap", { method: "POST" });
+  expect(background).toHaveBeenCalledOnce();
 });
 
 it("caches extension settings metadata offline and invalidates on mutation", async () => {

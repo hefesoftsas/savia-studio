@@ -18,6 +18,7 @@ import {
   requiredRecordingScope,
 } from "../auth/oauth-resource";
 import type { AssistantConfigurationRepository } from "../assistant/configuration";
+import { mcpWorkspaceActor, tenantMcpRequests } from "../tenant-mcp/scope";
 import {
   CompanionError,
   CompanionService,
@@ -162,6 +163,15 @@ async function companionAccessForActor(
   request: Request,
   configuration: CompanionOptions["configuration"],
 ) {
+  const delegatedTenantId = tenantMcpRequests.get(request);
+  if (delegatedTenantId !== undefined) {
+    const scopedActor = mcpWorkspaceActor(actor, delegatedTenantId);
+    return {
+      ownerId: scopedActor.principal.id,
+      tenantId: delegatedTenantId,
+      requireTenant: true,
+    };
+  }
   const keyed =
     actor.credential?.kind === "personal-api-key"
       ? actor.credential
@@ -830,11 +840,16 @@ export function registerCompanionRoutes(
         ...failures,
       },
     }),
-    async (c) =>
-      c.json(
-        await recordings.list(await access(c), c.req.valid("query").cursor),
+    async (c) => {
+      const owner = await access(c);
+      const cursor = c.req.valid("query").cursor;
+      return c.json(
+        await (tenantMcpRequests.has(c.req.raw)
+          ? recordings.listScoped(owner, cursor)
+          : recordings.list(owner, cursor)),
         200,
-      ),
+      );
+    },
   );
   const params = z.object({ id: recordingIdSchema });
   app.openapi(

@@ -1920,12 +1920,15 @@ function ComposerActiveContext({
   activeEmployee,
   model,
   modelId,
+  runnerMode,
 }: {
   activeEmployee: VirtualEmployee | null;
   model: AssistantModel | null;
   modelId?: string;
+  runnerMode: boolean;
 }) {
   const Icon = getEmployeeAvatarIcon(activeEmployee?.avatar);
+  const employeeModelLabel = runnerMode ? modelId : activeEmployee?.model;
 
   return (
     <div
@@ -1944,12 +1947,12 @@ function ComposerActiveContext({
             <span className="font-mono text-primary font-medium">
               @{activeEmployee.handle}
             </span>
-            {activeEmployee.model ? (
+            {employeeModelLabel ? (
               <span
                 className="text-muted-foreground/60 text-[10px] truncate max-w-[110px]"
-                title={activeEmployee.model}
+                title={employeeModelLabel}
               >
-                ({activeEmployee.model})
+                ({employeeModelLabel})
               </span>
             ) : null}
           </>
@@ -2259,9 +2262,11 @@ function ComposerSection({
     (provider === "default" ? activeEmployee?.inferenceProvider : provider) ===
     "companion-runner";
   const activeModelId = useRunner
-    ? "Muse Ember 1.1"
+    ? "Savia Companion Runner"
     : activeEmployee?.model || fallbackModelId;
-  const resolvedModel = models.find((m) => m.id === activeModelId) ?? null;
+  const resolvedModel = useRunner
+    ? null
+    : models.find((m) => m.id === activeModelId) ?? null;
 
   const canUpload = useRunner
     ? runnerVisionAvailable
@@ -2308,6 +2313,7 @@ function ComposerSection({
           activeEmployee={activeEmployee}
           model={resolvedModel}
           modelId={activeModelId}
+          runnerMode={useRunner}
         />
       </details>
       <ComposerPrimitive.Root className="relative flex flex-col gap-1.5 rounded-xl border border-input bg-card p-1.5 shadow-2xs transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-ring/30">
@@ -2349,8 +2355,13 @@ function ComposerSection({
   );
 }
 
+export type PanelDraft = {
+  value?: { tenantId: number | null; text: string };
+};
+
 export function AssistantConversation({
   threadId,
+  panelDraft,
   initialMessages,
   onSaveThread,
   onOpenHistory,
@@ -2360,6 +2371,7 @@ export function AssistantConversation({
   disabled = false,
 }: {
   threadId: string;
+  panelDraft?: PanelDraft;
   initialMessages: StoredUIMessage[];
   onSaveThread: (
     threadId: string,
@@ -2493,6 +2505,31 @@ export function AssistantConversation({
     },
   });
 
+  // The sheet unmounts its content after closing. Keep only unsent plain
+  // text in the parent panel and wait for the existing tenant verification
+  // before restoring it. Never replace input typed while that read was pending.
+  const [draftTenant, setDraftTenant] = useState<number | null>();
+  useLayoutEffect(() => {
+    if (!panelDraft || draftTenant === undefined) return;
+    const composer = runtime.thread.composer;
+    const saved = panelDraft.value;
+    panelDraft.value = undefined;
+    const current = composer.getState();
+    if (
+      saved?.tenantId === draftTenant &&
+      !current.text &&
+      !current.attachments.length
+    )
+      composer.setText(saved.text);
+    return () => {
+      const { text, attachments } = composer.getState();
+      panelDraft.value =
+        text && !attachments.length
+          ? { tenantId: draftTenant, text }
+          : undefined;
+    };
+  }, [runtime, panelDraft, draftTenant]);
+
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <RuntimeStatusSync onStatusChange={onRunningChange} />
@@ -2507,7 +2544,10 @@ export function AssistantConversation({
             </p>
           </div>
         ) : (
-          <ActiveTenantSelector client={assistantConfiguration} />
+          <ActiveTenantSelector
+            client={assistantConfiguration}
+            onScope={panelDraft ? setDraftTenant : undefined}
+          />
         )}
         {activeScreenContext?.summary && !recordingContext && (
           <div

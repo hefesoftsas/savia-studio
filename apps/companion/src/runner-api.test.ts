@@ -13,7 +13,35 @@ import {
   renewRunnerJob,
   reportRunnerProgress,
   uploadRunnerArtifact,
+  type RunnerActivityEvent,
+  type RunnerTaskApi,
+  type RunnerTaskContext,
 } from "./runner-api";
+
+function activityApi(): RunnerTaskApi {
+  return {
+    claimRunnerJob: async () => ({
+      data: {
+        id: "job-activity",
+        kind: "diagnostic",
+        capability: "diagnostic",
+        lease: "private-lease",
+        input: { secret: "private-input" },
+      },
+    }),
+    completeRunnerJob: async () => null,
+    failRunnerJob: async () => null,
+    renewRunnerJob: async () => null,
+    reportRunnerProgress: async () => null,
+    fetchRunnerAsset: async () => new Uint8Array([1]),
+    uploadRunnerArtifact: async (_origin, _token, _job, artifact) => ({
+      index: artifact.index,
+      name: artifact.name,
+      size: artifact.bytes.byteLength,
+      sha256: "0".repeat(64),
+    }),
+  };
+}
 
 describe("Runner API boundary", () => {
   afterEach(() => vi.useRealTimers());
@@ -564,6 +592,7 @@ describe("Runner API boundary", () => {
       .mockRejectedValueOnce("RUNNER_COMPLETION_TRANSIENT")
       .mockResolvedValueOnce({ data: null });
     const activity = vi.fn();
+    const events: RunnerActivityEvent[] = [];
     const work = processNextRegisteredRunnerJob(
       "https://savia.example",
       "token",
@@ -577,6 +606,7 @@ describe("Runner API boundary", () => {
         fetchRunnerAsset: vi.fn(),
       },
       activity,
+      (event) => events.push(event),
     );
     await vi.advanceTimersByTimeAsync(1000);
     expect(await work).toBe(true);
@@ -589,6 +619,199 @@ describe("Runner API boundary", () => {
       "delivering",
       "retrying",
     ]);
+    expect(events).toEqual([
+      { id: "receipt", kind: "diagnostic", phase: "processing" },
+      { id: "receipt", kind: "diagnostic", phase: "delivering" },
+      { id: "receipt", kind: "diagnostic", phase: "retrying", attempt: 1 },
+      { id: "receipt", kind: "diagnostic", phase: "delivering" },
+      { id: "receipt", kind: "diagnostic", phase: "succeeded" },
+    ]);
+  });
+
+  it("reports only safe identifiers and phases around asset operations", async () => {
+    const events: RunnerActivityEvent[] = [];
+    const api = activityApi();
+    const complete = vi.spyOn(api, "completeRunnerJob");
+    const run = vi.fn(async (_input: unknown, context: RunnerTaskContext) => {
+      await context.fetchAsset("private-asset");
+      await context.uploadArtifact({
+        index: 0,
+        name: "private-file",
+        bytes: new Uint8Array([1]),
+      });
+      return { secret: "private-output" };
+    });
+    await expect(
+      processNextRegisteredRunnerJob(
+        "https://savia.example",
+        "private-token",
+        { diagnostic: { capability: "diagnostic", run } },
+        api,
+        undefined,
+        (event) => events.push(event),
+      ),
+    ).resolves.toBe(true);
+    expect(events).toEqual(
+      [
+        "processing",
+        "fetching",
+        "processing",
+        "uploading",
+        "processing",
+        "delivering",
+        "succeeded",
+      ].map((phase) => ({ id: "job-activity", kind: "diagnostic", phase })),
+    );
+    expect(JSON.stringify(events)).not.toContain("private");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports confirmed failures and unconfirmed failure delivery without exposing errors", async () => {
+    const api = activityApi();
+    const events: RunnerActivityEvent[] = [];
+    const registry = {
+      diagnostic: {
+        capability: "diagnostic",
+        run: async () => {
+          throw new Error("private failure");
+        },
+      },
+    };
+    const process = () =>
+      processNextRegisteredRunnerJob(
+        "https://savia.example",
+        "private-token",
+        registry,
+        api,
+        undefined,
+        (event) => events.push(event),
+      );
+    await expect(process()).resolves.toBe(true);
+    api.failRunnerJob = async () => {
+      throw new Error("private transport error");
+    };
+    await expect(process()).rejects.toThrow("private transport error");
+    expect(events.map(({ phase }) => phase)).toEqual([
+      "processing",
+      "failed",
+      "processing",
+      "unconfirmed",
+    ]);
+    expect(JSON.stringify(events)).not.toContain("private");
+  });
+
+  it("reports unknown completion without failing or rerunning the handler", async () => {
+    const api = activityApi();
+    const complete = vi
+      .spyOn(api, "completeRunnerJob")
+      .mockRejectedValue(new Error("private error"));
+    const fail = vi.spyOn(api, "failRunnerJob");
+    const run = vi.fn(async () => null);
+    const events: RunnerActivityEvent[] = [];
+    await expect(
+      processNextRegisteredRunnerJob(
+        "https://savia.example",
+        "private-token",
+        { diagnostic: { capability: "diagnostic", run } },
+        api,
+        undefined,
+        (event) => events.push(event),
+      ),
+    ).rejects.toThrow("private error");
+    expect(events.map(({ phase }) => phase)).toEqual([
+      "processing",
+      "delivering",
+      "unconfirmed",
+    ]);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(fail).not.toHaveBeenCalled();
+    expect(JSON.stringify(events)).not.toContain("private");
+  });
+
+  it("marks exhausted delivery retries unconfirmed after the backoff", async () => {
+    vi.useFakeTimers();
+    const api = activityApi();
+    const complete = vi
+      .spyOn(api, "completeRunnerJob")
+      .mockRejectedValue("RUNNER_COMPLETION_TRANSIENT");
+    const fail = vi.spyOn(api, "failRunnerJob");
+    const run = vi.fn(async () => null);
+    const events: RunnerActivityEvent[] = [];
+    const work = processNextRegisteredRunnerJob(
+      "https://savia.example",
+      "token",
+      { diagnostic: { capability: "diagnostic", run } },
+      api,
+      undefined,
+      (event) => events.push(event),
+    );
+    const rejection = expect(work).rejects.toBe("RUNNER_COMPLETION_TRANSIENT");
+    await vi.advanceTimersByTimeAsync(20_000);
+    await rejection;
+    expect(
+      events
+        .filter(({ phase }) => phase === "retrying")
+        .map(({ attempt }) => attempt),
+    ).toEqual([1, 2, 3, 4]);
+    expect(events.at(-1)?.phase).toBe("unconfirmed");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(5);
+    expect(fail).not.toHaveBeenCalled();
+  });
+
+  it("keeps observer failures independent of execution and delivery", async () => {
+    const api = activityApi();
+    const complete = vi.spyOn(api, "completeRunnerJob");
+    const run = vi.fn(async () => null);
+    await expect(
+      processNextRegisteredRunnerJob(
+        "https://savia.example",
+        "token",
+        { diagnostic: { capability: "diagnostic", run } },
+        api,
+        () => {
+          throw new Error("observer failed");
+        },
+        async () => {
+          throw new Error("async observer failed");
+        },
+      ),
+    ).resolves.toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("emits no activity when there is no work", async () => {
+    const api = activityApi();
+    api.claimRunnerJob = vi.fn(async () => ({ data: null }));
+    const onEvent = vi.fn();
+    const registry = {
+      diagnostic: { capability: "diagnostic", run: async () => null },
+    };
+    await expect(
+      processNextRegisteredRunnerJob(
+        "https://savia.example",
+        "token",
+        registry,
+        api,
+        undefined,
+        onEvent,
+      ),
+    ).resolves.toBe(false);
+    await expect(
+      processNextRegisteredRunnerJob(
+        "https://savia.example",
+        "token",
+        {},
+        api,
+        undefined,
+        onEvent,
+      ),
+    ).resolves.toBe(false);
+    expect(api.claimRunnerJob).toHaveBeenCalledTimes(1);
+    expect(onEvent).not.toHaveBeenCalled();
   });
 
   it("leaves a successful handler result retryable when completion transport fails", async () => {

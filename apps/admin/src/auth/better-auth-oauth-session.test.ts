@@ -336,7 +336,8 @@ describe("BetterAuthOAuthSession", () => {
     const session = new BetterAuthOAuthSession({
       apiUrl: "https://savia-preview.hefesoft.com",
       navigation: {
-        currentUrl: () => origin + "/#/tenant-branding?tab=mcp&tenantId=9&next=external",
+        currentUrl: () =>
+          origin + "/#/tenant-branding?tab=mcp&tenantId=9&next=external",
         redirect,
       },
     });
@@ -1751,3 +1752,41 @@ describe("first private document verification", () => {
     expect(identity).toHaveBeenCalledOnce();
   });
 });
+
+it.each(["reconnect", "explicit check", "deadline"])(
+  "shares only the cold offline transport failure until %s",
+  async (trigger) => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const offline = new TypeError("Failed to fetch");
+    const fetcher = vi
+      .fn()
+      .mockRejectedValueOnce(offline)
+      .mockResolvedValueOnce(
+        Response.json({ error: "Revoked" }, { status: 403 }),
+      );
+    const session = new BetterAuthOAuthSession({
+      apiUrl: "https://savia.test",
+      fetcher,
+    });
+    try {
+      await expect(session.checkSession()).rejects.toBe(offline);
+      await expect(session.getPermissions()).rejects.toBe(offline);
+      await expect(session.getIdentity()).rejects.toBe(offline);
+      await expect(session.getAccessToken()).rejects.toBe(offline);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      if (trigger === "reconnect") online.mockReturnValue(true);
+      if (trigger === "deadline") clock.mockReturnValue(now + 2_000);
+      const next =
+        trigger === "explicit check"
+          ? session.checkSession()
+          : session.getAccessToken();
+      await expect(next).rejects.toMatchObject({ status: 403 });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      online.mockRestore();
+      clock.mockRestore();
+    }
+  },
+);

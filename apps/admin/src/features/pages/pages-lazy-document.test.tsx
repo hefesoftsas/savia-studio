@@ -29,7 +29,7 @@ afterEach(() => {
   cleanup();
 });
 
-it("warms the document on focus and ignores a late import after returning to the list", async () => {
+it("waits for Enter before warming a focused document and ignores a late import after returning to the list", async () => {
   const folder = {
     id: "one",
     parentId: null,
@@ -75,7 +75,12 @@ it("warms the document on focus and ignores a late import after returning to the
   );
   const link = container.querySelector(".pages-list a")!;
   expect(gate.requested).not.toHaveBeenCalled();
-  fireEvent.focus(link);
+  await act(async () => {
+    fireEvent.focus(link);
+    fireEvent.keyDown(link, { key: "Tab" });
+  });
+  expect(gate.requested).not.toHaveBeenCalled();
+  fireEvent.keyDown(link, { key: "Enter" });
   await waitFor(() => expect(gate.requested).toHaveBeenCalledOnce());
   expect(read).not.toHaveBeenCalled();
   fireEvent.click(link);

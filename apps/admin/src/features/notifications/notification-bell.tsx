@@ -5,6 +5,8 @@ import { useMessages } from "@/i18n/core";
 import { shellUiMessages } from "@/i18n/locales/shell-ui";
 import { Bell, RefreshCw } from "lucide-react";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
+import { getOnlineStatus } from "@/offline/connectivity-status";
+import { useOnlineStatus } from "@/offline/use-online-status";
 import { Button } from "@/components/ui/button";
 import * as Dialog from "@radix-ui/react-dialog";
 import { notificationClient, type NotificationClient } from "./client";
@@ -62,10 +64,12 @@ export function NotificationBell({
   const translate = useTranslate();
   const t = (key: string) => translate(`savia.notificationInbox.${key}`);
   const navigate = useNavigate();
+  const online = useOnlineStatus();
   const unread = useUnreadNotifications(client);
   const count = typeof unread.data === "number" ? unread.data : 0;
   const refreshCount = () => {
-    if (!getSessionReadsPaused()) void unread.refetch({ cancelRefetch: false });
+    if (getOnlineStatus() && !getSessionReadsPaused())
+      void unread.refetch({ cancelRefetch: false });
   };
   const title = mobileNavigation ? label("Alerts") : t("title");
   const accessibleName = count > 0 ? `${title} (${count})` : title;
@@ -122,13 +126,15 @@ export function NotificationBell({
         >
           <Dialog.Title className="sr-only">{t("title")}</Dialog.Title>
           <p className="px-2 py-1 text-sm font-medium" role="status">
-            {unread.isError
-              ? t("countLoadError")
-              : unread.data === undefined
-                ? t("loading")
-                : t(count === 0 ? "noNew" : "unread")}
+            {!online
+              ? t("offline")
+              : unread.isError
+                ? t("countLoadError")
+                : unread.data === undefined
+                  ? t("loading")
+                  : t(count === 0 ? "noNew" : "unread")}
           </p>
-          {unread.isError && (
+          {online && unread.isError && (
             <Button
               type="button"
               variant="ghost"

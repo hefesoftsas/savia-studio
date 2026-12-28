@@ -26,6 +26,39 @@ const doc = (id: string, name: string, version = 1) => ({
   updated_at: "",
 });
 describe("durable collection store", () => {
+  it("invalidates a reset that only removes rows without reading unrelated drafts", async () => {
+    const store = await open();
+    await store.applyPull("people", {
+      documents: [doc("a", "Visible")],
+      cursor: "1",
+      hasMore: false,
+    });
+    const previous = await store.db.syncState.get("people");
+    await store.db.outbox.add({
+      mutationId: "another-collection",
+      collection: "tasks",
+      id: "a",
+      action: "update",
+      sequence: 1,
+      state: "pending",
+      data: { name: "Draft" },
+    });
+    const read = vi.fn((value) => value);
+    store.db.outbox.hook("reading", read);
+    await store.applyPull("people", {
+      removedIds: ["a"],
+      documents: [],
+      cursor: "2",
+      hasMore: false,
+      reset: true,
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(await store.get("people", "a")).toBeUndefined();
+    expect((await store.db.syncState.get("people"))?.dataRevision).not.toEqual(
+      previous?.dataRevision,
+    );
+    expect(await store.db.outbox.count()).toBe(1);
+  });
   it("persists records and mutation identities across reload and isolates scopes", async () => {
     const a = await open();
     await a.mutate("people", "create", "a", { name: "Local" });
@@ -56,6 +89,62 @@ describe("durable collection store", () => {
     const rest = await s.db.outbox.toArray();
     expect(rest).toHaveLength(1);
     expect(rest[0]?.baseVersion).toBe(1);
+  });
+  it.each(["removed", "remote", "read-only"] as const)(
+    "ignores stale push replies after collection access becomes %s",
+    async (capability) => {
+      const s = await open();
+      const [person] = await s.db.collections.toArray();
+      await s.mutate("people", "create", "a", { name: "Draft" });
+      const [pending] = await s.db.outbox.toArray();
+      await s.refreshManifest(
+        capability === "removed" ? [] : [{ ...person, capability }],
+      );
+      const before = await s.db.outbox.toArray();
+      const revision = await s.db.syncState.get("people");
+      await s.rejectMutation(pending, "conflict", "Late", doc("a", "Server"));
+      await s.acknowledge(pending, doc("a", "Server"));
+      expect(await s.db.conflicts.count()).toBe(0);
+      expect(await s.db.outbox.toArray()).toEqual(before);
+      expect(await s.db.syncState.get("people")).toEqual(revision);
+      expect((await s.get("people", "a"))?.name).toBe(
+        capability === "read-only" ? "Draft" : undefined,
+      );
+      await s.refreshManifest([person]);
+      expect((await s.get("people", "a"))?.name).toBe("Draft");
+    },
+  );
+  it("keeps a confirmed conflict until it is explicitly resolved", async () => {
+    const s = await open();
+    await s.mutate("people", "update", "a", { name: "Mine" });
+    const [pending] = await s.db.outbox.toArray();
+    await s.rejectMutation(
+      pending,
+      "conflict",
+      "Conflict",
+      doc("a", "Master", 2),
+    );
+    await s.acknowledge(pending, doc("a", "Late"));
+    await s.rejectMutation(pending, "error", "Late rejection");
+    expect((await s.get("people", "a"))?.name).toBe("Mine");
+    expect((await s.db.outbox.get(pending.mutationId))?.state).toBe("conflict");
+    await s.db.collections.update("people", { capability: "read-only" });
+    await s.acceptMaster(pending.mutationId);
+    expect((await s.get("people", "a"))?.name).toBe("Master");
+    expect(await s.db.outbox.count()).toBe(0);
+  });
+  it("does not consume drafts for mismatched server record ids", async () => {
+    const s = await open();
+    await s.mutate("people", "create", "a", { name: "Draft" });
+    const [pending] = await s.db.outbox.toArray();
+    await expect(s.acknowledge(pending, doc("b", "Other"))).rejects.toThrow(
+      "Invalid record acknowledgement",
+    );
+    await expect(
+      s.rejectMutation(pending, "conflict", "Conflict", doc("b", "Other")),
+    ).rejects.toThrow("Invalid conflict record");
+    expect(await s.db.outbox.toArray()).toEqual([pending]);
+    expect(await s.get("people", "b")).toBeUndefined();
   });
   it("preserves pending overlays on pull and reset, advancing cursor atomically", async () => {
     const s = await open();
@@ -259,6 +348,64 @@ it("reindexes missing field values when collection schema changes", async () => 
 });
 
 describe("collection query changes", () => {
+  it("publishes a first catalog without refetching the server page before hydration", async () => {
+    const s = await openLocalStore(crypto.randomUUID());
+    stores.push(s);
+    const definition = {
+      name: "people",
+      object: { config: { fields: {} } } as never,
+      capability: "read-write" as const,
+      schemaVersion: 1,
+    };
+    const changes = vi.fn();
+    const unsubscribe = s.subscribeQueryChanges(changes);
+    try {
+      await vi.waitFor(() => expect(changes).toHaveBeenCalledOnce());
+      changes.mockClear();
+      await s.refreshManifest([definition]);
+      await vi.waitFor(() =>
+        expect(changes).toHaveBeenLastCalledWith({
+          current: new Set(["people"]),
+          changed: new Set(),
+          metadataChanged: true,
+          authorizationError: undefined,
+        }),
+      );
+      changes.mockClear();
+      await s.applyPull("people", {
+        documents: [],
+        cursor: "empty",
+        hasMore: false,
+      });
+      await vi.waitFor(() =>
+        expect(changes).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            changed: new Set(["people"]),
+            metadataChanged: false,
+          }),
+        ),
+      );
+      changes.mockClear();
+      await s.refreshManifest([]);
+      await vi.waitFor(() =>
+        expect(changes).toHaveBeenLastCalledWith(
+          expect.objectContaining({ current: new Set() }),
+        ),
+      );
+      await s.refreshManifest([definition]);
+      await vi.waitFor(() =>
+        expect(changes).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            changed: new Set(["people"]),
+            metadataChanged: true,
+          }),
+        ),
+      );
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("reports same-count edits from another connection without refreshing other collections or heartbeat pulls", async () => {
     const s = await open();
     await s.refreshManifest([
@@ -557,6 +704,121 @@ it("batches a pull disjoint from pending edits without losing those edits", asyn
   expect(await s.get("people", "mine")).toMatchObject({ name: "Draft" });
 });
 
+it("batches mixed pulls while retaining pending overlays", async () => {
+  const s = await open();
+  await s.applyPull("people", {
+    documents: [doc("42", "Original")],
+    cursor: "old",
+    hasMore: false,
+  });
+  await s.mutate("people", "update", "42", { name: "Local" });
+  const pending = await s.db.outbox.toArray();
+  const bulk = vi.spyOn(s.db.records, "bulkPut");
+  const read = vi.spyOn(s.db.records, "get");
+  const metadata = vi.spyOn(s.db.collections, "get");
+  const documents = Array.from({ length: 250 }, (_, i) =>
+    doc(String(i), "Remote", 2),
+  );
+  await s.applyPull("people", { documents, cursor: "new", hasMore: false });
+  expect(bulk.mock.calls.map(([rows]) => rows.length)).toEqual([
+    50, 50, 50, 50, 49,
+  ]);
+  expect(read).not.toHaveBeenCalled();
+  expect(metadata).toHaveBeenCalledOnce();
+  expect(await s.get("people", "42")).toMatchObject({ name: "Local" });
+  expect(await s.get("people", "249")).toEqual(documents[249]);
+  expect(await s.db.outbox.toArray()).toEqual(pending);
+  expect(await s.db.syncState.get("people")).toMatchObject({
+    cursor: "new",
+    hydrated: true,
+  });
+});
+
+it("keeps server removals and redactions when several bundle members are revoked", async () => {
+  const s = await open();
+  const people = (await s.db.collections.get("people"))!;
+  await s.refreshManifest([people, { ...people, name: "children" }]);
+  await s.applyPull("people", { documents: [], cursor: "1", hasMore: false });
+  await s.applyPull("children", {
+    documents: [
+      { ...doc("a", "A"), secret: "Hidden" },
+      { ...doc("b", "B"), secret: "Hidden" },
+      doc("c", "C"),
+    ],
+    cursor: "1",
+    hasMore: false,
+  });
+  await s.enqueueBundle(
+    "people",
+    {
+      record: { data: {} },
+      relations: [
+        { relationId: "rel", rows: [{ id: "a" }, { id: "b" }, { id: "c" }] },
+      ],
+    },
+    [
+      {
+        id: "rel",
+        sourceObject: "people",
+        targetObject: "children",
+        sourceLabel: "People",
+        targetLabel: "Children",
+        storage: "local",
+        cardinality: "one-to-many",
+      },
+    ],
+    "bundle",
+  );
+  const parent = (await s.db.outbox.get("bundle"))!.id;
+  await s.applyPull("children", {
+    documents: [doc("b", "Redacted", 2), doc("c", "Latest", 2)],
+    removedIds: ["a"],
+    cursor: "2",
+    hasMore: false,
+  });
+  expect(await s.get("children", "a")).toBeUndefined();
+  expect(await s.get("children", "b")).toEqual(doc("b", "Redacted", 2));
+  expect(await s.get("children", "c")).toEqual(doc("c", "Latest", 2));
+  expect(await s.get("people", parent)).toBeUndefined();
+  expect(await s.db.outbox.get("bundle")).toMatchObject({
+    quarantined: true,
+    state: "error",
+  });
+});
+
+it("rolls back quarantine, mixed writes and cursor together on failure", async () => {
+  const s = await open();
+  await s.applyPull("people", {
+    documents: [{ ...doc("a", "Before"), secret: "Hidden" }],
+    cursor: "old",
+    hasMore: false,
+  });
+  await s.mutate("people", "update", "a", { name: "Local" });
+  const state = await s.db.syncState.get("people");
+  const pending = await s.db.outbox.toArray();
+  s.db.records.hook("creating", (_key, row) => {
+    if (row.id === "fail") throw new Error("Write rejected");
+  });
+  await expect(
+    s.applyPull("people", {
+      documents: [
+        doc("a", "Redacted", 2),
+        ...Array.from({ length: 50 }, (_, i) => doc(String(i), "New")),
+        doc("fail", "Fail"),
+      ],
+      cursor: "new",
+      hasMore: false,
+    }),
+  ).rejects.toThrow("Write rejected");
+  expect(await s.get("people", "a")).toMatchObject({
+    name: "Local",
+    secret: "Hidden",
+  });
+  expect(await s.get("people", "0")).toBeUndefined();
+  expect(await s.db.outbox.toArray()).toEqual(pending);
+  expect(await s.db.syncState.get("people")).toEqual(state);
+});
+
 it("reads collection metadata once inside each local write transaction", async () => {
   const s = await open();
   const read = vi.spyOn(s.db.collections, "get");
@@ -627,7 +889,44 @@ it("reads the prior manifest once and writes only changed definitions", async ()
   expect(await s.db.collections.count()).toBe(99);
 });
 
-it("reads sync status and recovery data once without loading records", async () => {
+it("skips unrelated drafts and still purges late writes to remote collections", async () => {
+  const s = await open();
+  const person = (await s.db.collections.get("people"))!;
+  const other = { ...person, name: "other" };
+  const active = [person, other];
+  const inactive = [{ ...person, capability: "remote" as const }, other];
+  await s.refreshManifest(active);
+  await s.mutate("people", "create", "a", { name: "Draft" });
+  await s.mutate("other", "create", "a", { name: "Unrelated" });
+  const draft = await s.db.records.get(["people", "a"]);
+  await s.refreshManifest(inactive);
+  expect(await s.get("people", "a")).toBeUndefined();
+  expect(await s.db.syncState.get("people")).toBeUndefined();
+  const read: string[] = [];
+  s.db.outbox.hook("reading", (row) => {
+    if (row) read.push(row.collection);
+    return row;
+  });
+  // A stale tab can race the previous downgrade. The repeated check has
+  // to hide its projection even though the manifest is unchanged.
+  await s.db.records.put(draft!);
+  await s.db.linkSnapshots.put({ collection: "people", id: "a", groups: [] });
+  await s.db.syncState.put({ collection: "people", hydrated: true });
+  await s.refreshManifest(inactive);
+  expect(await s.get("people", "a")).toBeUndefined();
+  expect(await s.db.linkSnapshots.get(["people", "a"])).toBeUndefined();
+  expect(await s.db.syncState.get("people")).toBeUndefined();
+  await s.refreshManifest(active);
+  expect(await s.get("people", "a")).toEqual(draft!.document);
+  expect(await s.get("other", "a")).toMatchObject({ name: "Unrelated" });
+  expect(read).not.toContain("other");
+  read.length = 0;
+  await s.refreshManifest(active);
+  expect(read).toEqual([]);
+  expect(await s.db.outbox.count()).toBe(2);
+});
+
+it("reads sync status and recovery data without loading records or pending payloads", async () => {
   const s = await open();
   await s.mutate("people", "create", "a", { name: "First" });
   await s.mutate("people", "create", "b", { name: "Second" });
@@ -637,6 +936,7 @@ it("reads sync status and recovery data once without loading records", async () 
     state: "error",
     quarantined: true,
   });
+  await s.mutate("people", "create", "c", { name: "Third" });
   await s.db.syncState.bulkPut([
     { collection: "$sync", hydrated: false, lastSyncedAt: 123 },
     {
@@ -648,12 +948,11 @@ it("reads sync status and recovery data once without loading records", async () 
   s.setSyncing(true);
   s.setSyncError("offline");
   const expected = await s.status();
-  const reads = [
-    s.db.outbox,
-    s.db.syncState,
-    s.db.collections,
-    s.db.conflicts,
-  ].map((table) => vi.spyOn(table, "toArray"));
+  const queueRead = vi.fn((mutation) => mutation);
+  s.db.outbox.hook("reading", queueRead);
+  const reads = [s.db.syncState, s.db.collections, s.db.conflicts].map(
+    (table) => vi.spyOn(table, "toArray"),
+  );
   const point = vi.spyOn(s.db.syncState, "get");
   const count = vi.spyOn(s.db.records, "count");
   const snapshot = await s.syncSnapshot();
@@ -661,13 +960,15 @@ it("reads sync status and recovery data once without loading records", async () 
   expect(snapshot.status).toMatchObject({
     conflicts: 1,
     errors: 0,
-    pending: 0,
+    pending: 1,
     authorizationError: "revoked",
     lastSyncedAt: 123,
     syncing: true,
     syncError: "offline",
   });
   for (const read of reads) expect(read).toHaveBeenCalledTimes(1);
+  expect(queueRead).toHaveBeenCalledTimes(2);
+  expect(snapshot.ops.map((m) => m.mutationId)).toEqual([first.mutationId]);
   expect(point).not.toHaveBeenCalled();
   expect(count).not.toHaveBeenCalled();
 });

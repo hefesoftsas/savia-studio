@@ -2,7 +2,12 @@ import "fake-indexeddb/auto";
 import Dexie from "dexie";
 import { afterEach, expect, test, vi } from "vitest";
 import type { StudioObject, StudioRecord } from "@savia/studio-shared/metadata";
-import { createRecordSortKeys, queryRecords, querySummary } from "./query";
+import {
+  createRecordSortKeys,
+  queryRecordDetail,
+  queryRecords,
+  querySummary,
+} from "./query";
 const object = {
   name: "deals",
   config: {
@@ -16,7 +21,10 @@ const object = {
   },
 } as unknown as StudioObject;
 const dbs: Dexie[] = [];
-async function setup(documents: Partial<StudioRecord>[]) {
+async function setup(
+  documents: Partial<StudioRecord>[],
+  relations: readonly string[] = [],
+) {
   const db = new Dexie(`queries-${Math.random()}`);
   db.version(1).stores({
     records: "[collection+id],collection,*sortKeys",
@@ -49,6 +57,7 @@ async function setup(documents: Partial<StudioRecord>[]) {
           "deals",
           document,
           Object.keys(object.config.fields),
+          relations,
         ),
       };
     }),
@@ -71,6 +80,7 @@ test("orders 10k rows with stable id ties and paginates indexed arbitrary fields
     Array.from({ length: 10000 }, (_, i) => ({
       amount: i % 100,
       name: `Deal ${i}`,
+      stage: i < 4096 ? "A" : i < 8193 ? "AB" : null,
     })),
   );
   const result = await queryRecords(
@@ -86,6 +96,27 @@ test("orders 10k rows with stable id ties and paginates indexed arbitrary fields
   );
   expect(result.total).toBe(10000);
   expect(result.data.map((r) => r.id)).toEqual(["00399", "00499", "00599"]);
+  // Exact and partial windows must both continue at the next group.
+  const summary = await querySummary(
+    db,
+    "deals",
+    object,
+    new URLSearchParams({ group: "stage", amountField: "amount" }),
+  );
+  expect(summary.data.map(({ value, count }) => [value, count])).toEqual([
+    ["AB", 4097],
+    ["A", 4096],
+    [null, 1807],
+  ]);
+  expect(summary.data.reduce((n, item) => n + item.amount, 0)).toBe(495000);
+  const filtered = await queryRecords(
+    db,
+    "deals",
+    object,
+    new URLSearchParams({ q: "ab", searchFields: "stage,stage", perPage: "2" }),
+  );
+  expect(filtered.total).toBe(4097);
+  expect(filtered.data.map((r) => r.id)).toEqual(["04096", "04097"]);
 }, 120000);
 test("matches SQL null, boolean, literal text, date and empty-stage filtering", async () => {
   const db = await setup([
@@ -217,7 +248,6 @@ test("sorts missing values, booleans and prefix strings with id tie breaks in bo
 });
 
 test("record detail finds scalar and array incoming links, outgoing links and excludes deleted relations", async () => {
-  const { queryRecordDetail } = await import("./query");
   const db = await setup([
     { id: "parent", name: "Parent" },
     { id: "other", name: "Other" },
@@ -301,6 +331,251 @@ test("record detail finds scalar and array incoming links, outgoing links and ex
   );
   expect(incomplete.relationsComplete).toBe(false);
   expect(incomplete.data.relations).toEqual([]);
+});
+
+const selfLinks = [
+  {
+    name: object.name,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+    object: {
+      ...object,
+      config: {
+        ...object.config,
+        fields: {
+          peer: {
+            type: "Relation",
+            label: "Peer",
+            config: { relation: object.name, multiple: true },
+          },
+        },
+      },
+    } as unknown as StudioObject,
+  },
+];
+
+test("paginates incoming links in index order and reads only candidates and page documents", async () => {
+  const id = 'root"🪴';
+  const children = Array.from({ length: 400 }, (_, i) => ({
+    id: String(i).padStart(3, "0"),
+    peer:
+      i === 1
+        ? [id, id]
+        : i === 2
+          ? JSON.stringify([id])
+          : i % 5 === 0
+            ? id
+            : [id + "x"],
+    updated_at: i % 2 ? "2026-02" : "2026-01",
+    deleted_at: i === 5 ? "removed" : null,
+  }));
+  const db = await setup([{ id }, ...children]);
+  const reads: string[] = [];
+  db.records.hook("reading", (row) => {
+    if (row) reads.push(row.id);
+    return row;
+  });
+  const expected = children
+    .filter(
+      (child) =>
+        !child.deleted_at &&
+        (child.peer === id ||
+          (Array.isArray(child.peer) && child.peer.includes(id))),
+    )
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    .map((child) => child.id);
+  const detail = await queryRecordDetail(
+    db,
+    "deals",
+    id,
+    new URLSearchParams("page=2"),
+    selfLinks,
+    new Set(["deals"]),
+  );
+  const incoming = detail.data.relations[0];
+  expect(incoming.total).toBe(expected.length);
+  expect(incoming.records.map((row) => row.id)).toEqual(expected.slice(20, 40));
+  expect(reads.length).toBeLessThanOrEqual(23);
+  expect(reads).not.toContain("003");
+});
+
+test("uses bounded membership keys for dense links and falls back after a legacy write", async () => {
+  const id = 'root"🪴';
+  const peers: unknown[] = [
+    [id, id],
+    ["other", id],
+    [],
+    [false, 1, null],
+    id,
+    [id + "x"],
+    [id],
+  ];
+  const children = Array.from({ length: 840 }, (_, i) => ({
+    id: String(i).padStart(4, "0"),
+    peer:
+      i === 0
+        ? [...Array(16).fill("a"), id]
+        : i === 1
+          ? ["a".repeat(257), id]
+          : peers[i % peers.length],
+    updated_at: i % 2 ? "2026-02" : "2026-01",
+    deleted_at: i === 7 ? "deleted" : null,
+  }));
+  const db = await setup([{ id }, ...children], ["peer"]);
+  const where = vi.spyOn(db.records, "where");
+  const reads: string[] = [];
+  db.records.hook("reading", (row) => {
+    if (row) reads.push(row.id);
+    return row;
+  });
+  const check = async () => {
+    const expected = children
+      .filter(
+        (child) =>
+          !child.deleted_at &&
+          (child.peer === id ||
+            (Array.isArray(child.peer) && child.peer.includes(id))),
+      )
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .map((row) => row.id);
+    const result = await queryRecordDetail(
+      db,
+      "deals",
+      id,
+      new URLSearchParams("page=2"),
+      selfLinks,
+      new Set(["deals"]),
+    );
+    const incoming = result.data.relations[0];
+    expect(incoming.total).toBe(expected.length);
+    expect(incoming.records.map((row) => row.id)).toEqual(
+      expected.slice(20, 40),
+    );
+  };
+  await check();
+  expect(reads.length).toBeLessThanOrEqual(23);
+  expect(where).not.toHaveBeenCalledWith("[collection+id]");
+  // A previous client rewrites a non-matching array as a match, without
+  // supplying membership entries or bumping dataRevision.
+  const legacy = (await db.records.get(["deals", "0005"]))!;
+  legacy.document.peer = children[5].peer = [id];
+  legacy.sortKeys = createRecordSortKeys("deals", legacy.document, []);
+  await db.records.put(legacy);
+  await check();
+  expect(where).toHaveBeenCalledWith("[collection+id]");
+});
+
+test("bounds extra keys and skips unconfigured and deleted relations", () => {
+  const keys = (peer: unknown, deleted_at: string | null = null) =>
+    createRecordSortKeys(
+      "deals",
+      {
+        id: "me",
+        created_at: "",
+        updated_at: "",
+        peer,
+        tags: ["x"],
+        deleted_at,
+      },
+      ["peer", "tags"],
+      ["peer"],
+    ).filter((key) => key[1].endsWith(":members"));
+  expect(keys(["a", "a", "b"]).map((key) => key[3])).toEqual(["a", "b"]);
+  expect(keys(Array.from({ length: 500 }, (_, i) => String(i)))).toHaveLength(
+    1,
+  );
+  expect(keys(["x".repeat(257)])[0][3]).toBe("");
+  expect(keys([])).toHaveLength(1);
+  expect(keys("a")).toHaveLength(0);
+  expect(keys(["a"], "deleted")).toHaveLength(0);
+});
+
+test("streams a dense set of arrays once and only reuses ordered IDs at the same revision", async () => {
+  const id = "parent";
+  const children = Array.from({ length: 800 }, (_, index) => ({
+    id: String(index).padStart(4, "0"),
+    peer: index === 20 ? JSON.stringify([id]) : index === 21 ? id : [id, id],
+    deleted_at: index === 23 ? "removed" : null,
+  }));
+  const db = await setup([{ id }, ...children]);
+  const readPage = (page: number) =>
+    queryRecordDetail(
+      db,
+      "deals",
+      id,
+      new URLSearchParams({ page: String(page) }),
+      selfLinks,
+      new Set(["deals"]),
+    );
+  const query = vi.spyOn(db.records, "where");
+  const first = await readPage(1);
+  expect(first.data.relations[0].total).toBe(798);
+  expect(query).toHaveBeenCalledWith("[collection+id]");
+  query.mockClear();
+  const second = await readPage(2);
+  expect(
+    second.data.relations[0].records.slice(0, 3).map((row) => row.id),
+  ).toEqual(["0021", "0022", "0024"]);
+  expect(query).not.toHaveBeenCalled();
+  await db.syncState.put({ collection: "deals", dataRevision: "r2" });
+  await readPage(2);
+  expect(query).toHaveBeenCalledWith("sortKeys");
+  query.mockClear();
+  await db.records.delete(["deals", "0021"]);
+  const afterDelete = await readPage(2);
+  expect(afterDelete.data.relations[0].total).toBe(797);
+  expect(query).toHaveBeenCalledWith("sortKeys");
+  await db.syncState.put({ collection: "deals" });
+  await readPage(1);
+  query.mockClear();
+  await readPage(1);
+  expect(query).toHaveBeenCalledWith("[collection+id]");
+});
+
+test("keeps literal JSON IDs distinct from arrays and objects in the same index range", async () => {
+  const id = '["root"]';
+  const db = await setup([
+    { id },
+    { id: "array", peer: ["root"] },
+    { id: "literal", peer: id },
+    { id: "nested", peer: [id, "other"] },
+    { id: "text", peer: JSON.stringify([id, "other"]) },
+  ]);
+  const detail = await queryRecordDetail(
+    db,
+    "deals",
+    id,
+    new URLSearchParams(),
+    selfLinks,
+    new Set(["deals"]),
+  );
+  const incoming = detail.data.relations[0];
+  expect(incoming.total).toBe(2);
+  expect(incoming.records.map((row) => row.id)).toEqual(["literal", "nested"]);
+});
+
+test("stops outgoing reads after filling the page, skipping missing, duplicate and deleted targets", async () => {
+  const ids = Array.from({ length: 200 }, (_, i) => String(i).padStart(3, "0"));
+  const links = [...ids].reverse().concat("002", "000-missing");
+  const db = await setup([
+    { id: "source", peer: links },
+    ...ids.map((id) => ({ id, deleted_at: id === "001" ? "deleted" : null })),
+  ]);
+  const reads = vi.spyOn(db.records, "bulkGet");
+  const detail = await queryRecordDetail(
+    db,
+    "deals",
+    "source",
+    new URLSearchParams("page=2"),
+    selfLinks,
+    new Set(["deals"]),
+  );
+  const outgoing = detail.data.relations.find(
+    (r) => r.direction === "outgoing",
+  )!;
+  expect(outgoing.total).toBe(links.length);
+  expect(outgoing.records.map((row) => row.id)).toEqual(ids.slice(21, 41));
+  expect(reads.mock.calls.map(([keys]) => keys.length)).toEqual([20, 20, 20]);
 });
 
 test.each<Record<string, string>>([
@@ -520,6 +795,72 @@ test("OR filters deduplicate matches, preserve trash scope and intersect with se
   ).toEqual(["00003"]);
 });
 
+test("limits a text search to a small filter and respects legacy keys when refining across fields", async () => {
+  const db = await setup([
+    { name: "SALE Ω", stage: "sale", amount: 10 },
+    { name: "Sale Ω legacy", stage: "sale", amount: 20 },
+    { name: "Other", stage: "sale", amount: 12 },
+    { name: "Sale Ω", stage: "sale", amount: 3, deleted_at: "gone" },
+    { name: "Sale Ω", stage: "Open", amount: 30 },
+    ...Array.from({ length: 600 }, () => ({ name: "Sale Ω", stage: "Open" })),
+  ]);
+  const legacy = (await db.records.get(["deals", "00001"]))!;
+  legacy.sortKeys = legacy.sortKeys.filter((k) => !k[1].startsWith("name:"));
+  await db.records.put(legacy);
+  const loaded = vi.spyOn(db.records, "bulkGet");
+  const params = new URLSearchParams({
+    stage: "sale",
+    q: "sale",
+    searchFields: "name,stage,stage",
+    sort: "amount",
+    group: "stage",
+    amountField: "amount",
+  });
+  const list = () => queryRecords(db, "deals", object, params);
+  const summary = () => querySummary(db, "deals", object, params);
+  expect((await list()).data.map((r) => r.amount)).toEqual([20, 12, 10]);
+  expect(loaded.mock.calls[0][0]).toHaveLength(3);
+  expect((await summary()).data).toEqual([
+    { value: "sale", count: 3, amount: 42 },
+  ]);
+  params.set("q", "sale Ω");
+  expect((await summary()).data).toEqual([
+    { value: "sale", count: 1, amount: 10 },
+  ]);
+  expect((await list()).data.map((r) => r.amount)).toEqual([10]);
+  params.set("searchField", "name");
+  params.delete("searchFields");
+  expect((await list()).data.map((r) => r.amount)).toEqual([10]);
+  params.delete("searchField");
+  expect((await list()).data.map((r) => r.amount)).toEqual([20, 10]);
+  params.set("trash", "true");
+  expect((await list()).data.map((r) => r.amount)).toEqual([3]);
+  expect(loaded.mock.calls.every(([keys]) => keys.length <= 3)).toBe(true);
+});
+
+test("keeps broad field searches on the index when a filter still covers many records", async () => {
+  const db = await setup(
+    Array.from({ length: 640 }, (_, i) => ({
+      name: "Sale " + i,
+      stage: i < 48 ? "Won" : "Open",
+    })),
+  );
+  const loaded = vi.spyOn(db.records, "bulkGet");
+  const result = await queryRecords(
+    db,
+    "deals",
+    object,
+    new URLSearchParams({
+      q: "Sale",
+      searchField: "name",
+      stage: "Won",
+      perPage: "4",
+    }),
+  );
+  expect(result.total).toBe(48);
+  expect(loaded.mock.calls.map(([keys]) => keys.length)).toEqual([4]);
+});
+
 test("filtered summaries aggregate index values without deserializing records", async () => {
   const db = await setup([
     { stage: "Won", amount: 10 },
@@ -546,6 +887,175 @@ test("filtered summaries aggregate index values without deserializing records", 
   );
   expect(result.data).toEqual([{ value: "Won", count: 2, amount: 30.5 }]);
   expect(reads).toBe(0);
+});
+
+test.each([true, false])(
+  "refines a small search in stable order within its exact scope (field=%s)",
+  async (field) => {
+    const db = await setup([
+      { name: "Alpha Ω🪴", amount: 1 },
+      { name: "alpha Ω🪴", amount: 3 },
+      { name: "alPHA Ωx", amount: 2 },
+      { name: "beta", stage: "Alpha Ω🪴", amount: 4 },
+      { name: "Alpha Ω🪴", amount: 5, deleted_at: "gone" },
+      { name: "other", amount: 6 },
+    ]);
+    const params = new URLSearchParams({
+      q: "Alpha",
+      sort: "amount",
+      order: "DESC",
+      perPage: "1",
+    });
+    if (field) params.set("searchField", "name");
+    const read = () => queryRecords(db, "deals", object, params);
+    expect((await read()).total).toBe(field ? 3 : 4);
+    const loaded = vi.spyOn(db.records, "bulkGet");
+    params.set("q", "ALPHA Ω🪴");
+    params.set("page", "2");
+    const narrowed = await read();
+    expect(narrowed.total).toBe(field ? 2 : 3);
+    expect(narrowed.data[0].amount).toBe(field ? 1 : 3);
+    expect(loaded.mock.calls.map(([ids]) => ids.length)).toEqual([
+      field ? 3 : 4,
+    ]);
+    params.set("page", "1");
+    params.set("order", "ASC");
+    expect((await read()).data[0].amount).toBe(1);
+    params.set("trash", "true");
+    expect((await read()).data[0].amount).toBe(5);
+    params.delete("trash");
+    params.set("q", "alpha ω"); // SQLite folds ASCII only.
+    expect((await read()).total).toBe(0);
+    params.set("q", "alpha ωx");
+    expect((await read()).total).toBe(0);
+    params.set("q", "A");
+    expect((await read()).total).toBe(4);
+  },
+);
+
+test("skips large search refinements, isolates filters and invalidates the shared ordering", async () => {
+  const db = await setup(
+    Array.from({ length: 270 }, (_, amount) => ({
+      name: "Item " + amount,
+      stage: amount % 2 ? "Won" : "Open",
+      amount,
+    })),
+  );
+  const params = new URLSearchParams({
+    q: "Item",
+    searchField: "name",
+    sort: "amount",
+    order: "DESC",
+  });
+  const read = () => queryRecords(db, "deals", object, params);
+  await read();
+  const loaded = vi.spyOn(db.records, "bulkGet");
+  params.set("q", "Item 2");
+  expect((await read()).total).toBe(81);
+  expect(loaded.mock.calls[0][0]).toHaveLength(25);
+  params.set("stage", "Won");
+  params.set("q", "Item 26");
+  expect((await read()).data.map((row) => row.amount)).toEqual([
+    269, 267, 265, 263, 261,
+  ]);
+  params.set("stage", "Open");
+  expect((await read()).data.map((row) => row.amount)).toEqual([
+    268, 266, 264, 262, 260, 26,
+  ]);
+  const first = (await db.records.get(["deals", "00000"]))!;
+  first.document.name = "Item 2600";
+  first.document.amount = 999;
+  first.sortKeys = createRecordSortKeys("deals", first.document);
+  await db.records.put(first);
+  params.set("q", "Item 260");
+  expect((await read()).data.map((row) => row.amount)).toEqual([999, 260]);
+});
+
+test("aggregates repeated keys and falls back for many distinct groups without reading documents", async () => {
+  const values = [null, "", 0, 1, "1", "A", "AB", "🪴"];
+  const db = await setup(
+    Array.from({ length: 640 }, (_, i) => ({
+      name: "row" + i,
+      stage: values[i % values.length],
+      amount: i % 2 ? 0.5 : 1,
+    })),
+  );
+  const reads = vi.fn((row) => row);
+  db.records.hook("reading", reads);
+  const params = new URLSearchParams({ group: "stage" });
+  const read = () => querySummary(db, "deals", object, params);
+  const first = await read();
+  expect(first.data.map((row) => row.value)).toEqual([
+    null,
+    0,
+    1,
+    "",
+    "1",
+    "A",
+    "AB",
+    "🪴",
+  ]);
+  expect(first.data.every((row) => row.count === 80)).toBe(true);
+  expect(first.data.reduce((n, row) => n + row.amount, 0)).toBe(480);
+  first.data[0].count = 0;
+  const where = vi.spyOn(db.records, "where");
+  expect((await read()).data[0].count).toBe(80);
+  expect(where).not.toHaveBeenCalled();
+  params.set("group", "name");
+  expect((await read()).data).toHaveLength(640);
+  where.mockClear();
+  expect((await read()).data).toHaveLength(640);
+  expect(where).toHaveBeenCalled();
+  // After four skipped keys the cursor must start at the next distinct
+  // value. No partial count or duplicated row should survive the switch.
+  params.set("group", "stage");
+  params.set(
+    "filters",
+    JSON.stringify({
+      conditions: [{ field: "stage", op: "contains", value: "a" }],
+    }),
+  );
+  expect((await read()).data.map((row) => [row.value, row.count])).toEqual([
+    ["A", 80],
+    ["AB", 80],
+  ]);
+  expect(reads).not.toHaveBeenCalled();
+}, 30000);
+
+test("accounts for each cached id once across replacement, eviction and large results", async () => {
+  const { queryCache } = await import("./query-cache");
+  const db = await setup([]);
+  const cache = queryCache(db.records.db);
+  const order = Array<string>(50_000).fill("a");
+  const matches = Array<string>(50_000).fill("b");
+  cache.put("order", "deals", order);
+  cache.put("matches", "deals", matches);
+  expect(cache.get("order")).toBe(order);
+  expect(cache.get("matches")).toBe(matches);
+  for (let i = 0; i < 10; i++) cache.put("order", "deals", order);
+  cache.put("overflow", "deals", Array<string>(100_001).fill("c"));
+  expect(cache.get("overflow")).toBeUndefined();
+  expect(cache.get("matches")).toBe(matches);
+  cache.put("extra", "deals", ["one"]);
+  expect(cache.get("order")).toBeUndefined();
+  expect(cache.get("matches")).toBe(matches);
+});
+
+test("limits summary memory and never retains caller-owned buckets", async () => {
+  const { queryCache } = await import("./query-cache");
+  const db = await setup([]);
+  const cache = queryCache(db.records.db);
+  const bucket = { value: "a", count: 2, amount: 9 };
+  cache.putSummary("first", "deals", [bucket]);
+  bucket.count = 0;
+  expect(cache.getSummary("first")?.[0].count).toBe(2);
+  cache.putSummary("large", "deals", [{ ...bucket, value: "a".repeat(16385) }]);
+  expect(cache.getSummary("large")).toBeUndefined();
+  for (let i = 0; i < 8; i++) cache.put("items" + i, "deals", ["a"]);
+  expect(cache.getSummary("first")).toBeUndefined();
+  db.records.db.close();
+  cache.putSummary("closed", "deals", [bucket]);
+  expect(cache.getSummary("closed")).toBeUndefined();
 });
 
 test("unrestricted text scans bounded batches once and reuses exact matches for later pages", async () => {
@@ -589,8 +1099,23 @@ test.each(["cursor", "outbox"])(
       }),
     });
     expect((await queryRecords(db, "deals", object, params)).total).toBe(1);
+    const detail = () =>
+      queryRecordDetail(
+        db,
+        "deals",
+        "00000",
+        new URLSearchParams(),
+        selfLinks,
+        new Set(["deals"]),
+      );
+    expect((await detail()).data.relations[0].total).toBe(0);
+    const summary = () => querySummary(db, "deals", object, params);
+    expect((await summary()).data).toEqual([
+      { value: "Won", count: 1, amount: 1 },
+    ]);
     const row = (await db.records.get(["deals", "00001"]))!;
     row.document.stage = "Won";
+    row.document.peer = "00000";
     row.sortKeys = createRecordSortKeys(
       "deals",
       row.document,
@@ -616,6 +1141,10 @@ test.each(["cursor", "outbox"])(
       tx.onerror = () => reject(tx.error);
     });
     expect((await queryRecords(db, "deals", object, params)).total).toBe(2);
+    expect((await detail()).data.relations[0].total).toBe(1);
+    expect((await summary()).data).toEqual([
+      { value: "Won", count: 2, amount: 3 },
+    ]);
   },
 );
 
@@ -661,6 +1190,7 @@ test("validates filters before opening a list or summary transaction", async () 
   for (const read of [queryRecords, querySummary]) {
     for (const filters of [
       "{",
+      '{"logic":"invalid","conditions":[]}',
       '{"conditions":[{"field":"stage","op":"other"}]}',
       JSON.stringify({
         conditions: Array(21).fill({ field: "stage", op: "empty" }),
@@ -679,6 +1209,26 @@ test("validates filters before opening a list or summary transaction", async () 
   expect(transaction).not.toHaveBeenCalled();
 });
 
+test("skips the schema only for the exact empty filter sent by the records screen", async () => {
+  const db = await setup([{ stage: "Won" }, { stage: "Open" }]);
+  const parse = vi.spyOn(await import("./query-filters"), "parseFilters");
+  try {
+    const params = new URLSearchParams({
+      filters: JSON.stringify({ logic: "and", conditions: [] }),
+    });
+    expect((await queryRecords(db, "deals", object, params)).total).toBe(2);
+    expect((await querySummary(db, "deals", object, params)).data).toHaveLength(
+      2,
+    );
+    expect(parse).not.toHaveBeenCalled();
+    params.set("filters", '{"logic":"or","conditions":[]}');
+    expect((await queryRecords(db, "deals", object, params)).total).toBe(2);
+    expect(parse).toHaveBeenCalledOnce();
+  } finally {
+    parse.mockRestore();
+  }
+});
+
 test("keeps the validated filter and cache key together across an asynchronous import", async () => {
   const db = await setup([{ stage: "Won" }, { stage: "Open" }]);
   const filter = (value: string) =>
@@ -689,4 +1239,151 @@ test("keeps the validated filter and cache key together across an asynchronous i
   expect((await first).data.map((row) => row.stage)).toEqual(["Won"]);
   const second = await queryRecords(db, "deals", object, params);
   expect(second.data.map((row) => row.stage)).toEqual(["Open"]);
+});
+
+test("orders small filtered pages and incoming links from their persisted keys", async () => {
+  const db = await setup(
+    [
+      { id: "p", stage: "Open" },
+      { id: "a", name: "🪴", stage: "Won", peer: "p", updated_at: "2025" },
+      { id: "b", name: "Ω", stage: "Won", peer: ["p"], updated_at: "2026" },
+      { id: "c", name: "Ω", stage: "Won", peer: "p", updated_at: "2026" },
+      {
+        id: "d",
+        name: null,
+        stage: "Won",
+        peer: ["p", "p"],
+        updated_at: "2024",
+      },
+      { id: "e", name: "Ω", stage: "Won", peer: "p", deleted_at: "removed" },
+    ],
+    ["peer"],
+  );
+  const legacy = (await db.records.get(["deals", "c"]))!;
+  legacy.sortKeys = legacy.sortKeys.filter((k) => !k[1].startsWith("name:"));
+  await db.records.put(legacy);
+  const where = vi.spyOn(db.records, "where");
+  const loaded = vi.spyOn(db.records, "bulkGet");
+  for (const order of ["ASC", "DESC"]) {
+    where.mockClear();
+    loaded.mockClear();
+    const params = new URLSearchParams({
+      sort: "name",
+      order,
+      stage: "Won",
+      perPage: "4",
+    });
+    const first = await queryRecords(db, "deals", object, params);
+    expect(first.total).toBe(3);
+    expect(first.data.map((r) => r.id)).toEqual(
+      order === "ASC" ? ["d", "b", "a"] : ["a", "b", "d"],
+    );
+    expect(loaded.mock.calls.map(([keys]) => keys.length)).toEqual([4]);
+    // Construct the sort range and look up the stage. Never scan the full ordering.
+    expect(where.mock.calls).toEqual([["sortKeys"], ["sortKeys"]]);
+    params.set("page", "2");
+    params.set("perPage", "1");
+    expect((await queryRecords(db, "deals", object, params)).data[0].id).toBe(
+      "b",
+    );
+  }
+  loaded.mockClear();
+  const detail = await queryRecordDetail(
+    db,
+    "deals",
+    "p",
+    new URLSearchParams(),
+    selfLinks,
+    new Set(["deals"]),
+  );
+  expect(detail.data.relations[0].records.map((r) => r.id)).toEqual([
+    "b",
+    "c",
+    "a",
+    "d",
+  ]);
+  expect(loaded.mock.calls.map(([keys]) => keys.length)).toEqual([4]);
+});
+
+test("a summary can refine text before the table without changing sum order or list order", async () => {
+  const db = await setup([
+    { name: "Sale π", stage: "A", amount: 1e16, updated_at: "2025" },
+    { name: "Sale π", stage: "A", amount: -1e16, updated_at: "2024" },
+    { name: "Sale π", stage: "A", amount: 1, updated_at: "2026" },
+    { name: "Sale π", stage: null, amount: "21.5" },
+    { name: "Sale Ω", stage: "B", amount: "bad" },
+    { name: "Sale π", stage: "C", amount: 9, deleted_at: "removed" },
+    { name: "Sale π", stage: "D", amount: 13 },
+    ...Array.from({ length: 520 }, () => ({
+      name: "Other",
+      stage: "B",
+      amount: 2,
+    })),
+  ]);
+  const legacy = (await db.records.get(["deals", "00006"]))!;
+  legacy.sortKeys = legacy.sortKeys.filter((k) => !k[1].startsWith("stage:"));
+  await db.records.put(legacy);
+  const params = new URLSearchParams({
+    q: "sale",
+    searchField: "name",
+    group: "stage",
+    amountField: "amount",
+  });
+  const read = () => querySummary(db, "deals", object, params);
+  const loaded = vi.spyOn(db.records, "bulkGet");
+  const narrowed = [
+    { value: "A", count: 3, amount: 1 },
+    { value: null, count: 1, amount: 21.5 },
+  ];
+  expect((await read()).data).toEqual([
+    ...narrowed,
+    { value: "B", count: 1, amount: 0 },
+  ]);
+  params.set("q", "SALE π");
+  const where = vi.spyOn(db.records, "where");
+  expect((await read()).data).toEqual(narrowed);
+  expect(where).not.toHaveBeenCalled();
+  expect(loaded.mock.calls.map(([keys]) => keys.length)).toEqual([6, 6]);
+  expect(
+    (await queryRecords(db, "deals", object, params)).data
+      .slice(0, 3)
+      .map((r) => r.amount),
+  ).toEqual(["21.5", 13, 1]);
+  params.set("group", "amount");
+  expect((await read()).data.reduce((n, row) => n + row.count, 0)).toBe(5);
+  params.set("group", "stage");
+  params.set("trash", "true");
+  expect((await read()).data).toEqual([{ value: "C", count: 1, amount: 9 }]);
+  params.delete("trash");
+  params.set(
+    "filters",
+    JSON.stringify({ conditions: [{ field: "stage", op: "eq", value: "A" }] }),
+  );
+  expect((await read()).data).toEqual([narrowed[0]]);
+  params.delete("filters");
+  params.set("q", "SALE Π");
+  expect((await read()).data).toEqual([]);
+  params.set("q", "other");
+  loaded.mockClear();
+  expect((await read()).data[0].count).toBe(520);
+  expect(loaded).not.toHaveBeenCalled();
+
+  // An older tab can queue a newly matching row without emitting a Dexie
+  // notification or updating the revision. Its ID must invalidate the prefix.
+  params.set("q", "sale");
+  await read();
+  const updated = (await db.records.get(["deals", "00007"]))!;
+  Object.assign(updated.document, { name: "Sale π!", stage: "A", amount: 7 });
+  updated.sortKeys = createRecordSortKeys("deals", updated.document);
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.records.db
+      .backendDB()
+      .transaction(["records", "outbox"], "readwrite");
+    tx.objectStore("records").put(updated);
+    tx.objectStore("outbox").put({ collection: "deals", mutationId: "legacy" });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  params.set("q", "sale π!");
+  expect((await read()).data).toEqual([{ value: "A", count: 1, amount: 7 }]);
 });

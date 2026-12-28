@@ -1,3 +1,8 @@
+import {
+  tenantOptionsCache,
+  type TenantOptionsRead,
+} from "./savia-request-cache";
+export { clearCachedTenantOptions } from "./savia-request-cache";
 import { localStudioWorkspaceEnabled } from "@/features/tenants/local-studio-workspace";
 import {
   useCallback,
@@ -109,18 +114,6 @@ export type TenantOptionsState = {
  * La lista se conserva en memoria mientras la sesión y los permisos sigan
  * siendo los mismos: entrar y salir de la ruta no repite la consulta.
  */
-type TenantOptionsRead = {
-  client: ApiClient;
-  generation: number;
-  state: TenantOptionsState;
-};
-
-let cachedTenantOptions: TenantOptionsRead | null = null;
-
-export function clearCachedTenantOptions(): void {
-  cachedTenantOptions = null;
-}
-
 function isTenantOptionsReadFor(
   read: TenantOptionsRead | null,
   client: ApiClient,
@@ -146,7 +139,7 @@ export function useTenantOptions(enabled: boolean): TenantOptionsState {
   useEffect(() => {
     if (
       !client ||
-      isTenantOptionsReadFor(cachedTenantOptions, client, generation)
+      isTenantOptionsReadFor(tenantOptionsCache.current, client, generation)
     )
       return;
     const controller = new AbortController();
@@ -177,12 +170,12 @@ export function useTenantOptions(enabled: boolean): TenantOptionsState {
             scope: scopeForTenantId(row.id),
           }))
           .sort((left, right) => left.name.localeCompare(right.name));
-        cachedTenantOptions = {
+        tenantOptionsCache.current = {
           client,
           generation,
           state: { status: "ready", options },
         };
-        setRead(cachedTenantOptions);
+        setRead(tenantOptionsCache.current);
       })
       .catch(() => {
         if (isCurrent())
@@ -197,8 +190,8 @@ export function useTenantOptions(enabled: boolean): TenantOptionsState {
 
   if (!client) return { status: "idle", options: [] };
   if (isTenantOptionsReadFor(read, client, generation)) return read.state;
-  if (isTenantOptionsReadFor(cachedTenantOptions, client, generation))
-    return cachedTenantOptions.state;
+  if (isTenantOptionsReadFor(tenantOptionsCache.current, client, generation))
+    return tenantOptionsCache.current.state;
   return { status: "loading", options: [] };
 }
 

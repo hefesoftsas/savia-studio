@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "fake-indexeddb/auto";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -13,6 +14,8 @@ import { render } from "./locale-test-render";
 import Root from "../app";
 import { setStudioRuntime } from "../runtime";
 import { createStudioQueryClient } from "../studio-query-cache";
+import { openLocalStore } from "@/local-data/store";
+import { createLocalTransport } from "@/local-data/transport";
 
 afterEach(() => {
   cleanup();
@@ -165,6 +168,121 @@ it("rolls back only the preview after a rejected edit, preserving the draft for 
   expect(field).toHaveValue("My draft");
   expect(close).toBeEnabled();
   expect(submit).toBeEnabled();
+}, 15000);
+
+it("keeps a committed offline edit visible while the list refresh is still pending", async () => {
+  const object = {
+    name: "projects",
+    label: "Projects",
+    description: "",
+    config: makeConfig({ name: { type: "Textbox", label: "Nombre" } }),
+  };
+  const record = {
+    id: "p1",
+    name: "Old name",
+    _version: 1,
+    created_at: "2026-01-01",
+    updated_at: "2026-01-01",
+  };
+  const store = await openLocalStore(crypto.randomUUID());
+  const client = createStudioQueryClient();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    await store.refreshManifest([
+      { name: object.name, object, capability: "read-write", schemaVersion: 1 },
+    ]);
+    await store.applyPull(object.name, {
+      documents: [record],
+      cursor: "seed",
+      hasMore: false,
+    });
+    const network = vi.fn();
+    const syncNow = vi.fn();
+    const local = createLocalTransport(store, network, syncNow);
+    let saving = false;
+    let waiting = false;
+    const transport = async (path: string, init?: RequestInit) => {
+      if (path === "/api/objects") return Response.json({ data: [object] });
+      if (path === "/api/collection-relations") return local(path, init);
+      if (
+        !path.startsWith("/api/records/") &&
+        !path.startsWith("/api/record-detail/")
+      )
+        return Response.json({ data: [], total: 0 });
+      if (init?.method === "PATCH") saving = true;
+      else if (saving) {
+        if (path.startsWith("/api/records/projects?")) waiting = true;
+        await pending;
+      }
+      return local(path, init);
+    };
+    setStudioRuntime({
+      embedded: true,
+      tenantId: 9,
+      apiBasePath: "/v1/studio/9",
+      businessSetupEnabled: false,
+      transport,
+      navigate: vi.fn(),
+      localWorkspace: {
+        store,
+        scope: store.scope,
+        transport,
+        syncNow,
+        requestSync: vi.fn(),
+        close: vi.fn(),
+        resolveBundle: vi.fn(),
+      },
+    });
+    render(
+      <Root
+        embedded
+        queryClient={client}
+        search="object=projects&view=records&record=p1"
+      />,
+    );
+    const detail = await screen.findByRole("dialog", {}, { timeout: 5000 });
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("table", { hidden: true })).getByText(
+          "Old name",
+        ),
+      ).toBeInTheDocument(),
+    );
+    fireEvent.click(within(detail).getByRole("button", { name: "Editar" }));
+    const field = await screen.findByLabelText("Nombre", {}, { timeout: 5000 });
+    fireEvent.change(field, { target: { value: "Offline name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar registro" }));
+    await waitFor(() => {
+      expect(waiting).toBe(true);
+      expect(field).not.toBeInTheDocument();
+    });
+    expect(
+      within(screen.getByRole("table", { hidden: true })).getByText(
+        "Offline name",
+      ),
+    ).toBeInTheDocument();
+    expect((await store.get("projects", "p1"))?.name).toBe("Offline name");
+    expect(await store.db.outbox.count()).toBe(1);
+    expect(network).not.toHaveBeenCalled();
+    expect(syncNow).not.toHaveBeenCalled();
+    await act(async () => release());
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(
+      within(screen.getByRole("table", { hidden: true })).getByText(
+        "Offline name",
+      ),
+    ).toBeInTheDocument();
+  } finally {
+    release();
+    cleanup();
+    client.clear();
+    online.mockRestore();
+    await store.destroy();
+  }
 }, 15000);
 
 it("keeps one usable detail on a transient failure and removes it on denial", async () => {

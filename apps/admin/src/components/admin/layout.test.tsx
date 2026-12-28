@@ -500,7 +500,7 @@ describe("admin layout", () => {
 
   it.each(["/studio", "/savia-request", "/savia-flows-other"])(
     "keeps Savia navigation on %s without independent module navigation",
-    (route) => {
+    async (route) => {
       render(
         <MemoryRouter initialEntries={[route]}>
           <Layout>
@@ -509,7 +509,7 @@ describe("admin layout", () => {
         </MemoryRouter>,
       );
 
-      expect(screen.getByText("Navigation")).toBeVisible();
+      expect(await screen.findByText("Navigation")).toBeVisible();
       expect(
         screen.getByRole("button", { name: "Mostrar u ocultar menú" }),
       ).toBeVisible();

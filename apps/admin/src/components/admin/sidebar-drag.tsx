@@ -19,6 +19,9 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
+// The visibility control is only rendered in organizer mode.
+export { Switch } from "@/components/ui/switch";
+
 export type FrameProps = Pick<
   ComponentProps<typeof DndContext>,
   "onDragStart" | "onDragEnd" | "onDragCancel" | "onDragOver"

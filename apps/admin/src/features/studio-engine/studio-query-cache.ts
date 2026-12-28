@@ -181,10 +181,13 @@ export function studioCacheOwner(
   return `${environment}|${String(identityId)}`;
 }
 
-/** Mark one tenant's retained Studio queries stale after a local plugin install. */
-export function invalidateStudioTenantQueries(tenantId: string): Promise<void> {
+/** Mark retained Studio queries stale, optionally refreshing the visible workspace. */
+export function invalidateStudioTenantQueries(
+  tenantId: string,
+  refetchType: "active" | "none" = "none",
+): Promise<void> {
   const entry = entries.get(tenantKeyOf(tenantId));
   return entry
-    ? entry.client.invalidateQueries({ refetchType: "none" })
+    ? entry.client.invalidateQueries({ refetchType })
     : Promise.resolve();
 }

@@ -10,6 +10,7 @@ import { DomainClient } from "./api/domain-client";
 import {
   fetchTenantWorkspaces,
   invalidateTenantWorkspaces,
+  trackWorkspaceAccess,
 } from "./api/tenant-workspaces-client";
 import { PersonalIntegrationsClient } from "./api/personal-integrations-client";
 import { VirtualEmployeesClient } from "./api/virtual-employees-client";
@@ -24,11 +25,13 @@ import {
 import { createReactAdminAuthProvider } from "./auth/react-admin-auth-provider";
 import { createLocalSession } from "./local-data/session";
 import { createWorkspaceManager } from "./local-data/workspaces";
-import { clearOfflineStoreScreens } from "./features/studio-engine/offline-store-screen";
+import { clearOfflineStoreScreens } from "./features/studio-engine/offline-store-cache";
 import { createAdminQueryClient } from "./queries/query-policy";
 import { clearStudioQueryCache } from "@/features/studio-engine/studio-query-cache";
-import { clearAllSaviaRequestSnapshots } from "@/features/savia-request/savia-request-cache";
-import { clearCachedTenantOptions } from "@/features/savia-request/savia-request-scope";
+import {
+  clearAllSaviaRequestSnapshots,
+  clearCachedTenantOptions,
+} from "@/features/savia-request/savia-request-cache";
 
 export function createAppServices(
   remoteSession = new BetterAuthOAuthSession({ apiUrl }),
@@ -44,6 +47,7 @@ export function createAppServices(
     baseUrl: apiUrl,
     tokenSource: authSession,
   });
+  trackWorkspaceAccess(apiClient, authSession.beginWorkspaceCheck);
   const queryClient = createAdminQueryClient();
   if (typeof window !== "undefined")
     window.addEventListener("savia:principal-changed", (event) => {

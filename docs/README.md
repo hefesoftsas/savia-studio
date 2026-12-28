@@ -44,13 +44,15 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 - [Assistant active screen context](guides/assistant-screen-context.md) — in-app screen context lifecycle, untrusted reference semantics, and security boundaries.
 - [Local personal plugin certification](guides/personal-certification.md) — [parity table](guides/personal-parity.md), version checks, keyboard navigation and endurance testing.
 - [Runner recovery and personal plugin regression](guides/runner-resilience.md) — isolated NAS checks, desktop and mobile comparisons, and plugin lifecycle coverage.
-- [Savia Companion](companion/README.md) — desktop meeting capture validation, architecture, detailed epics and cross-platform evidence gates.
+- [Savia Companion](companion/README.md) — [desktop chat](companion/desktop-chat.md), Runner, meeting capture, architecture and cross-platform validation.
 - [Savia Runner for Linux](guides/runner-linux.md) — install and operate a headless Runner for chat, documents and audio.
 
 - [Codex orchestration](guides/codex-orchestration.md) — Astra coordination, Luna workers, and local permissions.
 
 - [Core localization](localization.md) — ES/EN/PT coverage, translated labels, locale formatting and regression checks.
 
+- [Deploy from GitHub](guides/deploy-from-github.md) — use the README buttons, set up Amplify OIDC and promote a Cloudflare preview through Pulumi.
+- [AWS Amplify Basic](guides/aws-amplify.md) — build a Gen 3 release, test it on an isolated Docker host and review the limits before publishing.
 - [PostgreSQL for Docker](guides/self-hosted-postgres.md) — optional database, offline SQLite import, backup and recovery.
 - [Licensing](licensing.md): revenue threshold, commercial licensing, source redistribution, and mandatory attribution.
 
@@ -61,6 +63,7 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 
 - [MCP collection sources](mcp-collection-sources.md): consume external read-only MCP tools as connected collections, with OAuth.
 - [Remote MCP](remote-mcp.md) covers per-tenant public and OAuth connections for ChatGPT, Claude and Antigravity.
+- [Working in Savia with an agent](guides/agent-control.md) covers the general MCP endpoint, Chrome WebMCP, plugin discovery and approvals.
 - [Virtual AI employees](guides/virtual-employees.md) — tenant ownership, employee access, files and collection scope.
 - [low-code-fields.md](low-code-fields.md) — field types, temporal values and consistent record display.
 

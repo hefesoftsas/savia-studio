@@ -1601,3 +1601,36 @@ it("shows the archive size limit when the server rejects an import", async () =>
     "The archive exceeds the 50 MiB limit",
   );
 });
+
+it("loads archive tools only on demand and retries a failed import", async () => {
+  const load = vi.fn(() => {
+    throw new Error("Archive module unavailable");
+  });
+  vi.doMock("./page-archive", load);
+  try {
+    const requests = vi.fn();
+    renderPagesHome(async (input, init) => {
+      requests(new URL(String(input)).pathname, init?.method);
+      return Response.json({ data: [] });
+    });
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "Pages options" });
+    expect(load).not.toHaveBeenCalled();
+    await openPagesOptions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Import pages" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not import pages",
+    );
+    expect(load).toHaveBeenCalledOnce();
+    expect(
+      requests.mock.calls.some(([path]) => path === "/v1/pages/import"),
+    ).toBe(false);
+    vi.doUnmock("./page-archive");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Import pages" }),
+    ).toBeVisible();
+  } finally {
+    vi.doUnmock("./page-archive");
+  }
+});

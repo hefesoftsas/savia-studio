@@ -239,7 +239,11 @@ it("halts quota failures and exposes an actionable in-memory error while preserv
     expect((await store.status()).syncError).toContain("storage");
     expect(await store.db.syncState.get("people")).toBeUndefined();
     store.db.records.hook("creating").unsubscribe(fail);
+    const status = vi.spyOn(store, "status");
+    expect(store.hasSyncError).toBe(true);
     await coordinator.syncNow();
+    expect(status).not.toHaveBeenCalled();
+    expect(store.hasSyncError).toBe(false);
     expect((await store.status()).syncError).toBeUndefined();
     expect((await store.get("people", "a"))?.name).toBe("Remote");
   } finally {
@@ -368,6 +372,64 @@ it("hydrates a requested collection without waiting for unrelated collections an
     else Reflect.deleteProperty(navigator, "locks");
   }
 });
+it("only credits a complete workspace pass inside the observed bootstrap", async () => {
+  store = await openLocalStore(crypto.randomUUID());
+  const original = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request: (
+        _name: string,
+        options: { ifAvailable?: boolean },
+        callback: (lock: object | null) => Promise<void>,
+      ) => callback(options.ifAvailable ? null : {}),
+    },
+  });
+  let release!: () => void;
+  let started!: () => void;
+  const requested = new Promise<void>((resolve) => (started = resolve));
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const { createSyncCoordinator } = await import("./sync");
+  let fail = false;
+  const coordinator = createSyncCoordinator(store, async () => {
+    started();
+    await gate;
+    if (fail) throw new TypeError("Failed to fetch");
+    return Response.json({ collections: [] });
+  });
+  try {
+    coordinator.start();
+    const before = coordinator.watchFullSync();
+    const pending = coordinator.syncNow();
+    await requested;
+    const during = coordinator.watchFullSync();
+    expect(before()).toBe(false);
+    release();
+    await pending;
+    expect(before()).toBe(true);
+    expect(during()).toBe(false);
+    const after = coordinator.watchFullSync();
+    await coordinator.syncNow("people", true);
+    expect(after()).toBe(false);
+    fail = true;
+    await expect(coordinator.syncNow()).rejects.toThrow("Failed to fetch");
+    expect(before()).toBe(false);
+    expect(after()).toBe(false);
+    fail = false;
+    await coordinator.syncNow();
+    expect(after()).toBe(true);
+    coordinator.stop();
+    coordinator.start();
+    await coordinator.syncNow();
+    expect(after()).toBe(false);
+  } finally {
+    release();
+    coordinator.stop();
+    if (original) Object.defineProperty(navigator, "locks", original);
+    else Reflect.deleteProperty(navigator, "locks");
+  }
+});
+
 it("exposes background failures and activity, retains queued edits, and persists only successful full checks", async () => {
   const { vi } = await import("vitest");
   store = await openLocalStore(crypto.randomUUID());
@@ -449,90 +511,178 @@ it("exposes background failures and activity, retains queued edits, and persists
   }
 });
 
-it("yields a background pull to a new write and resumes from the committed cursor", async () => {
+it.each(["background", "cached opening"])(
+  "yields a %s pull to a new write and resumes from the committed cursor",
+  async (mode) => {
+    store = await openLocalStore(crypto.randomUUID());
+    const original = Object.getOwnPropertyDescriptor(navigator, "locks");
+    let chain = Promise.resolve();
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: (
+          _name: string,
+          _options: unknown,
+          callback: (lock: object) => Promise<void>,
+        ) => {
+          const next = chain.then(() => callback({}));
+          chain = next.catch(() => undefined);
+          return next;
+        },
+      },
+    });
+    const collections = ["archive", "people"].map((name) => ({
+      name,
+      object: { config: { fields: {} } } as never,
+      capability: "read-write" as const,
+      schemaVersion: 1,
+    }));
+    await store.refreshManifest(collections);
+    await store.applyPull("people", {
+      documents: [],
+      cursor: "current",
+      hasMore: false,
+    });
+    const { createSyncCoordinator } = await import("./sync");
+    let releaseRead!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let finish!: () => void;
+    const resumed = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const events: string[] = [];
+    const coordinator = createSyncCoordinator(store, async (path, init) => {
+      if (path.endsWith("manifest")) return Response.json({ collections });
+      if (path.includes("push/people")) {
+        events.push("push");
+        return Response.json({
+          data: { id: "draft", name: "Edited", _version: 1 },
+        });
+      }
+      if (path.includes("pull/archive")) {
+        if (!path.includes("cursor="))
+          return Response.json({
+            documents: [],
+            cursor: "checkpoint",
+            hasMore: true,
+          });
+        expect(path).toContain("cursor=checkpoint");
+        if (!events.length) {
+          events.push("pull");
+          releaseRead();
+          return new Promise<Response>((_, reject) =>
+            init?.signal?.addEventListener(
+              "abort",
+              () => {
+                events.push("aborted");
+                reject(new DOMException("Aborted", "AbortError"));
+              },
+              { once: true },
+            ),
+          );
+        }
+        events.push("resumed");
+        finish();
+      }
+      return Response.json({ documents: [], cursor: "done", hasMore: false });
+    });
+    try {
+      coordinator.start();
+      const checked = vi.fn(async () => undefined);
+      const verification =
+        mode === "cached opening"
+          ? coordinator
+              .syncNow(undefined, true, checked)
+              .catch((error) => error)
+          : undefined;
+      await reading;
+      if (verification) expect(checked).toHaveBeenCalledOnce();
+      await store.mutate("people", "create", "draft", { name: "Edited" });
+      await resumed;
+      if (verification)
+        expect(await verification).toMatchObject({ name: "AbortError" });
+      expect(events).toEqual(["pull", "aborted", "push", "resumed"]);
+      expect(await store.db.outbox.count()).toBe(0);
+      expect((await store.get("people", "draft"))?._version).toBe(1);
+    } finally {
+      coordinator.stop();
+      await chain;
+      if (original) Object.defineProperty(navigator, "locks", original);
+      else Reflect.deleteProperty(navigator, "locks");
+    }
+  },
+);
+
+it("waits for a push receipt before yielding to an explicit collection read", async () => {
   store = await openLocalStore(crypto.randomUUID());
   const original = Object.getOwnPropertyDescriptor(navigator, "locks");
-  let chain = Promise.resolve();
-  Object.defineProperty(navigator, "locks", {
-    configurable: true,
-    value: {
-      request: (
-        _name: string,
-        _options: unknown,
-        callback: (lock: object) => Promise<void>,
-      ) => {
-        const next = chain.then(() => callback({}));
-        chain = next.catch(() => undefined);
-        return next;
-      },
-    },
-  });
-  const collections = ["archive", "people"].map((name) => ({
+  const collections = ["people", "archive"].map((name) => ({
     name,
     object: { config: { fields: {} } } as never,
     capability: "read-write" as const,
     schemaVersion: 1,
   }));
   await store.refreshManifest(collections);
-  await store.applyPull("people", {
-    documents: [],
-    cursor: "current",
-    hasMore: false,
+  await store.mutate("people", "create", "new", { name: "Queued" });
+  let release!: () => void, requested!: () => void, sending!: () => void;
+  const receipt = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const waiting = new Promise<void>((resolve) => {
+    requested = resolve;
+  });
+  const pushing = new Promise<void>((resolve) => {
+    sending = resolve;
+  });
+  let chain = Promise.resolve();
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request: (
+        _name: string,
+        options: { ifAvailable?: boolean },
+        callback: (lock: object) => Promise<void>,
+      ) => {
+        if (!options.ifAvailable) requested();
+        const next = chain.then(() => callback({}));
+        chain = next.catch(() => undefined);
+        return next;
+      },
+    },
   });
   const { createSyncCoordinator } = await import("./sync");
-  let releaseRead!: () => void;
-  const reading = new Promise<void>((resolve) => {
-    releaseRead = resolve;
-  });
-  let finish!: () => void;
-  const resumed = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
   const events: string[] = [];
+  let signal: AbortSignal | undefined;
   const coordinator = createSyncCoordinator(store, async (path, init) => {
-    if (path.endsWith("manifest")) return Response.json({ collections });
-    if (path.includes("push/people")) {
+    if (path.endsWith("/manifest")) return Response.json({ collections });
+    if (path.includes("/push/")) {
       events.push("push");
+      signal = init?.signal ?? undefined;
+      sending();
+      await receipt;
+      events.push("receipt");
       return Response.json({
-        data: { id: "draft", name: "Edited", _version: 1 },
+        data: { id: "new", name: "Queued", _version: 1 },
       });
     }
-    if (path.includes("pull/archive")) {
-      if (!path.includes("cursor="))
-        return Response.json({
-          documents: [],
-          cursor: "checkpoint",
-          hasMore: true,
-        });
-      expect(path).toContain("cursor=checkpoint");
-      if (!events.length) {
-        events.push("pull");
-        releaseRead();
-        return new Promise<Response>((_, reject) =>
-          init?.signal?.addEventListener(
-            "abort",
-            () => {
-              events.push("aborted");
-              reject(new DOMException("Aborted", "AbortError"));
-            },
-            { once: true },
-          ),
-        );
-      }
-      events.push("resumed");
-      finish();
-    }
-    return Response.json({ documents: [], cursor: "done", hasMore: false });
+    events.push(path.split("/pull/")[1].split("?")[0]);
+    return Response.json({ documents: [], cursor: "next", hasMore: false });
   });
   try {
     coordinator.start();
-    await reading;
-    await store.mutate("people", "create", "draft", { name: "Edited" });
-    await resumed;
-    expect(events).toEqual(["pull", "aborted", "push", "resumed"]);
+    await pushing;
+    const opening = coordinator.syncNow("archive");
+    await waiting;
+    expect(signal?.aborted).toBe(false);
+    release();
+    await opening;
+    expect(events.slice(0, 3)).toEqual(["push", "receipt", "archive"]);
     expect(await store.db.outbox.count()).toBe(0);
-    expect((await store.get("people", "draft"))?._version).toBe(1);
+    expect((await store.get("people", "new"))?._version).toBe(1);
   } finally {
+    release();
     coordinator.stop();
     await chain;
     if (original) Object.defineProperty(navigator, "locks", original);
@@ -620,6 +770,45 @@ it("checks a current workspace without per-collection outbox and cursor transact
   expect(
     cursorReads.mock.calls.filter(([key]) => String(key).startsWith("items_")),
   ).toHaveLength(0);
+});
+
+it("reads only queued collections within a large current catalog", async () => {
+  store = await openLocalStore(crypto.randomUUID());
+  const collections = Array.from({ length: 100 }, (_, i) => ({
+    name: "items_" + i,
+    object: { config: { fields: {} } } as never,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+    latestSequence: 42,
+  }));
+  const cursor = btoa(JSON.stringify({ sequence: 42 }));
+  await store.refreshManifest(collections);
+  await store.db.syncState.bulkPut(
+    collections.map(({ name }) => ({
+      collection: name,
+      hydrated: true,
+      cursor,
+    })),
+  );
+  await store.mutate("items_50", "create", "draft", { name: "One" });
+  const where = vi.spyOn(store.db.outbox, "where");
+  const calls: string[] = [];
+  await syncOnce(store, async (path) => {
+    calls.push(path);
+    if (path.endsWith("/manifest")) return Response.json({ collections });
+    if (path.includes("/push/"))
+      return Response.json({ data: { id: "draft", name: "One", _version: 1 } });
+    return Response.json({ documents: [], cursor, hasMore: false });
+  });
+  expect(
+    where.mock.calls.filter(([key]) => String(key) === "collection"),
+  ).toHaveLength(1);
+  expect(calls).toEqual([
+    "/api/local-sync/manifest",
+    "/api/local-sync/push/items_50",
+    expect.stringContaining("/api/local-sync/pull/items_50?"),
+  ]);
+  expect(await store.db.outbox.count()).toBe(0);
 });
 
 it("pulls only missing, partial or stale collections from a mixed workspace", async () => {
@@ -745,3 +934,79 @@ it("pushes an edit committed during a foreground refresh as soon as its lock is 
     else Reflect.deleteProperty(navigator, "locks");
   }
 });
+
+it.each(["online event", "missed event", "health check"])(
+  "defers background work offline and wakes the pending queue after a %s",
+  async (recovery) => {
+    store = await openLocalStore(crypto.randomUUID());
+    const collection = {
+      name: "people",
+      object: { config: { fields: {} } } as never,
+      capability: "read-write" as const,
+      schemaVersion: 1,
+    };
+    await store.refreshManifest([collection]);
+    await store.mutate("people", "create", "a", { name: "While offline" });
+    const original = Object.getOwnPropertyDescriptor(navigator, "locks");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const probe = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: async (
+          _: string,
+          _options: unknown,
+          run: (lock: object) => Promise<void>,
+        ) => run({}),
+      },
+    });
+    const network = vi.fn(async (path: string) => {
+      if (path.endsWith("/manifest"))
+        return Response.json({ collections: [collection] });
+      if (path.includes("/push/"))
+        return Response.json({
+          data: { id: "a", name: "While offline", _version: 1 },
+        });
+      return Response.json({ documents: [], hasMore: false, cursor: "done" });
+    });
+    const { createSyncCoordinator } = await import("./sync");
+    const coordinator = createSyncCoordinator(store, network);
+    try {
+      coordinator.start();
+      coordinator.requestSync();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(network).not.toHaveBeenCalled();
+      expect(await store.status()).toMatchObject({
+        pending: 1,
+        syncing: false,
+      });
+      expect((await store.status()).syncError).toBeUndefined();
+      if (recovery === "health check") {
+        probe.mockResolvedValueOnce(new Response(null, { status: 200 }));
+        window.dispatchEvent(new Event("focus"));
+      } else {
+        online.mockReturnValue(true);
+        if (recovery === "online event")
+          window.dispatchEvent(new Event("online"));
+        else coordinator.requestSync();
+      }
+      await vi.waitFor(async () => {
+        expect(await store.status()).toMatchObject({
+          pending: 0,
+          syncing: false,
+        });
+      });
+      expect(
+        network.mock.calls.filter(([path]) => path.includes("/push/")),
+      ).toHaveLength(1);
+    } finally {
+      coordinator.stop();
+      online.mockRestore();
+      probe.mockRestore();
+      if (original) Object.defineProperty(navigator, "locks", original);
+      else Reflect.deleteProperty(navigator, "locks");
+    }
+  },
+);

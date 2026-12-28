@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getPlatformProxy } from "wrangler";
 import { readFileSync, readdirSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { createStudioApp } from "../src/index";
 import { parsePluginStoreZip } from "../src/plugin-store";
 import { migrationStatements } from "./migration-statements";
@@ -646,8 +647,7 @@ describe("durable plugin projects and release source", () => {
       [
         "src/original-source.json",
         JSON.stringify({
-          "packages/service-demo/src/admin.tsx":
-            "export function Screen() {}",
+          "packages/service-demo/src/admin.tsx": "export function Screen() {}",
         }),
       ],
     ]);
@@ -882,6 +882,89 @@ describe("durable plugin projects and release source", () => {
       originalSource.replace("Original source", "Changed original"),
     );
     expect((await upload(changedOriginal)).status).toBe(409);
+  });
+
+  it("round-trips repeated embedded font data within the D1 source budget", async () => {
+    // Deterministic, high-entropy data models a bundled font shared with its source.
+    const randomBytes = Buffer.alloc(750_000);
+    let state = 0x5a17c9e3;
+    for (let i = 0; i < randomBytes.length; i++) {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      randomBytes[i] = state & 255;
+    }
+    const font = randomBytes.toString("base64");
+    const entry = `export const font = "data:font/woff2;base64,${font}";\nexport function Plugin() { return <main>Font</main>; }`;
+    const originalModule = `export const font = "data:font/woff2;base64,${font}";\nexport function Screen() { return <main>Font</main>; }`;
+    const originalPath = "packages/font-demo/src/admin.tsx";
+    const originalSource = JSON.stringify({ [originalPath]: originalModule });
+    const sourceZip = zip([
+      [
+        "savia-extension.json",
+        JSON.stringify({ ...JSON.parse(manifest), id: "custom.font-source" }),
+      ],
+      ["dist/plugin.js", "export function render() {}"],
+      ["src/entry.tsx", entry],
+      ["src/preview.json", "{}"],
+      ["src/original-source.json", originalSource],
+    ]);
+    expect(font.length).toBe(1_000_000);
+    expect(byteLength(entry)).toBeLessThan(2 * MIB);
+    expect(byteLength(originalSource)).toBeLessThan(2 * MIB);
+    const parsed = await parsePluginStoreZip(sourceZip);
+    const oldCompressedBytes = gzipSync(
+      JSON.stringify(parsed.sourceFiles),
+    ).toString("base64").length;
+    expect(oldCompressedBytes).toBeGreaterThan(1_800_000);
+
+    const tenant = "font-store-source";
+    const sourceApp = app(tenant, "admin");
+    const upload = async () => {
+      const form = new FormData();
+      form.set(
+        "file",
+        new File([sourceZip as BlobPart], "font-source.zip", {
+          type: "application/zip",
+        }),
+      );
+      return sourceApp.request(
+        "http://localhost/api/plugin-store/upload",
+        { method: "POST", body: form },
+        platform.env,
+      );
+    };
+    const first = await upload();
+    expect(first.status).toBe(200);
+    const duplicate = await upload();
+    expect(duplicate.status).toBe(200);
+    expect(((await duplicate.json()) as any).data.deduped).toBe(true);
+
+    const stored = await platform.env.DB.prepare(
+      "SELECT files FROM plugin_store_sources WHERE tenant_id=? AND id=? AND version=?",
+    )
+      .bind(tenant, "custom.font-source", "1.0.0")
+      .first<{ files: string }>();
+    expect(stored).toBeTruthy();
+    expect(byteLength(stored!.files)).toBeLessThan(1_800_000);
+
+    const recovered = await sourceApp.request(
+      "http://localhost/api/plugin-store/custom.font-source/source?version=1.0.0",
+      {},
+      platform.env,
+    );
+    expect(recovered.status).toBe(200);
+    const recoveredBody = (await recovered.json()) as any;
+    expect(recoveredBody.data.synthesized).toBe(false);
+    for (const [name, content] of Object.entries(parsed.sourceFiles!)) {
+      // Compare booleans so a failure never prints the embedded data.
+      expect(recoveredBody.data.files[name] === content, name).toBe(true);
+    }
+    expect(
+      JSON.parse(recoveredBody.data.files["original-source.json"])[
+        originalPath
+      ] === originalModule,
+    ).toBe(true);
   });
 });
 

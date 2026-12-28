@@ -15,6 +15,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("defers follow controls on a disconnected start until Savia is reachable", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+  );
+  const follows = vi.fn().mockResolvedValue([]);
+  const client = new QueryClient();
+  try {
+    const view = render(
+      <QueryClientProvider client={client}>
+        <CollectionFollow
+          collection="projects"
+          client={{ follows, follow: vi.fn(), unfollow: vi.fn() }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(view.container).toBeEmptyDOMElement();
+    expect(follows).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    expect(
+      await screen.findByRole("button", {
+        name: "savia.notificationInbox.follow",
+      }),
+    ).toBeEnabled();
+    expect(follows).toHaveBeenCalledOnce();
+  } finally {
+    online.mockRestore();
+    client.clear();
+  }
+});
+
 it("loads and updates follows for the selected Studio tenant", async () => {
   const stored = new Map([
     ["11", new Set(["requests"])],

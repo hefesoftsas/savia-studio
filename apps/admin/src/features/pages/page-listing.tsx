@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { useMessages } from "@/i18n/core";
 import { Folder, FileText, ChevronRight } from "lucide-react";
-import { pagesMessages } from "./messages";
+import { pagesHomeMessages } from "./home-messages";
 import { type PageSummary } from "./client";
 import { preloadablePage } from "@/preloadable-page";
 
@@ -21,7 +21,7 @@ export function PageListing({
   empty: string;
   onPrepare?: () => void;
 }) {
-  const t = useMessages(pagesMessages);
+  const t = useMessages(pagesHomeMessages);
   function prepare(page: PageSummary) {
     onPrepare?.();
     if (page.kind !== "folder") preparePageEditor();
@@ -45,7 +45,9 @@ export function PageListing({
           <Link
             to={`/pages/${page.id}`}
             onPointerDown={() => prepare(page)}
-            onFocus={() => prepare(page)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") prepare(page);
+            }}
           >
             {page.kind === "folder" ? (
               <Folder size={20} strokeWidth={1.5} aria-hidden />

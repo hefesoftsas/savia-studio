@@ -5,6 +5,11 @@ export function isolateCompose(base, project, appPort, storagePort) {
   for (const [name, override] of Object.entries(overrides.services))
     if (isolated.services[name])
       Object.assign(isolated.services[name], override);
+  // A cold container can spend minutes on module loading,
+  // migrations and the first sign-in. Keep probing the real /health endpoint
+  // during that time so a ready instance can start the test immediately.
+  const health = isolated.services.savia?.healthcheck;
+  if (health?.test) health.start_period = "5m";
   for (const resource of [
     ...Object.values(isolated.volumes ?? {}),
     ...Object.values(isolated.networks ?? {}),

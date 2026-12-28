@@ -119,6 +119,11 @@ worker is no longer part of the scheduler.
   shown as the menu opens. The menu offers a retry when the count fails to
   refresh and keeps the most recent successful count visible. The retry stays
   paused while sign-out is in progress.
+  A disconnected start skips the inbox, unread count and follow requests.
+  If the connection drops, the inbox retains notices already in memory and
+  explains that a connection is needed. Loading more and changing notices
+  pause until reconnect. The server remains responsible for confirming
+  each action. No notification writes enter the record outbox.
   When access is denied, Savia clears the unread count and every loaded inbox
   filter for that session. Inbox actions become available after a successful
   read. Temporary refresh failures keep previously loaded notices visible.

@@ -52,6 +52,8 @@ export function preloadRouteModules(
       }
     });
   idle(() => {
+    // The device may have disconnected during the initial idle delay.
+    if (!canPreloadRoutes()) return;
     try {
       const permissionsPromise = services?.authSession?.getPermissions?.();
       if (!permissionsPromise?.then) return;
@@ -66,6 +68,9 @@ export function preloadRouteModules(
           if (permissions?.canManageIdentity || managesTenant)
             jobs.push(loaders.loadSaviaRequestPage);
           const launchJobs = () => {
+            // Permissions and the second idle callback can both outlive
+            // the connection that scheduled this speculative work.
+            if (!canPreloadRoutes()) return;
             for (const job of jobs) {
               try {
                 void job().catch(() => undefined);

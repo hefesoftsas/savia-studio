@@ -4,7 +4,10 @@ import {
   CompanionInferenceJobError,
   CompanionInferenceUnavailableError,
 } from "../companion-runner/inference";
-import { companionRunnerModelId } from "../companion-runner/model";
+import {
+  companionAgentModelSchema,
+  companionRunnerModelId,
+} from "../companion-runner/model";
 import type { AppActor } from "../auth/types";
 import {
   downloadRemotePdf,
@@ -348,7 +351,10 @@ export type ExecuteStudioDocumentWithRunner = (input: {
   file: StoredDocumentFile;
   system: string;
   prompt: string;
-}) => Promise<string>;
+}) => Promise<
+  | string
+  | { analysis: string; model?: z.infer<typeof companionAgentModelSchema> }
+>;
 
 export async function analyzeDocumentPdf(input: {
   input: DocumentPdfInput;
@@ -427,16 +433,18 @@ export async function analyzeDocumentPdf(input: {
 
   if (useRunner && input.executeWithRunner) {
     let analysis: string;
+    let runnerModel = model;
     try {
-      analysis = (
-        await input.executeWithRunner({
-          object: input.input.object,
-          recordId: input.input.recordId,
-          file,
-          system: instructions,
-          prompt,
-        })
-      ).trim();
+      const result = await input.executeWithRunner({
+        object: input.input.object,
+        recordId: input.input.recordId,
+        file,
+        system: instructions,
+        prompt,
+      });
+      analysis = (typeof result === "string" ? result : result.analysis).trim();
+      if (typeof result !== "string" && result.model !== undefined)
+        runnerModel = companionAgentModelSchema.parse(result.model);
     } catch (error) {
       if (error instanceof CompanionInferenceUnavailableError)
         throw new DocumentAnalysisError(
@@ -472,7 +480,7 @@ export async function analyzeDocumentPdf(input: {
     return {
       file,
       analysis: analysis.slice(0, 20_000),
-      model,
+      model: runnerModel,
       analyzedAt: (input.now ?? (() => new Date()))().toISOString(),
     };
   }

@@ -6,6 +6,41 @@ function flush() {
 }
 
 describe("preloadRouteModules", () => {
+  it.each(["idle callback", "permission result"])(
+    "drops a speculative preload if connectivity changes before the %s",
+    async (stage) => {
+      const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      try {
+        const getPermissions = vi
+          .fn()
+          .mockResolvedValue({ canManageIdentity: true });
+        const loaders = {
+          loadStudioPage: vi.fn().mockResolvedValue({}),
+          loadSaviaRequestPage: vi.fn().mockResolvedValue({}),
+        };
+        let idle!: () => void;
+        preloadRouteModules(
+          { authSession: { getPermissions } },
+          loaders,
+          (run) => {
+            idle = run;
+          },
+        );
+        if (stage === "idle callback") online.mockReturnValue(false);
+        idle();
+        online.mockReturnValue(false);
+        await flush();
+        expect(getPermissions).toHaveBeenCalledTimes(
+          stage === "idle callback" ? 0 : 1,
+        );
+        expect(loaders.loadStudioPage).not.toHaveBeenCalled();
+        expect(loaders.loadSaviaRequestPage).not.toHaveBeenCalled();
+      } finally {
+        online.mockRestore();
+      }
+    },
+  );
+
   it("preloads Studio and Savia Request only with access", async () => {
     const loadStudioPage = vi.fn().mockResolvedValue({});
     const loadSaviaRequestPage = vi.fn().mockResolvedValue({});

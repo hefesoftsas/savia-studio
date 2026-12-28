@@ -1,8 +1,18 @@
 pub mod backend;
 pub mod capture;
 mod capture_error;
+mod chat_browser;
+mod chat_catalog;
+mod chat_export;
+mod chat_history;
+#[cfg(feature = "personal-chatgpt")]
+mod chat_plan;
+mod chat_providers;
+mod chat_sources;
 mod companion_inference;
 mod credential;
+#[cfg(target_os = "macos")]
+mod desktop_agents;
 mod diagnostics;
 mod hosted_runner_downloads;
 mod legacy_office_conversion;
@@ -114,6 +124,8 @@ impl ExitCleanup {
 
 fn finish_exit_cleanup(app: AppHandle, capture: SharedCapture, cleanup: ExitCleanup) {
     thread::spawn(move || {
+        #[cfg(target_os = "macos")]
+        app.state::<desktop_agents::Bridge>().shutdown();
         capture
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1334,9 +1346,21 @@ fn log_macos_environment() {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .manage(desktop_agents::Bridge::default())
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                window.state::<desktop_agents::Bridge>().reset();
+            }
+        });
+    builder
         .manage(Arc::new(Mutex::new(CaptureSession::default())))
         .manage(ExitCleanup::default())
+        .manage(chat_history::ChatHistory::default())
+        .manage(chat_providers::ChatProviders::default())
+        .manage(companion_inference::ChatRegistry::default())
         .setup(|app| {
             if let Ok(directory) = app.path().app_log_dir() {
                 let _ = diagnostics::init(directory);
@@ -1404,6 +1428,40 @@ pub fn run() {
             open_savia,
             companion_request,
             runner_metadata,
+            chat_browser::chat_open_claude,
+            chat_export::chat_export,
+            chat_history::chat_history_load,
+            chat_history::chat_history_save,
+            chat_history::chat_history_clear,
+            chat_sources::chat_local_sources,
+            chat_sources::chat_local_read,
+            #[cfg(target_os = "macos")]
+            desktop_agents::desktop_agent_status,
+            #[cfg(target_os = "macos")]
+            desktop_agents::desktop_agent_folder,
+            #[cfg(target_os = "macos")]
+            desktop_agents::desktop_agent_connect,
+            #[cfg(target_os = "macos")]
+            desktop_agents::desktop_agent_prompt,
+            #[cfg(target_os = "macos")]
+            desktop_agents::desktop_agent_decide,
+            #[cfg(target_os = "macos")]
+            desktop_agents::desktop_agent_stop,
+            #[cfg(target_os = "macos")]
+            desktop_agents::desktop_agent_close,
+            #[cfg(feature = "personal-chatgpt")]
+            chat_plan::chat_plan_manage,
+            #[cfg(feature = "personal-chatgpt")]
+            chat_plan::chat_plan_cancel,
+            #[cfg(feature = "personal-chatgpt")]
+            chat_plan::chat_plan_usage,
+            chat_providers::chat_provider_list,
+            chat_providers::chat_provider_refresh,
+            chat_providers::chat_provider_connect,
+            chat_providers::chat_provider_disconnect,
+            companion_inference::chat_generate,
+            companion_inference::chat_cancel,
+            companion_inference::chat_agent_end,
             companion_inference::runner_ai_ready,
             companion_inference::runner_ai_generate,
             companion_inference::runner_ai_analyze_pdf,

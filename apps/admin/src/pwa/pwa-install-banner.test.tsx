@@ -42,7 +42,7 @@ describe("PwaInstallBanner", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("shows banner when not installed and opens dialog on install", () => {
+  it("shows banner when not installed and opens dialog on install", async () => {
     mockPwaState();
 
     render(
@@ -58,7 +58,7 @@ describe("PwaInstallBanner", () => {
     fireEvent.click(screen.getByRole("button", { name: /Instalar app/i }));
 
     expect(
-      screen.getByText(/Instalar Savia en tu dispositivo/i),
+      await screen.findByText(/Instalar Savia en tu dispositivo/i),
     ).toBeInTheDocument();
   });
 

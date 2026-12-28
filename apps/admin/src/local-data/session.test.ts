@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import { BetterAuthOAuthSession } from "@/auth/better-auth-oauth-session";
+import { REQUEST_TIMEOUT_MS } from "@/api/request-timeout";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createLocalSession,
@@ -35,6 +36,107 @@ afterEach(async () => {
   await clearSessionCache("test");
 });
 describe("offline workspace session lease", () => {
+  async function refreshFailure(response?: Response): Promise<unknown> {
+    vi.useFakeTimers();
+    try {
+      const api = new BetterAuthOAuthSession({
+        apiUrl: "http://127.0.0.1:8787",
+        fetcher: vi.fn(() =>
+          response
+            ? Promise.resolve(response)
+            : new Promise<Response>(() => {}),
+        ),
+      });
+      const result = api.checkSession().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+      return await result;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it.each([400, 401, 403])(
+    "revokes the lease when HTTP %i arrives with a stalled body",
+    async (status) => {
+      await createLocalSession(remote(), "test").checkSession();
+      const error = await refreshFailure(
+        new Response(new ReadableStream({ start() {} }), { status }),
+      );
+      expect(error).toMatchObject({ status });
+      const denied = remote();
+      vi.mocked(denied.checkSession).mockRejectedValue(error);
+      await expect(
+        createLocalSession(denied, "test").checkSession(),
+      ).rejects.toBe(error);
+      const offline = remote();
+      vi.mocked(offline.checkSession).mockRejectedValue(
+        new TypeError("Failed to fetch"),
+      );
+      await expect(
+        createLocalSession(offline, "test").checkSession(),
+      ).rejects.toBeDefined();
+    },
+  );
+
+  it.each(["broken", "offline message"])(
+    "keeps HTTP denial authoritative with a %s body",
+    async (body) => {
+      const response =
+        body === "broken"
+          ? new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.error(new TypeError("Failed to fetch"));
+                },
+              }),
+              { status: 403 },
+            )
+          : Response.json(
+              { error: { message: "Failed to fetch" } },
+              { status: 403 },
+            );
+      const error = await refreshFailure(response);
+      expect(error).toMatchObject({ status: 403 });
+      await createLocalSession(remote(), "test").checkSession();
+      const denied = remote();
+      vi.mocked(denied.checkSession).mockRejectedValue(error);
+      await expect(
+        createLocalSession(denied, "test").checkSession(),
+      ).rejects.toBe(error);
+    },
+  );
+
+  it.each([true, false])(
+    "uses a transport timeout only with a valid lease (%s)",
+    async (hasLease) => {
+      if (hasLease) await createLocalSession(remote(), "test").checkSession();
+      const error = await refreshFailure();
+      const unavailable = remote();
+      vi.mocked(unavailable.checkSession).mockRejectedValue(error);
+      const result = createLocalSession(unavailable, "test").checkSession();
+      if (hasLease) await expect(result).resolves.toBeUndefined();
+      else await expect(result).rejects.toBeDefined();
+    },
+  );
+
+  it("does not extend a lease after a timeout", async () => {
+    await createLocalSession(remote(), "test").checkSession();
+    const now = Date.now();
+    const error = await refreshFailure();
+    const unavailable = remote();
+    vi.mocked(unavailable.checkSession).mockRejectedValue(error);
+    await expect(
+      createLocalSession(unavailable, "test").checkSession(),
+    ).resolves.toBeUndefined();
+    vi.spyOn(Date, "now").mockReturnValue(now + 12 * 60 * 60 * 1000);
+    await expect(
+      createLocalSession(unavailable, "test").checkSession(),
+    ).rejects.toBeDefined();
+  });
+
   it("restores provisioned identity offline without persisting tokens", async () => {
     const session = createLocalSession(remote(), "test");
     await session.checkSession();
@@ -185,6 +287,118 @@ describe("offline workspace session lease", () => {
   );
 });
 
+it.each(["success", "denial", "offline"])(
+  "keeps a concurrently installed owner when the first verification returns %s without a logout",
+  async (result) => {
+    const api = remote();
+    let finish!: () => void;
+    vi.mocked(api.checkSession).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          finish = () => {
+            if (result === "success") resolve();
+            else if (result === "denial")
+              reject(Object.assign(new Error("Denied"), { status: 403 }));
+            else reject(new TypeError("Failed to fetch"));
+          };
+        }),
+    );
+    const first = createLocalSession(api, "test")
+      .checkSession()
+      .catch((error: unknown) => error);
+    await vi.waitFor(() => expect(api.checkSession).toHaveBeenCalledOnce());
+    const next = remote();
+    vi.mocked(next.getIdentity).mockResolvedValue({ id: "b", fullName: "B" });
+    await createLocalSession(next, "test").checkSession();
+    const current = await readVerificationScope("test");
+    finish();
+    expect(await first).toBeInstanceOf(Error);
+    expect(await readVerificationScope("test")).toBe(current);
+    const offline = createLocalSession(remote(), "test");
+    await expect(offline.checkOfflineLease?.("b")).resolves.toBeUndefined();
+    await expect(offline.checkOfflineLease?.("a")).rejects.toThrow();
+  },
+);
+
+it("allows two tabs to provision the same owner and permissions together", async () => {
+  const api = remote();
+  let finish!: () => void;
+  vi.mocked(api.checkSession).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const first = createLocalSession(api, "test").checkSession();
+  await vi.waitFor(() => expect(api.checkSession).toHaveBeenCalledOnce());
+  await createLocalSession(remote(), "test").checkSession();
+  finish();
+  await expect(first).resolves.toBeUndefined();
+});
+
+it("never shares a pre-revocation identity request with a later session check", async () => {
+  let release!: (response: Response) => void;
+  const first = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const identity = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockImplementation(async () => Response.json({}, { status: 403 }));
+  const api = new BetterAuthOAuthSession({
+    apiUrl: "http://127.0.0.1:8787",
+    fetcher: async (input) => {
+      if (String(input).endsWith("/refresh"))
+        return Response.json({
+          access_token: "test",
+          token_type: "Bearer",
+          expires_in: 300,
+          scope: "savia.api.read",
+        });
+      if (String(input).endsWith("/identity/me")) return identity();
+      return Response.json({ user: {} });
+    },
+  });
+  const session = createLocalSession(api, "test", (scope) =>
+    api.verifySession(scope),
+  );
+  const pending = session.checkSession().catch((error: unknown) => error);
+  await vi.waitFor(() => expect(identity).toHaveBeenCalledOnce());
+  await clearSessionCache("test");
+  const renewed = session.checkSession().catch((error: unknown) => error);
+  try {
+    await vi.waitFor(() => expect(identity).toHaveBeenCalledTimes(2));
+    expect(await renewed).toMatchObject({ status: 403 });
+  } finally {
+    release(
+      Response.json({ data: { id: "a", attributes: { displayName: "A" } } }),
+    );
+  }
+  expect(await pending).toBeInstanceOf(Error);
+  await expect(session.checkOfflineLease?.("a")).rejects.toThrow();
+});
+
+it("revokes a warm lease when a standalone permission read is denied", async () => {
+  await createLocalSession(remote(), "test").checkSession();
+  const api = new BetterAuthOAuthSession({
+    apiUrl: "http://127.0.0.1:8787",
+    fetcher: async (input) =>
+      String(input).endsWith("/refresh")
+        ? Response.json({
+            access_token: "test",
+            token_type: "Bearer",
+            expires_in: 300,
+            scope: "savia.api.read savia.api.write",
+          })
+        : Response.json({ error: "Server denied access" }, { status: 403 }),
+  });
+  const session = createLocalSession(api, "test", (scope) =>
+    api.verifySession(scope),
+  );
+  await expect(session.getPermissions()).rejects.toMatchObject({ status: 403 });
+  await expect(session.checkOfflineLease?.("a")).rejects.toThrow();
+});
+
 it("keeps authenticated online sessions working when IndexedDB writes fail", async () => {
   const api = remote();
   const failure = vi
@@ -330,6 +544,82 @@ it("only sends startup permissions after online proof and tolerates a failed war
   ).checkSession();
   expect(verified).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  { status: 200, preload: true },
+  { status: 403, preload: true },
+  { status: 200, preload: false },
+  { status: 403, preload: false },
+])(
+  "shares a warm verification with early permission reads (preload=$preload, HTTP $status)",
+  async ({ status, preload }) => {
+    await createLocalSession(remote(), "test").checkSession();
+    const profile = { data: { id: "a", attributes: { displayName: "A" } } };
+    let release!: (response: Response) => void;
+    const first = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const identity = vi
+      .fn()
+      .mockReturnValueOnce(first)
+      .mockImplementation(async () => Response.json(profile));
+    const photo = vi.fn(async () => Response.json({ user: { image: null } }));
+    const api = new BetterAuthOAuthSession({
+      apiUrl: "http://127.0.0.1:8787",
+      fetcher: async (input) => {
+        if (String(input).endsWith("/refresh"))
+          return Response.json({
+            access_token: "test",
+            token_type: "Bearer",
+            expires_in: 300,
+            scope: "savia.api.read",
+          });
+        if (String(input).endsWith("/identity/me")) return identity();
+        return photo();
+      },
+    });
+    const verify = vi.fn((scope?: string) => api.verifySession(scope));
+    const check = vi.spyOn(api, "checkSession");
+    const session = createLocalSession(api, "test", verify);
+    const owner = await readVerificationScope("test");
+    if (preload)
+      await api.prepareInitialRefresh(() => readVerificationScope("test"));
+    const early = [
+      session.getPermissions(),
+      session.getIdentity({ waitForAvatar: false }),
+    ];
+    // On a direct link the profile can start before the route guard.
+    await vi.waitFor(() => expect(identity).toHaveBeenCalledOnce());
+    const actions = Promise.allSettled([...early, session.checkSession()]);
+    // Hold the reply until the guard has read its own IndexedDB snapshot.
+    // An explicit check started after a settled denial must verify afresh.
+    await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
+    await check.mock.results[0].value;
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledWith(owner));
+    release(Response.json(profile, { status }));
+    const outcomes = await actions;
+    expect(identity).toHaveBeenCalledOnce();
+    expect(photo).toHaveBeenCalledOnce();
+    expect(verify).toHaveBeenCalledOnce();
+    expect(api.needsIdentityVerification).toBe(status !== 200);
+    if (status === 200) {
+      expect(outcomes.map((v) => v.status)).toEqual([
+        "fulfilled",
+        "fulfilled",
+        "fulfilled",
+      ]);
+      await session.checkSession();
+      expect(identity).toHaveBeenCalledTimes(2);
+    } else {
+      expect(outcomes.map((v) => v.status)).toEqual([
+        "rejected",
+        "rejected",
+        "rejected",
+      ]);
+      await expect(session.checkOfflineLease?.("a")).rejects.toThrow();
+    }
+  },
+);
 
 it("matches a startup verification only to its original persisted owner and revision", async () => {
   const owner = remote();

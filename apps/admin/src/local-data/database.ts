@@ -24,5 +24,9 @@ export class LocalDatabase extends Dexie {
       conflicts: "mutationId,collection",
     });
     this.version(2).stores({ linkSnapshots: "[collection+id],collection" });
+    // Index the existing field so old queues and older tabs need no rewrite.
+    this.version(3).stores({
+      outbox: "mutationId,collection,[collection+id],sequence,state,action",
+    });
   }
 }

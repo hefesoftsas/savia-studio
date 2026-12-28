@@ -9,8 +9,13 @@ export async function pushQueuedBundles(
   transport: SyncTransport,
   requestedCollection?: string,
 ) {
-  const queued = await store.db.outbox.orderBy("sequence").toArray();
+  const { db } = store;
   const touched = new Set<string>();
+  const queued = await db.transaction("r", db.outbox, async () => {
+    if (!(await db.outbox.count())) return null;
+    return db.outbox.where("action").equals("bundle").sortBy("sequence");
+  });
+  if (!queued) return { touched, hadQueuedWrites: false };
   for (const candidate of queued) {
     if (candidate.action !== "bundle" || !candidate.bundle) continue;
     if (
@@ -27,15 +32,13 @@ export async function pushQueuedBundles(
       mutation.state !== "pending"
     )
       continue;
-    let unavailable = false;
-    for (const member of mutation.bundle.members) {
-      const definition = await store.db.collections.get(member.collection);
-      if (definition?.capability !== "read-write") {
-        unavailable = true;
-        break;
-      }
-    }
-    if (unavailable) {
+    const names = [
+      ...new Set(mutation.bundle.members.map((member) => member.collection)),
+    ];
+    const definitions = await store.db.collections.bulkGet(names);
+    if (
+      definitions.some((definition) => definition?.capability !== "read-write")
+    ) {
       await store.rejectMutation(
         mutation,
         "error",
@@ -76,7 +79,7 @@ export async function pushQueuedBundles(
       );
     } else throw new Error(`Bundle sync HTTP ${result.status}`);
   }
-  return { touched, hadQueuedWrites: queued.length > 0 };
+  return { touched, hadQueuedWrites: true };
 }
 
 /** Fetch complete links; never turn a partial association page into the baseline. */

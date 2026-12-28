@@ -420,6 +420,7 @@ fn savia_page_url(origin: &str, section: Option<&str>) -> Result<Url, String> {
     let route = match section {
         None | Some("companion-recordings") => "/companion-recordings?tab=sessions",
         Some("my-day") => "/my-day",
+        Some("my-integrations") => "/my-integrations",
         Some("pages") => "/pages",
         Some("bookings") => "/bookings",
         _ => return Err("Unknown Savia section.".into()),
@@ -450,7 +451,7 @@ mod tests {
 
     #[test]
     fn review_links_only_open_known_savia_sections() {
-        for section in ["my-day", "pages", "bookings"] {
+        for section in ["my-day", "pages", "bookings", "my-integrations"] {
             assert_eq!(
                 savia_page_url("https://savia.example", Some(section))
                     .unwrap()

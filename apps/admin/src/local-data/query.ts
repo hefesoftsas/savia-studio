@@ -4,21 +4,31 @@ import {
   type StudioRecord,
 } from "@savia/studio-shared/record-runtime";
 import { resolveRecordSearchFields } from "@savia/studio-shared/record-search-fields";
-import type { Table } from "dexie";
-import { queryCache } from "./query-cache";
+import { cmp, type Table } from "dexie";
+import type { StoredRecord } from "./contracts";
 import {
+  MAX_ORDER_IDS,
+  MAX_REFINEMENT_IDS,
+  queryCache,
+  type SummaryBucket,
+} from "./query-cache";
+import {
+  addRelationKeys,
   encodeIndexText,
+  fold,
+  matchesSearch,
   conditionIds,
+  incomingRelationIds,
   searchIds,
   intersect,
   union,
   eachFieldValue,
+  readScalar,
 } from "./query-index";
 import type { QueryFilters } from "./query-filters";
 
-type Row = { collection: string; id: string; document: StudioRecord };
 type Database = {
-  records: Table<Row, [string, string]>;
+  records: Table<StoredRecord, [string, string]>;
   syncState?: Table<
     { collection: string; dataRevision?: string; cursor?: string },
     string
@@ -39,8 +49,9 @@ export function createRecordSortKeys(
   collection: string,
   record: StudioRecord,
   fields: string[] = [],
+  relations: readonly string[] = [],
 ): RecordSortKey[] {
-  return [
+  const keys = [
     ...new Set([
       ...Object.keys(record),
       ...fields,
@@ -72,10 +83,17 @@ export function createRecordSortKeys(
       ],
     ] as RecordSortKey[];
   });
+  if (relations.length) addRelationKeys(keys, collection, record, relations);
+  return keys;
 }
-// Resolve the optional parser once, before opening a Dexie transaction.
-// Keep the parameter snapshot and its validated conditions together.
+// The records screen serializes its default even when no filter is active.
+// Only that exact value can skip loading the optional schema on a warm open.
+const emptyFilters = JSON.stringify({
+  logic: "and",
+  conditions: [],
+} satisfies QueryFilters);
 async function loadFilters(raw: string) {
+  if (raw === emptyFilters) return;
   return (await import("./query-filters")).parseFilters(raw);
 }
 
@@ -94,7 +112,6 @@ const supported = new Set([
   "group",
   "amountField",
 ]);
-const fold = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 function compare(a: ReturnType<typeof scalar>, b: ReturnType<typeof scalar>) {
   if (a === b) return 0;
   if (a === null) return -1;
@@ -113,6 +130,24 @@ function searchFieldsFor(object: StudioObject, params: URLSearchParams) {
   if (!fields) throw new Error("Unknown search field");
   return fields;
 }
+
+// Use the same projection as a fresh search. Older records can lack an
+// index key for a field that was added after the record was written.
+function storedSearch(fields: string[], trash: boolean, term: string) {
+  if (!fields.length)
+    return (row: StoredRecord) =>
+      (row.document.deleted_at != null) === trash &&
+      matchesSearch(row.document, undefined, term);
+  const suffix = trash ? ":ASC:trash" : ":ASC:active";
+  const keys = new Set(fields.map((field) => field + suffix));
+  return (row: StoredRecord) =>
+    row.sortKeys?.some((key) => {
+      if (key[0] !== row.collection || !keys.has(key[1])) return false;
+      const value = readScalar(key);
+      return value !== null && fold(String(value)).includes(term);
+    });
+}
+
 function predicate(
   object: StudioObject,
   params: URLSearchParams,
@@ -144,30 +179,8 @@ function predicate(
   return (record: StudioRecord) => {
     if ((record.deleted_at != null) !== (params.get("trash") === "true"))
       return false;
-    if (q) {
-      const values = fields.length
-        ? fields.map((field) => record[field])
-        : Object.entries(record)
-            .filter(
-              ([key]) =>
-                ![
-                  "id",
-                  "created_at",
-                  "updated_at",
-                  "deleted_at",
-                  "_version",
-                ].includes(key),
-            )
-            .map(([, value]) => value);
-      if (
-        !values.some(
-          (v) =>
-            v != null &&
-            fold(String(scalar(v))).includes(fold(q.slice(0, 200))),
-        )
-      )
-        return false;
-    }
+    if (q && !matchesSearch(record, fields, fold(q.slice(0, 200))))
+      return false;
     if (object.config.fields[pipeline]) {
       if (
         params.get("stage") &&
@@ -285,20 +298,146 @@ async function filteredIds(
         ),
       );
   }
-  if (params.get("q") && candidates?.size !== 0) {
+  const q = params.get("q");
+  if (q && candidates?.size !== 0) {
     const fields = searchFieldsFor(object, params);
+    // A narrow filter can rule out almost the whole collection. Limit
+    // document reads to one refinement batch and at most 1/16 of the rows.
+    // Broader field searches still inspect index keys without loading rows.
+    if (
+      candidates &&
+      candidates.size <= MAX_REFINEMENT_IDS &&
+      (await db.records.where("collection").equals(collection).count()) >
+        Math.max(512, 16 * candidates.size)
+    ) {
+      const matches = storedSearch(fields, trash, fold(q.slice(0, 200)));
+      const rows = await db.records.bulkGet(
+        [...candidates].map((id) => [collection, id]),
+      );
+      return new Set(
+        rows.flatMap((row) => (row && matches(row) ? [row.id] : [])),
+      );
+    }
     constrain(
       await searchIds(
         db.records,
         collection,
         trash,
         fields.length ? fields : undefined,
-        params.get("q")!,
+        q,
       ),
     );
   }
   return candidates;
 }
+
+// Older tabs can advance a cursor or queue a mutation without bumping the
+// data revision. Read all three in the same transaction as the page.
+async function projectionRevision(db: Database, collection: string) {
+  const [revision, pendingIds] = await Promise.all([
+    db.syncState?.get(collection),
+    db.outbox?.where("collection").equals(collection).primaryKeys(),
+  ]);
+  if (revision?.dataRevision)
+    return [
+      revision.dataRevision,
+      revision.cursor,
+      pendingIds?.sort(),
+    ] as const;
+}
+
+/** Share one ordered projection across filters and relation targets. */
+async function orderedMatches(
+  db: Database,
+  prefix: string[],
+  revision: Awaited<ReturnType<typeof projectionRevision>>,
+  candidates: Set<string> | undefined,
+  firstPageLimit: number,
+): Promise<{ ids: string[]; selected?: StudioRecord[] }> {
+  if (candidates?.size === 0) return { ids: [], selected: [] };
+  if (candidates && candidates.size <= firstPageLimit) {
+    // Every candidate fits on this page. Compare its actual multiEntry key,
+    // including the ID tie-breaker, without walking the collection order.
+    const rows = await db.records.bulkGet(
+      [...candidates].map((id) => [prefix[0], id]),
+    );
+    const matches = rows.flatMap((row) => {
+      const key = row?.sortKeys?.find(
+        (k) => k[0] === prefix[0] && k[1] === prefix[1],
+      );
+      return row && key ? [{ row, key }] : [];
+    });
+    matches.sort((a, b) => cmp(a.key, b.key));
+    return {
+      ids: matches.map(({ row }) => row.id),
+      selected: matches.map(({ row }) => row.document),
+    };
+  }
+  const cache = revision ? queryCache(db.records.db) : undefined;
+  const key = JSON.stringify(["order", prefix, revision]);
+  const saved = cache?.get(key);
+  if (saved)
+    return {
+      ids: candidates ? saved.filter((id) => candidates.has(id)) : saved,
+    };
+  const keys = await db.records
+    .where("sortKeys")
+    .between(prefix, [...prefix, []])
+    .primaryKeys();
+  const order =
+    cache && keys.length <= MAX_ORDER_IDS ? ([] as string[]) : undefined;
+  const ids: string[] = [];
+  for (const [, id] of keys) {
+    order?.push(id);
+    if (!candidates || candidates.has(id)) ids.push(id);
+  }
+  if (order) cache!.put(key, prefix[0], order);
+  return { ids };
+}
+
+async function pageDocuments(
+  db: Database,
+  collection: string,
+  ids: string[],
+  offset: number,
+  perPage: number,
+) {
+  if (offset >= ids.length) return [];
+  const rows = await db.records.bulkGet(
+    ids.slice(offset, offset + perPage).map((id) => [collection, id]),
+  );
+  return rows.flatMap((row) => (row ? [row.document] : []));
+}
+
+function projectionTables(db: Database) {
+  return [
+    db.records,
+    ...(db.syncState ? [db.syncState] : []),
+    ...(db.outbox ? [db.outbox] : []),
+  ];
+}
+
+function listKey(
+  collection: string,
+  object: StudioObject,
+  params: URLSearchParams,
+  revision: Awaited<ReturnType<typeof projectionRevision>>,
+) {
+  const constraints = new URLSearchParams(params);
+  const term = fold((params.get("q") ?? "").slice(0, 200));
+  for (const key of ["page", "perPage", "group", "amountField", "q"])
+    constraints.delete(key);
+  constraints.sort();
+  const scope = JSON.stringify([
+    "list",
+    collection,
+    object.config,
+    constraints.toString(),
+    revision,
+  ]);
+  return { key: scope + term, search: term ? { scope, term } : undefined };
+}
+
 export async function queryRecords(
   db: Database,
   collection: string,
@@ -350,82 +489,94 @@ export async function queryRecords(
   }
   const offset = (page - 1) * perPage;
   // Counts and page reads share one readonly snapshot, including concurrent replication.
-  return db.records.db.transaction(
-    "r",
-    [
-      db.records,
-      ...(db.syncState ? [db.syncState] : []),
-      ...(db.outbox ? [db.outbox] : []),
-    ],
-    async () => {
-      if (
-        !params.get("q") &&
-        !params.get("stage") &&
-        params.get("emptyStage") !== "true" &&
-        (!parsed?.conditions.length || equality)
-      ) {
-        const total = await rows.clone().count();
-        const selected = await rows
-          .clone()
-          .offset(offset)
-          .limit(perPage)
-          .toArray();
+  return db.records.db.transaction("r", projectionTables(db), async () => {
+    if (
+      !params.get("q") &&
+      !params.get("stage") &&
+      params.get("emptyStage") !== "true" &&
+      (!parsed?.conditions.length || equality)
+    ) {
+      const [total, selected] = await Promise.all([
+        rows.clone().count(),
+        rows.clone().offset(offset).limit(perPage).toArray(),
+      ]);
+      return {
+        data: selected.map((row) => row.document),
+        total,
+        page,
+        perPage,
+      };
+    }
+    const cache = queryCache(db.records.db);
+    const revision = await projectionRevision(db, collection);
+    const { key, search } = listKey(collection, object, params, revision);
+    // The persisted revision and page share one snapshot. Broadcast delivery is
+    // only an eviction hint; correctness never depends on another tab notifying us.
+    let ids = revision ? cache.get(key) : undefined;
+    let selected: StudioRecord[] | undefined;
+    if (!ids) {
+      const prior =
+        revision && search ? cache.prefixMatches(search) : undefined;
+      if (prior && search) {
+        const match = storedSearch(
+          searchFieldsFor(object, params),
+          params.get("trash") === "true",
+          search.term,
+        );
+        const candidates = await db.records.bulkGet(
+          prior.map((id) => [collection, id]),
+        );
+        const matches = candidates.flatMap((row) =>
+          row && match(row) ? [row.document] : [],
+        );
+        ids = matches.map((record) => record.id);
+        cache.put(key, collection, ids, search);
         return {
-          data: selected.map((row) => row.document),
-          total,
+          data: matches.slice(offset, offset + perPage),
+          total: ids.length,
           page,
           perPage,
         };
       }
-      const cache = queryCache(db.records.db);
-      const constraints = new URLSearchParams(params);
-      constraints.delete("page");
-      constraints.delete("perPage");
-      constraints.sort();
-      const revision = await db.syncState?.get(collection);
-      const pendingIds = await db.outbox
-        ?.where("collection")
-        .equals(collection)
-        .primaryKeys();
-      const key = JSON.stringify([
+      const candidates = await filteredIds(
+        db,
         collection,
-        object.config,
-        constraints.toString(),
-        revision?.dataRevision,
-        revision?.cursor,
-        pendingIds?.sort(),
-      ]);
-      // The persisted revision and page share one snapshot. Broadcast delivery is
-      // only an eviction hint; correctness never depends on another tab notifying us.
-      let ids = revision?.dataRevision ? cache.get(key) : undefined;
-      if (!ids) {
-        const candidates = await filteredIds(
-          db,
-          collection,
-          object,
-          params,
-          parsed,
-        );
-        ids = [];
-        // Only keys are traversed to preserve the requested sort and stable ID ties.
-        if (candidates?.size !== 0)
-          ids = (await rows.primaryKeys()).flatMap((key) =>
-            !candidates || candidates.has(key[1]) ? [key[1]] : [],
-          );
-        if (revision?.dataRevision) cache.put(key, collection, ids);
-      }
-      const selected = await db.records.bulkGet(
-        ids.slice(offset, offset + perPage).map((id) => [collection, id]),
+        object,
+        params,
+        parsed,
       );
-      return {
-        data: selected.flatMap((row) => (row ? [row.document] : [])),
-        total: ids.length,
-        page,
-        perPage,
-      };
-    },
-  );
+      // Keep the narrow equality range when the requested sort is already constrained.
+      if (equality) {
+        ids = [];
+        if (candidates?.size !== 0)
+          for (const [, id] of await rows.primaryKeys())
+            if (!candidates || candidates.has(id)) ids.push(id);
+      } else {
+        ({ ids, selected } = await orderedMatches(
+          db,
+          prefix,
+          revision,
+          candidates,
+          offset ? 0 : perPage,
+        ));
+      }
+      if (revision) cache.put(key, collection, ids, search);
+    }
+    return {
+      data:
+        selected ?? (await pageDocuments(db, collection, ids, offset, perPage)),
+      total: ids.length,
+      page,
+      perPage,
+    };
+  });
 }
+
+function amountValue(value: SummaryBucket["value"]) {
+  const amount = parseFloat(String(value ?? ""));
+  return Number.isFinite(amount) ? amount : 0;
+}
+
 export async function querySummary(
   db: Database,
   collection: string,
@@ -445,40 +596,94 @@ export async function querySummary(
     ["Number", "Currency"].includes(object.config.fields[field]?.type);
   const requested = params.get("amountField");
   const amount = numeric(requested) ? requested : pipeline?.amountField;
-  const groups = new Map<
-    string,
-    { value: string | number | null; count: number; amount: number }
-  >();
-  await db.records.db.transaction("r", db.records, async () => {
-    const ids = await filteredIds(db, collection, object, params, parsed);
+  return db.records.db.transaction("r", projectionTables(db), async () => {
+    const revision = await projectionRevision(db, collection);
+    const cache = revision ? queryCache(db.records.db) : undefined;
+    const { key, search } = listKey(collection, object, params, revision);
+    const summaryKey = JSON.stringify(["summary", key, group, amount]);
+    const cached = cache?.getSummary(summaryKey);
+    if (cached) return { data: cached };
+    const groups = new Map<string, SummaryBucket>();
+    const add = (value: SummaryBucket["value"], amount: number) => {
+      const key = JSON.stringify(value);
+      const bucket = groups.get(key) ?? { value, count: 0, amount: 0 };
+      bucket.count++;
+      bucket.amount += amount;
+      groups.set(key, bucket);
+    };
     const trash = params.get("trash") === "true";
-    const amounts = new Map<string, number>();
-    if (amount && numeric(amount))
+    // A custom sort can omit legacy rows without a key for that field.
+    const listed = !params.has("sort") ? cache?.get(key) : undefined;
+    // The summary can arrive before the table and never supplies list order.
+    const scope = search && { ...search, scope: "summary:" + search.scope };
+    const prior = !listed && scope ? cache?.prefixMatches(scope) : undefined;
+    const ids =
+      listed || prior
+        ? new Set(listed ?? prior)
+        : await filteredIds(db, collection, object, params, parsed);
+    if (
+      scope &&
+      ids &&
+      ids.size <= MAX_REFINEMENT_IDS &&
+      (prior ||
+        (await db.records.where("collection").equals(collection).count()) > 512)
+    ) {
+      // Sum in the index's ID order within every bucket, even when the
+      // table was sorted differently. Use persisted keys for legacy rows.
+      const rows = await db.records.bulkGet(
+        [...ids].sort().map((id) => [collection, id]),
+      );
+      const match =
+        prior &&
+        storedSearch(searchFieldsFor(object, params), trash, scope.term);
+      const matches: string[] = [];
+      const suffix = trash ? ":ASC:trash" : ":ASC:active";
+      const groupKey = group + suffix;
+      const amountKey = amount && numeric(amount) ? amount + suffix : undefined;
+      for (const row of rows) {
+        if (!row || (match && !match(row))) continue;
+        matches.push(row.id);
+        const groupEntry = row.sortKeys?.find(
+          (k) => k[0] === collection && k[1] === groupKey,
+        );
+        if (!groupEntry) continue;
+        const amountEntry =
+          amountKey &&
+          row.sortKeys?.find((k) => k[0] === collection && k[1] === amountKey);
+        add(
+          readScalar(groupEntry),
+          amountEntry ? amountValue(readScalar(amountEntry)) : 0,
+        );
+      }
+      cache?.put("summary:" + key, collection, matches, scope);
+    } else if (ids?.size !== 0) {
+      const amounts = new Map<string, number>();
+      if (amount && numeric(amount))
+        await eachFieldValue(
+          db.records,
+          collection,
+          trash,
+          amount,
+          (id, value) => {
+            if (!ids || ids.has(id)) amounts.set(id, amountValue(value));
+          },
+        );
       await eachFieldValue(
         db.records,
         collection,
         trash,
-        amount,
+        group,
         (id, value) => {
-          if (ids && !ids.has(id)) return;
-          const parsed = parseFloat(String(value ?? ""));
-          amounts.set(id, Number.isFinite(parsed) ? parsed : 0);
+          if (!ids || ids.has(id)) add(value, amounts.get(id) ?? 0);
         },
       );
-    await eachFieldValue(db.records, collection, trash, group, (id, value) => {
-      if (ids && !ids.has(id)) return;
-      const key = JSON.stringify(value);
-      const bucket = groups.get(key) ?? { value, count: 0, amount: 0 };
-      bucket.count++;
-      bucket.amount += amounts.get(id) ?? 0;
-      groups.set(key, bucket);
-    });
-  });
-  return {
-    data: [...groups.values()].sort(
+    }
+    const data = [...groups.values()].sort(
       (a, b) => b.count - a.count || compare(a.value, b.value),
-    ),
-  };
+    );
+    cache?.putSummary(summaryKey, collection, data);
+    return { data };
+  });
 }
 
 type Relation = {
@@ -490,6 +695,9 @@ type Relation = {
   total: number;
   records: StudioRecord[];
 };
+
+export class LocalRecordNotFound extends Error {}
+
 /** Detail relations only claim completeness for fully replicated collections. */
 export async function queryRecordDetail(
   db: Database,
@@ -503,7 +711,8 @@ export async function queryRecordDetail(
     if (key !== "page")
       throw new Error(`Unsupported local detail parameter: ${key}`);
   const record = (await db.records.get([collection, id]))?.document;
-  if (!record || record.deleted_at != null) throw new Error("Record not found");
+  if (!record || record.deleted_at != null)
+    throw new LocalRecordNotFound("Record not found");
   const page = Math.max(1, Math.floor(Number(params.get("page")) || 1));
   if (!Number.isFinite(page)) throw new Error("Invalid page");
   const perPage = 20,
@@ -519,33 +728,53 @@ export async function queryRecordDetail(
     compare(a.name, b.name),
   )) {
     const object = definition.object;
+    let version: ReturnType<typeof projectionRevision> | undefined;
     for (const [fieldName, field] of Object.entries(object.config.fields)) {
       if (field.config?.relation === collection) {
         if (!available(object.name)) {
           relationsComplete = false;
         } else {
-          const records: StudioRecord[] = [];
-          let total = 0;
-          const prefix = [object.name, "updated_at:DESC:active"];
-          await db.records
-            .where("sortKeys")
-            .between(prefix, [...prefix, []])
-            .each(({ document }) => {
-              const value = document[fieldName];
-              if (value !== id && !(Array.isArray(value) && value.includes(id)))
-                return;
-              if (total >= offset && records.length < perPage)
-                records.push(document);
-              total++;
-            });
+          const revision = await (version ??= projectionRevision(
+            db,
+            object.name,
+          ));
+          const cache = revision ? queryCache(db.records.db) : undefined;
+          const key = JSON.stringify([
+            "incoming",
+            object.name,
+            fieldName,
+            id,
+            revision,
+          ]);
+          let ids = cache?.get(key);
+          let selected: StudioRecord[] | undefined;
+          if (!ids) {
+            const matches = await incomingRelationIds(
+              db.records,
+              object.name,
+              fieldName,
+              id,
+            );
+            ({ ids, selected } = await orderedMatches(
+              db,
+              [object.name, "updated_at:DESC:active"],
+              revision,
+              matches,
+              offset ? 0 : perPage,
+            ));
+            // Cache IDs only. The revision and page are read in one transaction.
+            cache?.put(key, object.name, ids);
+          }
           relations.push({
             object: object.name,
             label: object.label,
             field: fieldName,
             fieldLabel: field.label,
             direction: "incoming",
-            total,
-            records,
+            total: ids.length,
+            records:
+              selected ??
+              (await pageDocuments(db, object.name, ids, offset, perPage)),
           });
         }
       }
@@ -566,13 +795,22 @@ export async function queryRecordDetail(
         let matched = 0;
         // Foreign keys are bounded by the field's maximum of 500; fetch by primary key,
         // preserving server semantics that total counts IDs even when a target is gone.
-        for (const targetId of [...new Set(ids)].sort((a, b) =>
-          compare(a, b),
-        )) {
-          const document = (await db.records.get([target, targetId]))?.document;
-          if (!document || document.deleted_at != null) continue;
-          if (matched++ >= offset && records.length < perPage)
-            records.push(document);
+        const unique = [...new Set(ids)].sort(compare);
+        for (
+          let start = 0;
+          start < unique.length && records.length < perPage;
+          start += perPage
+        ) {
+          const batch = await db.records.bulkGet(
+            unique
+              .slice(start, start + perPage)
+              .map((targetId) => [target, targetId]),
+          );
+          for (const row of batch) {
+            if (!row || row.document.deleted_at != null) continue;
+            if (matched++ >= offset) records.push(row.document);
+            if (records.length === perPage) break;
+          }
         }
         relations.push({
           object: target,

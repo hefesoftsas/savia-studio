@@ -1,6 +1,11 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import type { UserIdentity } from "ra-core";
-import type { AuthSession, AuthPermissions } from "@/auth/auth-session";
+import {
+  StaleIdentityError,
+  type AuthSession,
+  type AuthPermissions,
+} from "../auth/auth-session";
+import type { BeginWorkspaceCheck } from "@/api/tenant-workspaces-client";
 import { isOfflineError } from "@/offline/offline-error";
 
 const LEASE_MS = 12 * 60 * 60 * 1000;
@@ -9,10 +14,10 @@ type Profile = {
   identity: UserIdentity;
   permissions: AuthPermissions;
   expiresAt: number;
+  revocationId?: string;
+  studio?: { ids: number[]; checkedAt: number; expiresAt: number };
 };
-type ProfileRecord =
-  | (Profile & { revocationId?: string })
-  | { environment: string; revocationId: string };
+type ProfileRecord = Profile | { environment: string; revocationId: string };
 type Metadata = { key: string; value: unknown };
 interface SessionDb extends DBSchema {
   profiles: { key: string; value: ProfileRecord };
@@ -69,14 +74,17 @@ async function updateProfile(
 export async function clearSessionCache(
   environment: string,
   expectedRevision?: string | null,
+  expectedScope?: string,
 ) {
   if (typeof indexedDB === "undefined") return;
   const update = (marker?: ProfileRecord) =>
     updateProfile(environment, (current) => {
       // A rejected check can revoke only the state it originally read.
       if (
-        expectedRevision !== undefined &&
-        (current?.revocationId ?? null) !== expectedRevision
+        (expectedRevision !== undefined &&
+          (current?.revocationId ?? null) !== expectedRevision) ||
+        (expectedScope !== undefined &&
+          verificationScope(current ?? null) !== expectedScope)
       )
         return current;
       return marker;
@@ -102,6 +110,52 @@ async function readProfileRecord(environment: string) {
   }
 }
 
+function sameOwner(
+  record: ProfileRecord | undefined,
+  profile: Profile,
+): record is Profile {
+  return Boolean(
+    record &&
+    "identity" in record &&
+    record.revocationId === profile.revocationId &&
+    record.identity.id === profile.identity.id &&
+    JSON.stringify(record.permissions) === JSON.stringify(profile.permissions),
+  );
+}
+
+function adminTenants(permissions: AuthPermissions) {
+  return new Set(
+    permissions.memberships
+      .filter(
+        (member) =>
+          member.role === "tenant_admin" || member.role === "agency_admin",
+      )
+      .map((member) => member.tenantId ?? member.agencyId),
+  );
+}
+
+export async function offlineStudioLease(
+  environment: string,
+  tenantId: number,
+) {
+  const record = await readProfileRecord(environment);
+  if (
+    !record ||
+    !("identity" in record) ||
+    !record.studio?.ids.includes(tenantId)
+  )
+    return;
+  const expiresAt = Math.min(record.expiresAt, record.studio.expiresAt);
+  const { permissions } = record;
+  if (
+    !(expiresAt > Date.now()) ||
+    !permissions.canReadDocuments ||
+    !adminTenants(permissions).has(tenantId)
+  )
+    return;
+  return { principalId: String(record.identity.id), permissions, expiresAt };
+}
+
 class StaleLeaseError extends Error {
   constructor() {
     super("The authenticated session changed during the offline lease check.");
@@ -125,6 +179,7 @@ function verificationScope(record: LeaseSnapshot["record"]) {
   return JSON.stringify([
     revisionOf(record),
     record && "identity" in record ? record.identity.id : null,
+    record && "identity" in record ? record.permissions : null,
   ]);
 }
 
@@ -140,7 +195,7 @@ function wasRevoked(
     previous !== undefined &&
     current !== undefined &&
     ((previous !== null && current === null) ||
-      revisionOf(previous) !== revisionOf(current))
+      verificationScope(previous) !== verificationScope(current))
   );
 }
 
@@ -209,8 +264,11 @@ export function createLocalSession(
   environment: string,
   verifyRemote: (scope?: string) => Promise<void> = () => remote.checkSession(),
   onVerified?: (permissions: AuthPermissions) => void,
-): AuthSession {
+): AuthSession & {
+  beginWorkspaceCheck: BeginWorkspaceCheck;
+} {
   let cached: Profile | undefined;
+  let verified: Profile | undefined;
   let generation = 0;
   const assertCurrent = (started: number) => {
     if (started !== generation) throw new StaleLeaseError();
@@ -248,18 +306,23 @@ export function createLocalSession(
     return cached;
   };
   let renewal: {
-    revision: string | null | undefined;
+    scope: string | undefined;
     promise: Promise<void>;
   } | null = null;
-  const invalidate = async (expectedRevision?: string | null) => {
+  const invalidate = async (expected?: LeaseSnapshot) => {
     generation++;
     cached = undefined;
+    verified = undefined;
     renewal = null;
-    await clearSessionCache(environment, expectedRevision);
+    await clearSessionCache(
+      environment,
+      revisionOf(expected?.record),
+      verificationScope(expected?.record),
+    );
   };
   const capture = async ({ started, record }: LeaseSnapshot) => {
     const [identity, permissions] = await Promise.all([
-      remote.getIdentity(),
+      remote.getIdentity({ waitForAvatar: false }),
       remote.getPermissions(),
     ]);
     assertCurrent(started);
@@ -268,12 +331,21 @@ export function createLocalSession(
       identity,
       permissions,
       expiresAt: Date.now() + LEASE_MS,
+      revocationId: record?.revocationId,
     };
     if (record !== undefined)
       try {
         await updateProfile(environment, (current) => {
-          if (wasRevoked(record, current ?? null)) throw new StaleLeaseError();
-          return { ...profile, revocationId: current?.revocationId };
+          // Two tabs may provision the same account together. A late
+          // response from a different owner or policy must not replace it.
+          if (
+            wasRevoked(record, current ?? null) &&
+            !sameOwner(current, profile)
+          )
+            throw new StaleLeaseError();
+          // Renewing the identity alone cannot extend the catalog proof.
+          if (sameOwner(current, profile)) profile.studio = current.studio;
+          return profile;
         });
       } catch (error) {
         if (error instanceof StaleLeaseError) throw error;
@@ -281,6 +353,7 @@ export function createLocalSession(
       }
     assertCurrent(started);
     cached = profile;
+    verified = profile;
     try {
       onVerified?.(permissions);
     } catch {
@@ -289,21 +362,25 @@ export function createLocalSession(
   };
   const renewLease = async (scope: LeaseSnapshot) => {
     assertCurrent(scope.started);
-    const revision = revisionOf(scope.record);
-    if (!renewal || renewal.revision !== revision) {
+    const key = verificationScope(scope.record);
+    if (!renewal || renewal.scope !== key) {
       const pending = (async () => {
-        await verifyRemote(verificationScope(scope.record));
+        await verifyRemote(key);
         assertCurrent(scope.started);
         await capture(scope);
       })().finally(() => {
         if (renewal?.promise === pending) renewal = null;
       });
-      renewal = { revision, promise: pending };
+      renewal = { scope: key, promise: pending };
     }
     await renewal.promise;
     assertCurrent(scope.started);
   };
   const ensureLease = async (scope: LeaseSnapshot) => {
+    // Permission and profile consumers can mount before checkAuth on a warm
+    // restart. Join the same scoped verification instead of racing it with
+    // a second identity request, even when a prior lease has time left.
+    if (renewal || remote.needsIdentityVerification) return renewLease(scope);
     try {
       read(scope);
     } catch {
@@ -320,22 +397,76 @@ export function createLocalSession(
       assertCurrent(scope.started);
       return result;
     } catch (error) {
-      if (scope.started !== generation || error instanceof StaleLeaseError)
+      if (
+        scope.started !== generation ||
+        error instanceof StaleLeaseError ||
+        error instanceof StaleIdentityError
+      )
         throw error;
+      const record = await readProfileRecord(environment);
+      assertCurrent(scope.started);
+      if (wasRevoked(scope.record, record)) throw new StaleLeaseError();
       if (!isOfflineError(error)) {
-        await invalidate(revisionOf(scope.record));
+        await invalidate(scope);
         throw error;
       }
-      const record = await readProfileRecord(environment);
-      if (wasRevoked(scope.record, record)) throw new StaleLeaseError();
       return pick(read({ started: scope.started, record }));
     }
   };
   return {
+    beginWorkspaceCheck: () => {
+      const owner = cached;
+      if (!owner || !owner.permissions.canReadDocuments) return;
+      const eligible = adminTenants(owner.permissions);
+      if (!eligible.size) return;
+      const started = generation;
+      const checkedAt = Date.now();
+      const verifiedUntil =
+        verified && sameOwner(owner, verified)
+          ? Math.min(verified.expiresAt, owner.expiresAt)
+          : 0;
+      return async (ids) => {
+        const allowed = ids.filter((id) => eligible.has(id));
+        // Compare again inside the write transaction. A late result cannot
+        // reinstate a logged-out owner or supersede a newer denial in another tab.
+        const applies = (
+          current: ProfileRecord | undefined,
+        ): current is Profile =>
+          generation === started &&
+          sameOwner(current, owner) &&
+          (!current.studio || current.studio.checkedAt <= checkedAt);
+        await updateProfile(environment, (current) => {
+          if (!applies(current)) return current;
+          const existing = current.studio;
+          const grant =
+            verifiedUntil > checkedAt &&
+            (!existing || existing.checkedAt < checkedAt);
+          return {
+            ...current,
+            studio: {
+              checkedAt,
+              ids: grant
+                ? allowed
+                : allowed.filter((id) => existing?.ids.includes(id)),
+              expiresAt: grant ? verifiedUntil : (existing?.expiresAt ?? 0),
+            },
+          };
+        }).catch(async () => {
+          // A failed cache update must not leave an older grant usable.
+          await updateProfile(environment, (current) =>
+            applies(current) ? { ...current, studio: undefined } : current,
+          ).catch(() => undefined);
+        });
+      };
+    },
     login: (destination) => remote.login(destination),
-    checkOfflineLease: async (principalId) => {
-      const scope = await snapshot();
-      if (String(read(scope).identity.id) !== principalId)
+    checkOfflineLease: async (principalId, permissions) => {
+      const profile = read(await snapshot());
+      if (
+        String(profile.identity.id) !== principalId ||
+        (permissions &&
+          JSON.stringify(profile.permissions) !== JSON.stringify(permissions))
+      )
         throw new Error("La sesión cambió.");
     },
     getAuthorizeUrl: () => remote.getAuthorizeUrl(),
@@ -355,11 +486,11 @@ export function createLocalSession(
         () => undefined,
       );
     },
-    getIdentity: () =>
+    getIdentity: (options) =>
       fallback(
         async (scope) => {
           await ensureLease(scope);
-          return remote.getIdentity();
+          return remote.getIdentity(options);
         },
         (p) => p.identity,
       ),

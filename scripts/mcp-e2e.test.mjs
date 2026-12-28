@@ -212,6 +212,23 @@ test("materialized Compose discards shared names and tolerates omitted profiles"
   );
 });
 
+test("gives disposable cold starts time without changing the readiness probe or deployment", () => {
+  const healthcheck = {
+    test: ["CMD", "node", "check-health.mjs"],
+    start_period: "30s",
+    interval: "15s",
+    timeout: "5s",
+    retries: 5,
+  };
+  const base = { services: { savia: { healthcheck } } };
+  const isolated = isolateCompose(base, "savia-mcp-e2e-abc", 18080, 18333);
+  assert.deepEqual(isolated.services.savia.healthcheck, {
+    ...healthcheck,
+    start_period: "5m",
+  });
+  assert.equal(base.services.savia.healthcheck.start_period, "30s");
+});
+
 test("keeps the PostgreSQL fixture internal and disposable", () => {
   const base = {
     services: {

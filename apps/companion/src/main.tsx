@@ -1,13 +1,15 @@
 import React, {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
-  useId,
   useState,
   type FormEvent,
   type MouseEvent,
 } from "react";
-import { createPortal } from "react-dom";
+import mark from "../../../assets/brand/savia-mark.svg";
+import { HelpTooltip } from "./help-tooltip";
 import { createRoot } from "react-dom/client";
 import { isTauri } from "@tauri-apps/api/core";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -41,7 +43,11 @@ import { MeetingPreview } from "./meeting-preview";
 import { loadCredential, saveCredential } from "./credentials";
 import type { RunnerWorkspace } from "./runner-api";
 import { RunnerPanel } from "./runner";
+import { defaultModels } from "./runner-models";
 import "./styles.css";
+import "./runner.css";
+
+const ChatPanel = lazy(() => import("./chat/panel"));
 
 const empty: CaptureStatus = {
   state: "idle",
@@ -74,77 +80,6 @@ function recordingReviewHref(value: string): string | null {
   }
 }
 
-function HelpTooltip({ label, children }: { label: string; children: string }) {
-  const id = useId();
-  const anchor = useRef<HTMLButtonElement>(null);
-  const [position, setPosition] = useState<{
-    left: number;
-    top: number;
-    above: boolean;
-  } | null>(null);
-  const show = () => {
-    const rect = anchor.current?.getBoundingClientRect();
-    if (!rect) return;
-    const width = Math.min(270, window.innerWidth - 32);
-    const above = window.innerHeight - rect.bottom < 120;
-    setPosition({
-      left: Math.max(16, Math.min(rect.left, window.innerWidth - width - 16)),
-      top: above ? rect.top - 7 : rect.bottom + 7,
-      above,
-    });
-  };
-  useEffect(() => {
-    if (!position) return;
-    const close = () => setPosition(null);
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("keydown", key);
-    };
-  }, [position]);
-  return (
-    <span
-      className="help-tooltip"
-      onMouseEnter={show}
-      onMouseLeave={() => setPosition(null)}
-    >
-      <button
-        ref={anchor}
-        type="button"
-        aria-label={label}
-        aria-describedby={position ? id : undefined}
-        onFocus={show}
-        onBlur={() => setPosition(null)}
-        onClick={show}
-      >
-        <span aria-hidden="true">?</span>
-      </button>
-      {position &&
-        createPortal(
-          <span
-            id={id}
-            className="help-tooltip__content"
-            role="tooltip"
-            style={{
-              left: position.left,
-              top: position.top,
-              transform: position.above ? "translateY(-100%)" : undefined,
-            }}
-          >
-            {children}
-          </span>,
-          document.body,
-        )}
-    </span>
-  );
-}
-
 function App() {
   const [status, setStatus] = useState(empty);
   const [meetings, setMeetings] = useState<LocalMeeting[]>([]);
@@ -161,9 +96,13 @@ function App() {
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspace, setWorkspace] = useState<RunnerWorkspace | null>(null);
-  const [requestedView, setActiveView] = useState<"recording" | "runner">(
-    "recording",
-  );
+  const [agentWorking, setAgentWorking] = useState(false);
+  const [models, setModels] = useState(defaultModels);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatWorking, setChatWorking] = useState(false);
+  const [requestedView, setActiveView] = useState<
+    "recording" | "chat" | "runner"
+  >("recording");
   const [consent, setConsent] = useState(false);
   const [permissionLoaded, setPermissionLoaded] = useState(false);
   const [permissionOpen, setPermissionOpen] = useState(false);
@@ -184,6 +123,19 @@ function App() {
   useEffect(() => {
     document.documentElement.lang = locale === "pt" ? "pt-BR" : locale;
   }, [locale]);
+  // Let the chat composer receive native files without navigating the
+  // privileged WebView when a drop lands elsewhere in the window.
+  useEffect(() => {
+    const preventFileNavigation = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", preventFileNavigation);
+    window.addEventListener("drop", preventFileNavigation);
+    return () => {
+      window.removeEventListener("dragover", preventFileNavigation);
+      window.removeEventListener("drop", preventFileNavigation);
+    };
+  }, []);
   const inFlight = useRef(false);
   const mounted = useRef(true);
 
@@ -308,7 +260,7 @@ function App() {
         sources: { microphone: true, system: true },
       });
       setStatus(next);
-
+      setSettingsOpen(false);
       setConfirmRemoveId(null);
       sessionNameDirty.current = false;
       setSessionName(name);
@@ -720,9 +672,11 @@ function App() {
       (connected && workspace.origin !== currentApiOrigin) ||
       workspace.sections.includes("companion-recordings"));
   const showRecording = recordingEnabled || isRecording || isPaused;
-  const activeView = showRecording ? requestedView : "runner";
+  const activeView =
+    requestedView === "recording" && !showRecording ? "runner" : requestedView;
   useEffect(() => {
-    if (!showRecording) setActiveView("runner");
+    if (!showRecording)
+      setActiveView((view) => (view === "recording" ? "runner" : view));
   }, [showRecording]);
   useEffect(() => {
     if (!connected || !currentApiOrigin || !token) return;
@@ -812,12 +766,114 @@ function App() {
       setPermissionOpen(true);
     });
 
-  return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div className="brand-mark" aria-hidden="true">
-          S
+  const capturing = isRecording || isPaused;
+  const permissionNotice = activeView === "recording" &&
+    permissionLoaded &&
+    permissionOpen && (
+      <section
+        className="permission-disclaimer"
+        aria-labelledby="permission-title"
+      >
+        <h2 id="permission-title">{t("Recording and upload permission")}</h2>
+        <p>{t("Permission disclaimer body")}</p>
+        <div className="permission-actions">
+          <button
+            className="permission-accept"
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => void acceptPermission()}
+          >
+            {t("Accept and remember")}
+          </button>
+          <button
+            className="text-button"
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => setPermissionOpen(false)}
+          >
+            {t("Not now")}
+          </button>
         </div>
+      </section>
+    );
+  const captureDock = (
+    <footer className="capture-dock" hidden={activeView !== "recording"}>
+      <div className="dock-actions">
+        {(isRecording || isPaused) && (
+          <button
+            className="primary-action"
+            type="button"
+            disabled={actionDisabled}
+            onClick={primaryAction}
+          >
+            {busy ? (
+              <span className="button-spinner" aria-hidden="true" />
+            ) : (
+              <ActionIcon kind={isRecording ? "stop" : "play"} />
+            )}
+            {busy ? t(busy.key, busy.vars) : actionLabel}
+          </button>
+        )}
+        {isRecording && (
+          <button
+            className="discard-action"
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={pause}
+          >
+            {t("Pause")}
+          </button>
+        )}
+        {isPaused && (
+          <button
+            className="discard-action"
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={stop}
+          >
+            {t("Finish")}
+          </button>
+        )}
+      </div>
+      {ready && !complete && !capabilities?.storageAvailable && (
+        <HelpTooltip label={t("More information")}>
+          {t("Storage unavailable guidance")}
+        </HelpTooltip>
+      )}
+      {connected &&
+        capabilities?.storageAvailable &&
+        !canUploadRecording(capabilities) && (
+          <HelpTooltip label={t("More information")}>
+            {t("Upload permission guidance")}
+          </HelpTooltip>
+        )}
+      {ready && !complete && canUploadRecording(capabilities) && !consent && (
+        <HelpTooltip label={t("More information")}>
+          {t("Consent guidance")}
+        </HelpTooltip>
+      )}
+      {connected && reviewHref && complete && (
+        <a
+          className="saved-link"
+          href={reviewHref}
+          target="_blank"
+          rel="noreferrer"
+          onClick={openSavia}
+        >
+          {t("Review recording in Savia")} <span aria-hidden="true">↗</span>
+        </a>
+      )}
+      <p className="privacy-line">{t("Audio stays on device")}</p>
+      <p className="attribution-line">{t("Attribution")}</p>
+    </footer>
+  );
+
+  return (
+    <div
+      className={activeView === "chat" ? "app-shell chat-open" : "app-shell"}
+    >
+      <header className="app-header">
+        <img className="brand-mark" src={mark} alt="" width="34" height="34" />
         <div className="brand-copy">
           <h1>Savia Companion</h1>
           {activeView === "recording" && (
@@ -829,7 +885,18 @@ function App() {
             </span>
           )}
         </div>
-        {(activeView === "recording" || !showRecording) && (
+        {activeView === "chat" || (activeView === "runner" && showRecording) ? (
+          <select
+            className="runner-language"
+            aria-label={t("Language")}
+            value={locale}
+            onChange={(event) => changeLocale(event.target.value as Locale)}
+          >
+            <option value="es">Español</option>
+            <option value="en">English</option>
+            <option value="pt">Português</option>
+          </select>
+        ) : (
           <div className="header-actions">
             {connected && reviewHref && (
               <a
@@ -872,216 +939,234 @@ function App() {
             aria-current={activeView === "recording" ? "page" : undefined}
             onClick={() => setActiveView("recording")}
           >
+            <ActionIcon kind="microphone" />
             {t("Recording tab")}
+            {isRecording && (
+              <span
+                className="tab-signal is-recording"
+                role="img"
+                aria-label={t("Recording")}
+              />
+            )}
           </button>
         )}
+        <button
+          type="button"
+          className={activeView === "chat" ? "chat-tab is-active" : "chat-tab"}
+          aria-current={activeView === "chat" ? "page" : undefined}
+          onClick={() => {
+            setChatOpen(true);
+            setActiveView("chat");
+          }}
+        >
+          <ActionIcon kind="chat" />
+          {t("chatTab")}
+          {chatWorking && (
+            <span
+              className="tab-signal"
+              role="img"
+              aria-label={t("chatStreaming")}
+            />
+          )}
+        </button>
         <button
           type="button"
           className={activeView === "runner" ? "is-active" : ""}
           aria-current={activeView === "runner" ? "page" : undefined}
           onClick={() => setActiveView("runner")}
         >
+          <ActionIcon kind="agent" />
           {t("Runner")}
+          {agentWorking && (
+            <span
+              className="tab-signal"
+              role="img"
+              aria-label={t("Runner activity live")}
+            />
+          )}
         </button>
       </nav>
 
-      {activeView === "recording" && permissionLoaded && permissionOpen && (
-        <section
-          className="permission-disclaimer"
-          aria-labelledby="permission-title"
-        >
-          <h2 id="permission-title">{t("Recording and upload permission")}</h2>
-          <p>{t("Permission disclaimer body")}</p>
-          <div className="permission-actions">
-            <button
-              className="permission-accept"
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={() => void acceptPermission()}
-            >
-              {t("Accept and remember")}
-            </button>
-            <button
-              className="text-button"
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={() => setPermissionOpen(false)}
-            >
-              {t("Not now")}
-            </button>
-          </div>
-        </section>
-      )}
+      {!capturing && permissionNotice}
 
-      {(activeView === "recording" || !showRecording) && settingsOpen && (
-        <section
-          className="settings-panel"
-          id="connection-settings"
-          aria-label={t("Connection settings")}
-        >
-          <div className="settings-heading">
-            <div>
-              <h2>{t("Connect to Savia")}</h2>
-              <HelpTooltip label={t("More information")}>
-                {t("Credentials stay in memory for this session.")}
-              </HelpTooltip>
-            </div>
-            <button
-              className="text-button"
-              type="button"
-              onClick={() => setSettingsOpen(false)}
-              aria-label={t("Close settings")}
-            >
-              <ActionIcon kind="close" />
-            </button>
-          </div>
-          <form onSubmit={connect}>
-            <fieldset className="settings-fields" disabled={Boolean(busy)}>
-              <label>
-                {t("Language")}
-                <select
-                  value={locale}
-                  onChange={(event) =>
-                    changeLocale(event.target.value as Locale)
-                  }
-                >
-                  <option value="es">Español</option>
-                  <option value="en">English</option>
-                  <option value="pt">Português</option>
-                </select>
-              </label>
-              <label>
-                {t("API address")}
-                <input
-                  type="url"
-                  value={apiOrigin}
-                  onChange={(event) =>
-                    changeConnection(() => setApiOrigin(event.target.value))
-                  }
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoComplete="url"
-                />
-              </label>
-              <label>
-                {t("Savia API key or access token")}
-                <input
-                  type="password"
-                  value={token}
-                  onChange={(event) =>
-                    changeConnection(() => setToken(event.target.value))
-                  }
-                  autoComplete="off"
-                  placeholder={t("Paste your Savia credential")}
-                />
-              </label>
-              <div className="settings-field">
-                <div className="label-with-help">
-                  <label htmlFor="savia-app-origin">
-                    {t("Savia app address")}
-                  </label>
-                  <HelpTooltip label={t("Savia app address")}>
-                    {t("Opens the private recording review page.")}
-                  </HelpTooltip>
-                </div>
-                <input
-                  id="savia-app-origin"
-                  type="url"
-                  value={appOrigin}
-                  onChange={(event) => setAppOrigin(event.target.value)}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoComplete="url"
-                />
-              </div>
-              {isTauri() && (
-                <>
-                  <div className="remember-row">
-                    <label className="remember-option">
-                      <input
-                        type="checkbox"
-                        checked={remember}
-                        disabled={Boolean(busy)}
-                        onChange={(event) => setRemember(event.target.checked)}
-                      />
-                      <span>{t("Remember on this device")}</span>
-                    </label>
-                    <HelpTooltip label={t("More information")}>
-                      {t("Stored in the system keychain.")}
-                    </HelpTooltip>
-                  </div>
-                  {hasStored && (
-                    <button
-                      type="button"
-                      className="text-button"
-                      disabled={Boolean(busy)}
-                      onClick={() => void forget()}
-                    >
-                      {t("Forget saved credential")}
-                    </button>
-                  )}
-                </>
-              )}
-              <button
-                className="connect-button"
-                type="submit"
-                disabled={Boolean(busy) || !token.trim()}
-              >
-                {capabilities ? t("Reconnect") : t("Connect")}
-              </button>
-            </fieldset>
-          </form>
-          <button
-            className="text-button permission-review"
-            type="button"
-            disabled={Boolean(busy) || !permissionLoaded}
-            onClick={() => void reviewPermission()}
+      {(activeView === "recording" ||
+        (activeView === "runner" && !showRecording)) &&
+        settingsOpen && (
+          <section
+            className="settings-panel"
+            id="connection-settings"
+            aria-label={t("Connection settings")}
           >
-            {t("Review permission notice")}
-          </button>
-          {isTauri() && (
-            <div className="diagnostics-actions">
-              <div className="label-with-help">
-                <button
-                  type="button"
-                  className="text-button"
-                  disabled={exportingDiagnostics}
-                  onClick={() => void exportDiagnostics()}
-                >
-                  {t(
-                    exportingDiagnostics
-                      ? "Exporting diagnostics…"
-                      : "Export diagnostic log",
-                  )}
-                </button>
+            <div className="settings-heading">
+              <div>
+                <h2>{t("Connect to Savia")}</h2>
                 <HelpTooltip label={t("More information")}>
-                  {t(
-                    "Export a diagnostic log to Downloads to share with support. It excludes credentials, server addresses, job data, recordings, transcripts and error text.",
-                  )}
+                  {t("Credentials stay in memory for this session.")}
                 </HelpTooltip>
               </div>
-              {diagnosticsFile && (
-                <p className="field-hint" role="status">
-                  {t("Saved in Downloads: {filename}", {
-                    filename: diagnosticsFile,
-                  })}
-                </p>
-              )}
-              {diagnosticsExportFailed && (
-                <p className="notice is-error" role="alert">
-                  {t("Unable to export diagnostics. Try again.")}
-                </p>
-              )}
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                aria-label={t("Close settings")}
+              >
+                <ActionIcon kind="close" />
+              </button>
             </div>
-          )}
-        </section>
-      )}
+            <form onSubmit={connect}>
+              <fieldset className="settings-fields" disabled={Boolean(busy)}>
+                <label>
+                  {t("Language")}
+                  <select
+                    value={locale}
+                    onChange={(event) =>
+                      changeLocale(event.target.value as Locale)
+                    }
+                  >
+                    <option value="es">Español</option>
+                    <option value="en">English</option>
+                    <option value="pt">Português</option>
+                  </select>
+                </label>
+                <label>
+                  {t("API address")}
+                  <input
+                    type="url"
+                    value={apiOrigin}
+                    onChange={(event) =>
+                      changeConnection(() => setApiOrigin(event.target.value))
+                    }
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoComplete="url"
+                  />
+                </label>
+                <label>
+                  {t("Savia API key or access token")}
+                  <input
+                    type="password"
+                    value={token}
+                    onChange={(event) =>
+                      changeConnection(() => setToken(event.target.value))
+                    }
+                    autoComplete="off"
+                    placeholder={t("Paste your Savia credential")}
+                  />
+                </label>
+                <div className="settings-field">
+                  <div className="label-with-help">
+                    <label htmlFor="savia-app-origin">
+                      {t("Savia app address")}
+                    </label>
+                    <HelpTooltip label={t("Savia app address")}>
+                      {t("Opens the private recording review page.")}
+                    </HelpTooltip>
+                  </div>
+                  <input
+                    id="savia-app-origin"
+                    type="url"
+                    value={appOrigin}
+                    onChange={(event) => setAppOrigin(event.target.value)}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoComplete="url"
+                  />
+                </div>
+                {isTauri() && (
+                  <>
+                    <div className="remember-row">
+                      <label className="remember-option">
+                        <input
+                          type="checkbox"
+                          checked={remember}
+                          disabled={Boolean(busy)}
+                          onChange={(event) =>
+                            setRemember(event.target.checked)
+                          }
+                        />
+                        <span>{t("Remember on this device")}</span>
+                      </label>
+                      <HelpTooltip label={t("More information")}>
+                        {t("Stored in the system keychain.")}
+                      </HelpTooltip>
+                    </div>
+                    {hasStored && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={Boolean(busy)}
+                        onClick={() => void forget()}
+                      >
+                        {t("Forget saved credential")}
+                      </button>
+                    )}
+                  </>
+                )}
+                <button
+                  className="connect-button"
+                  type="submit"
+                  disabled={Boolean(busy) || !token.trim()}
+                >
+                  {capabilities ? t("Reconnect") : t("Connect")}
+                </button>
+              </fieldset>
+            </form>
+            <button
+              className="text-button permission-review"
+              type="button"
+              disabled={Boolean(busy) || !permissionLoaded}
+              onClick={() => void reviewPermission()}
+            >
+              {t("Review permission notice")}
+            </button>
+            {isTauri() && (
+              <div className="diagnostics-actions">
+                <div className="label-with-help">
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={exportingDiagnostics}
+                    onClick={() => void exportDiagnostics()}
+                  >
+                    {t(
+                      exportingDiagnostics
+                        ? "Exporting diagnostics…"
+                        : "Export diagnostic log",
+                    )}
+                  </button>
+                  <HelpTooltip label={t("More information")}>
+                    {t(
+                      "Export a diagnostic log to Downloads to share with support. It excludes credentials, server addresses, job data, recordings, transcripts and error text.",
+                    )}
+                  </HelpTooltip>
+                </div>
+                {diagnosticsFile && (
+                  <p className="field-hint" role="status">
+                    {t("Saved in Downloads: {filename}", {
+                      filename: diagnosticsFile,
+                    })}
+                  </p>
+                )}
+                {diagnosticsExportFailed && (
+                  <p className="notice is-error" role="alert">
+                    {t("Unable to export diagnostics. Try again.")}
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+        )}
 
-      <main hidden={activeView !== "recording"}>
+      <main className="recording-main" hidden={activeView !== "recording"}>
         <section
           className={`recording-stage${isRecording ? " is-recording" : ""}${isPaused ? " is-paused" : ""}`}
           aria-label={t("Recording status")}
         >
+          {!isRecording && !isPaused && !ready && (
+            <div className="recording-idle" aria-hidden="true">
+              <ActionIcon kind="microphone" />
+            </div>
+          )}
           <div className="stage-status" role="status" aria-live="polite">
             <span className="status-light" aria-hidden="true" />
             <span>
@@ -1098,6 +1183,23 @@ function App() {
                       : t("Ready to record")}
             </span>
           </div>
+          {!isRecording && !isPaused && !ready && (
+            <button
+              className="new-meeting-button record-start"
+              type="button"
+              disabled={
+                !isTauri() || Boolean(busy) || Boolean(editingMeetingId)
+              }
+              onClick={() => void start()}
+            >
+              <ActionIcon kind="plus" />
+              {t(
+                busy?.key === "Starting recording"
+                  ? "Starting recording"
+                  : "New meeting",
+              )}
+            </button>
+          )}
           {(isRecording || isPaused) && (
             <>
               <p
@@ -1218,15 +1320,15 @@ function App() {
             </p>
           )}
           {!isTauri() && !notice && (
-            <div className="stage-help preview-hint">
-              <HelpTooltip label={t("More information")}>
-                {t("Recording is available in the desktop app.")}
-              </HelpTooltip>
-            </div>
+            <p className="stage-hint">
+              {t("Recording is available in the desktop app.")}
+            </p>
           )}
         </section>
       </main>
 
+      {capturing && captureDock}
+      {capturing && permissionNotice}
       <section
         className="meeting-library"
         aria-label={t("Local meetings")}
@@ -1239,9 +1341,9 @@ function App() {
               {t("Local meetings help")}
             </HelpTooltip>
           </div>
-          {!isRecording && !isPaused && (
+          {!isRecording && !isPaused && ready && (
             <button
-              className="new-meeting-button icon-button"
+              className="new-meeting-button record-another"
               type="button"
               title={t("New meeting")}
               aria-label={t("New meeting")}
@@ -1251,6 +1353,7 @@ function App() {
               onClick={() => void start()}
             >
               <ActionIcon kind="plus" />
+              {t("New meeting")}
             </button>
           )}
         </div>
@@ -1482,82 +1585,31 @@ function App() {
         )}
       </section>
 
-      <footer className="capture-dock" hidden={activeView !== "recording"}>
-        <div className="dock-actions">
-          {(isRecording || isPaused) && (
-            <button
-              className="primary-action"
-              type="button"
-              disabled={actionDisabled}
-              onClick={primaryAction}
-            >
-              {busy ? (
-                <span className="button-spinner" aria-hidden="true" />
-              ) : (
-                <span className="action-glyph" aria-hidden="true">
-                  {isRecording ? "■" : "●"}
-                </span>
-              )}
-              {busy ? t(busy.key, busy.vars) : actionLabel}
-            </button>
-          )}
-          {isRecording && (
-            <button
-              className="discard-action"
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={pause}
-            >
-              {t("Pause")}
-            </button>
-          )}
-          {isPaused && (
-            <button
-              className="discard-action"
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={stop}
-            >
-              {t("Finish")}
-            </button>
-          )}
-        </div>
-        {ready && !complete && !capabilities?.storageAvailable && (
-          <HelpTooltip label={t("More information")}>
-            {t("Storage unavailable guidance")}
-          </HelpTooltip>
-        )}
-        {connected &&
-          capabilities?.storageAvailable &&
-          !canUploadRecording(capabilities) && (
-            <HelpTooltip label={t("More information")}>
-              {t("Upload permission guidance")}
-            </HelpTooltip>
-          )}
-        {ready && !complete && canUploadRecording(capabilities) && !consent && (
-          <HelpTooltip label={t("More information")}>
-            {t("Consent guidance")}
-          </HelpTooltip>
-        )}
-        {connected && reviewHref && complete && (
-          <a
-            className="saved-link"
-            href={reviewHref}
-            target="_blank"
-            rel="noreferrer"
-            onClick={openSavia}
-          >
-            {t("Review recording in Savia")} <span aria-hidden="true">↗</span>
-          </a>
-        )}
-        <p className="privacy-line">{t("Audio stays on device")}</p>
-        <p className="attribution-line">{t("Attribution")}</p>
-      </footer>
+      {!capturing && captureDock}
+      {chatOpen && (
+        <Suspense
+          fallback={
+            activeView === "chat" && (
+              <p role="status">{t("chatHistoryLoading")}</p>
+            )
+          }
+        >
+          <ChatPanel
+            locale={locale}
+            hidden={activeView !== "chat"}
+            models={models}
+            onWorking={setChatWorking}
+          />
+        </Suspense>
+      )}
       <RunnerPanel
         locale={locale}
+        models={models}
+        setModels={setModels}
         hidden={activeView !== "runner"}
         workspace={workspace}
         onWorkspace={setWorkspace}
+        onWorking={setAgentWorking}
       />
     </div>
   );

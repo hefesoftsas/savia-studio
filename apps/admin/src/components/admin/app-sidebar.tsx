@@ -53,7 +53,6 @@ import {
 import { LinkBase, useNotify, useTranslate } from "ra-core";
 import { useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { TruncatedWithTooltip } from "@/components/ui/truncated-with-tooltip";
 import {
   Collapsible,
@@ -89,8 +88,10 @@ import { SidebarFlowsSkeleton } from "@/components/admin/page-skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { isReadAccessDenied } from "@/queries/read-state";
+import { useOnlineStatus } from "@/offline/use-online-status";
 import { useAppServices } from "@/features/assistant/assistant-context";
-import { useSaviaRequestWorkspace } from "@/features/savia-request/savia-request-provider";
+import { WebMcpBridge } from "@/features/webmcp/bridge";
+import { SaviaRequestWorkspaceContext } from "@/features/savia-request/savia-request-context";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import {
   platformConsoleHome,
@@ -391,6 +392,7 @@ function normalizeNavigationText(value: string) {
  * Account and appearance controls intentionally remain outside the reorderable area.
  */
 export function AppSidebar() {
+  const online = useOnlineStatus();
   const notify = useNotify();
   const t = useMessages(adminShellMessages);
   const translate = useTranslate();
@@ -403,7 +405,8 @@ export function AppSidebar() {
   const preferences = services.userPreferences;
   const { openMobile, setOpenMobile, state } = useSidebar();
   const viewport = useWorkspaceViewport();
-  const { active: saviaRequestActive } = useSaviaRequestWorkspace();
+  const saviaRequestActive =
+    useContext(SaviaRequestWorkspaceContext)?.active ?? false;
   const {
     isLoading,
     layout: defaultLayout,
@@ -606,7 +609,8 @@ export function AppSidebar() {
   const readRevision = useRef(0);
   const saveInFlight = useRef<typeof savingOperation>(undefined);
   const canPersistLayout =
-    !preferences || Boolean(confirmedLayout && !preferencesReadFailed);
+    !preferences ||
+    (online && Boolean(confirmedLayout && !preferencesReadFailed));
   const openingOrganizer =
     organizing && canPersistLayout && dragTools === undefined;
   const organizationMode = organizing && canPersistLayout && !openingOrganizer;
@@ -798,12 +802,12 @@ export function AppSidebar() {
   }, [preferences]);
 
   useEffect(() => {
-    if (!preferences) setReadingPreferences(false);
+    if (!preferences || !online) setReadingPreferences(false);
     else if (!isLoading) void reloadPreferences();
     return () => {
       readRevision.current += 1;
     };
-  }, [isLoading, preferences, reloadPreferences]);
+  }, [isLoading, preferences, reloadPreferences, online]);
 
   useEffect(() => {
     setOrganizationMode(false);
@@ -814,7 +818,7 @@ export function AppSidebar() {
 
   useRealtimeRefresh({
     topics: ["account"],
-    enabled: !isLoading && Boolean(preferences),
+    enabled: online && !isLoading && Boolean(preferences),
     blocked: saving || organizationMode,
     refresh: reloadPreferences,
   });
@@ -826,7 +830,10 @@ export function AppSidebar() {
   // fija en lugar del layout fallback: así el paso a fallback→guardado no
   // reordena ítems visibles (CLS 0.07 en el trace) sino esqueleto→final.
   const preferencesLoading =
-    Boolean(preferences) && !confirmedLayout && !preferencesReadFailed;
+    online &&
+    Boolean(preferences) &&
+    !confirmedLayout &&
+    !preferencesReadFailed;
 
   const persistLayout = async (nextLayout: SidebarNavigationLayout) => {
     if (
@@ -1281,14 +1288,14 @@ export function AppSidebar() {
               </Button>
             </div>
           ) : null}
-          {preferencesReadFailed ? (
+          {online && preferencesReadFailed ? (
             <ReadRefreshStatus
               refreshing={readingPreferences}
               error={translate("savia.sidebar.loadOrderError")}
               onRetry={() => void reloadPreferences()}
             />
           ) : null}
-          {studioLoadFailure ? (
+          {online && studioLoadFailure ? (
             <ReadRefreshStatus
               refreshing={studioLoadFailure.retrying}
               error={translate(
@@ -1512,8 +1519,23 @@ export function AppSidebar() {
       </SidebarFooter>
     </Sidebar>
   );
+  const webMcpBridge = !isLoading && !preferencesLoading && (
+    <WebMcpBridge
+      tenant={currentTenant}
+      studioTenantId={tenantId}
+      canUseStudio={hasStudioPermission}
+      items={itemsById}
+      hidden={displayedLayout.hiddenItems}
+    />
+  );
 
-  if (viewport !== "tablet" || platformConsole) return sidebar;
+  if (viewport !== "tablet" || platformConsole)
+    return (
+      <>
+        {sidebar}
+        {webMcpBridge}
+      </>
+    );
 
   // The full drawer and the shortcuts share permissions, order and visibility.
   const shortcuts =
@@ -1531,6 +1553,7 @@ export function AppSidebar() {
     <>
       <TabletNavigation items={shortcuts} />
       {sidebar}
+      {webMcpBridge}
     </>
   );
 }
@@ -1859,6 +1882,12 @@ function SortableNavigationItem({
 }) {
   const translate = useTranslate();
   const drag = useContext(DragContext);
+  const visibilityLabel = organizationMode
+    ? translate(
+        isHidden ? "savia.sidebar.showItem" : "savia.sidebar.hideItem",
+        { item: item.label },
+      )
+    : undefined;
   const sidebarSlot =
     !organizationMode && workspaceSidebarSlot(item.id, onNavigate);
   const showDropBefore =
@@ -1906,20 +1935,27 @@ function SortableNavigationItem({
             ) : null}
           </LinkBase>
           <div className="flex items-center">
-            <Switch
-              aria-label={translate(
-                isHidden ? "savia.sidebar.showItem" : "savia.sidebar.hideItem",
-                { item: item.label },
-              )}
-              checked={!isHidden}
-              className="mr-1 scale-75 origin-center shrink-0 cursor-pointer"
-              disabled={saving}
-              onCheckedChange={() => onToggleVisibility?.(item.id)}
-              title={translate(
-                isHidden ? "savia.sidebar.showItem" : "savia.sidebar.hideItem",
-                { item: item.label },
-              )}
-            />
+            {drag ? (
+              <drag.Switch
+                aria-label={visibilityLabel}
+                title={visibilityLabel}
+                checked={!isHidden}
+                className="mr-1 scale-75 origin-center shrink-0 cursor-pointer"
+                disabled={saving}
+                onCheckedChange={() => onToggleVisibility?.(item.id)}
+              />
+            ) : (
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={visibilityLabel}
+                title={visibilityLabel}
+                className="mr-1 size-5"
+                checked={!isHidden}
+                disabled={saving}
+                onChange={() => onToggleVisibility?.(item.id)}
+              />
+            )}
             <button
               aria-label={translate("savia.sidebar.moveUp", {
                 item: item.label,

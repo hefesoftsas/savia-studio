@@ -6,6 +6,7 @@ export const studioWorkspaceMessages = {
   Tableros: ["Tableros", "Dashboards", "Painéis"],
   Reportes: ["Reportes", "Reports", "Relatórios"],
   Automatizaciones: ["Automatizaciones", "Automations", "Automações"],
+  Importar: ["Importar", "Import", "Importar"],
   "Importar y exportar": [
     "Importar y exportar",
     "Import and export",
@@ -512,6 +513,11 @@ export const studioWorkspaceMessages = {
     "No se pudieron cargar los tenants.",
     "Could not load tenants.",
     "Não foi possível carregar os tenants.",
+  ],
+  "Conecta para verificar tu acceso al espacio de trabajo.": [
+    "Conecta para verificar tu acceso al espacio de trabajo.",
+    "Connect to verify your access to the workspace.",
+    "Conecte-se para verificar seu acesso ao espaço de trabalho.",
   ],
   "No se pudo preparar el tenant.": [
     "No se pudo preparar el tenant.",

@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -587,6 +591,74 @@ it("opens the inbox directly from the labeled phone link without a popup", async
   expect(link).toHaveAttribute("aria-current", "page");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(unreadCount).toHaveBeenCalledOnce();
+});
+
+it("keeps notification reads and writes quiet offline and resumes on reconnect", async () => {
+  const wasOnline = onlineManager.isOnline();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+  );
+  const unreadCount = vi.fn(async () => 1);
+  const inbox = vi.fn(async () => ({
+    items: [
+      {
+        id: "one",
+        title: "Cached notification",
+        body: "",
+        createdAt: 1,
+        readAt: null,
+        archivedAt: null,
+        source: { kind: "admin-message" },
+        actionState: "none" as const,
+      },
+    ],
+    nextCursor: "next",
+    cutoff: "",
+  }));
+  const readAll = vi.fn();
+  try {
+    setup({ unreadCount, inbox, readAll });
+    const bell = screen.getByRole("button", {
+      name: "savia.notificationInbox.title",
+    });
+    fireEvent.click(bell);
+    expect(
+      within(await screen.findByRole("dialog")).getByRole("status"),
+    ).toHaveTextContent("savia.notificationInbox.offline");
+    expect(
+      screen.queryByLabelText("savia.notificationInbox.loading"),
+    ).toBeNull();
+    expect(unreadCount).not.toHaveBeenCalled();
+    expect(inbox).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    await screen.findByText("Cached notification");
+    await screen.findByLabelText("savia.notificationInbox.title (1)");
+    expect(unreadCount).toHaveBeenCalledOnce();
+    expect(inbox).toHaveBeenCalledOnce();
+    online.mockReturnValue(false);
+    fireEvent(window, new Event("offline"));
+    expect(
+      await screen.findByText("savia.notificationInbox.offline"),
+    ).toBeVisible();
+    expect(screen.getByText("Cached notification")).toBeVisible();
+    expect(screen.queryByText("savia.notificationInbox.loadMore")).toBeNull();
+    const markAll = screen.getByRole("button", {
+      name: "savia.notificationInbox.markAllRead",
+    });
+    expect(markAll).toBeDisabled();
+    fireEvent.click(markAll);
+    expect(readAll).not.toHaveBeenCalled();
+    expect(unreadCount).toHaveBeenCalledOnce();
+    expect(inbox).toHaveBeenCalledOnce();
+  } finally {
+    cleanup();
+    online.mockRestore();
+    onlineManager.setOnline(wasOnline);
+  }
 });
 
 it("does not refetch the unread badge when logout rotates the mounted session", async () => {

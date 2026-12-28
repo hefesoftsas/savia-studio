@@ -22,7 +22,7 @@ import { useMessages } from "@/i18n/core";
 import { useDeferredMenu } from "@/components/admin/use-deferred-menu";
 import { pagesSidebarMessages } from "./pages-sidebar-messages";
 import { usePagesIndex } from "./use-pages-index";
-import { PagesClient, type PageSummary } from "./client";
+import type { PageSummary } from "./client";
 import "./pages.css";
 
 const loadPageCreateOptions = () =>
@@ -88,7 +88,7 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
   const [deleteTarget, setDeleteTarget] = useState<PageSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
-  const { pages, error, loading, refresh } = usePagesIndex(
+  const { client, pages, error, loading, refresh } = usePagesIndex(
     apiClient,
     open || active,
   );
@@ -136,10 +136,7 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
     try {
       const currentPage = pages.find((page) => page.id === deleteTarget.id);
       if (!currentPage) throw new Error("Page no longer available");
-      await new PagesClient(apiClient).remove(
-        currentPage.id,
-        currentPage.version,
-      );
+      await client.remove(currentPage.id, currentPage.version);
       if (activePageId.current === deleteTarget.id) navigate("/pages");
       setDeleteTarget(null);
     } catch {

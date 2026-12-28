@@ -664,9 +664,14 @@ application runners. Runner-time cost and elapsed time should be tracked separat
 ## Event-driven PWA activation
 
 The private bootstrap mounts the deployment observer before registering the
-service worker, including while the private application is loading. When a
-replacement controller takes over, a visible, online, safe view reloads once
-from its installed shell. The first worker claim does not reload the document.
+service worker, including while the private application is loading. A
+replacement controller can take over while its activation is still running.
+The observer waits for the current worker to reach `activated` before it
+offers the update or reloads a visible, online, safe view from its installed
+shell. Reloading earlier can leave WebKit reporting `activating` for the
+lifetime of the next document and delay subsequent recovery. A newer
+controller supersedes any pending activation or reload. The first worker
+claim does not reload the document.
 Version checks and pending reloads use Savia's shared connectivity check when
 the browser reports offline. The private view shares registration across
 remounts while it is pending. Closing the view releases its update listeners

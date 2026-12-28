@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isOfflineError } from "./offline-error";
+import { RequestTimeoutError } from "../api/request-timeout";
 
 describe("isOfflineError", () => {
   it("detects browser network failures", () => {
@@ -19,6 +20,15 @@ describe("isOfflineError", () => {
   });
 
   it("rejects real authorization and validation answers", () => {
+    for (const status of [400, 401, 403, 404, 429]) {
+      expect(
+        isOfflineError({
+          status,
+          code: "AUTHENTICATION_UNAVAILABLE",
+          message: "Failed to fetch",
+        }),
+      ).toBe(false);
+    }
     expect(
       isOfflineError({ code: "AUTHORIZATION_FORBIDDEN", status: 403 }),
     ).toBe(false);
@@ -34,5 +44,13 @@ describe("isOfflineError", () => {
     ).toBe(false);
     expect(isOfflineError(undefined)).toBe(false);
     expect(isOfflineError(null)).toBe(false);
+  });
+
+  it("treats a transport deadline as unavailable", () => {
+    expect(isOfflineError(new RequestTimeoutError())).toBe(true);
+    expect(isOfflineError({ status: 0, code: "REQUEST_TIMEOUT" })).toBe(true);
+    expect(isOfflineError({ status: 403, code: "REQUEST_TIMEOUT" })).toBe(
+      false,
+    );
   });
 });

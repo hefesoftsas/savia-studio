@@ -1,4 +1,9 @@
-import { useEffect, useRef, type FocusEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import { canPreloadRoutes } from "./route-preload";
 import { routeLoader } from "./route-pages";
 
@@ -10,8 +15,7 @@ function internalLink(target: EventTarget | null) {
 
 function prepare(link: HTMLAnchorElement | null) {
   if (!link || !link.isConnected || !canPreloadRoutes()) return;
-  const path = link.hash.slice(1).split("?", 1)[0];
-  void routeLoader(path)?.().catch(() => undefined);
+  void routeLoader(link.hash.slice(1))?.().catch(() => undefined);
 }
 
 export function useRouteIntent(disabled: boolean) {
@@ -51,7 +55,9 @@ export function useRouteIntent(disabled: boolean) {
       cancel();
       if (!disabled && event.button === 0) prepare(internalLink(event.target));
     },
-    onFocusCapture(event: FocusEvent) {
+    onKeyDownCapture(event: KeyboardEvent) {
+      // Tabbing through the sidebar should not download each workspace.
+      if (event.key !== "Enter" || event.repeat) return;
       cancel();
       if (!disabled) prepare(internalLink(event.target));
     },

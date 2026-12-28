@@ -9,6 +9,8 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { useWorkspaceRoute } from "@/features/tenants/workspace-route";
 import { ApiClientError } from "@/api/api-client";
 import { notifyStudioTenantsChanged } from "@/api/tenant-workspaces-client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -31,6 +33,66 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+
+it.each([
+  ["tenantId=102", "tenant:102"],
+  ["tenantId=103", ""],
+  ["tenantId=102&tenantId=101", ""],
+])(
+  "opens only the requested authorized role scope for %s",
+  async (search, expected) => {
+    accessClient.listRoles.mockResolvedValue({ roles: [], revision: 1 });
+    accessClient.getCatalog.mockResolvedValue([]);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const services = {
+      apiClient: {
+        get: vi.fn().mockResolvedValue({
+          data: [
+            { id: "one", tenantId: 101, label: "One" },
+            { id: "two", tenantId: 102, label: "Two" },
+          ],
+        }),
+      },
+      queryClient,
+    };
+    function Route() {
+      const workspace = useWorkspaceRoute();
+      return (
+        <>
+          <output>{useLocation().search}</output>
+          <RolePages
+            key={workspace?.requestedTenantId}
+            workspace={workspace}
+            services={services as never}
+          />
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={[`/roles?${search}&tab=members`]}>
+        <QueryClientProvider client={queryClient}>
+          <Route />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole("option", { name: "Two" });
+    await waitFor(() =>
+      expect(screen.getByLabelText("Workspace")).toHaveValue(expected),
+    );
+    expect(accessClient.listRoles.mock.calls).toEqual(
+      expected ? [[expected]] : [],
+    );
+    fireEvent.change(screen.getByLabelText("Workspace"), {
+      target: { value: "tenant:101" },
+    });
+    await waitFor(() =>
+      expect(accessClient.listRoles).toHaveBeenCalledWith("tenant:101"),
+    );
+    expect(screen.getByText("?tenantId=101&tab=members")).toBeInTheDocument();
+  },
+);
 
 it("keeps the same-scope role editor and draft mounted during a transient refresh error", async () => {
   accessClient.listRoles.mockResolvedValue({ roles: [], revision: 1 });

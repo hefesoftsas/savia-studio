@@ -89,7 +89,12 @@ it("serves only authorized audio slices and removes the source after transcripti
     language: "es",
   });
 
-  type Claim = { id: string; lease: string; input: { assetId: string } };
+  type Claim = {
+    id: string;
+    lease: string;
+    acceptsModel?: true;
+    input: { assetId: string };
+  };
   const claimNext = async () => {
     let claim: Claim | null = null;
     await expect
@@ -104,6 +109,8 @@ it("serves only authorized audio slices and removes the source after transcripti
     return claim as Claim;
   };
   const job = await claimNext();
+  expect(job.acceptsModel).toBe(true);
+  expect(job.input).not.toHaveProperty("acceptsModel");
   const path = `/jobs/${job.id}/assets`;
   const { assetId } = job.input;
   const asset = (index: number) => ({
@@ -127,11 +134,22 @@ it("serves only authorized audio slices and removes the source after transcripti
     (
       await send(`/jobs/${job.id}/complete`, {
         lease: job.lease,
-        result: { text: "A synthetic transcript." },
+        result: { text: "A synthetic transcript.", model: "unknown-model" },
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await send(`/jobs/${job.id}/complete`, {
+        lease: job.lease,
+        result: { text: "A synthetic transcript.", model: "gemini-4-argon" },
       })
     ).status,
   ).toBe(200);
-  await expect(pending).resolves.toBe("A synthetic transcript.");
+  await expect(pending).resolves.toEqual({
+    text: "A synthetic transcript.",
+    model: "gemini-4-argon",
+  });
   expect((await files.list({ prefix })).objects).toEqual([]);
 
   const sessions = new CompanionSessions(files);

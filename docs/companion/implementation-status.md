@@ -6,6 +6,70 @@
 
 Owner: Savia platform maintainers. Reviewed: 2026-10-03.
 
+## Direct desktop Chat
+
+[Desktop Chat](desktop-chat.md) supports the OpenCode Go chat catalog and
+separate native connections for OpenAI, Anthropic, OpenRouter and a public
+OpenAI-compatible endpoint. It includes streaming, cancellation, branching,
+comparisons, file review, presets, templates and opt-in encrypted history.
+The Runner model allowlists and job credentials remain independent.
+
+The [agent library](desktop-chat.md#choose-agents-and-skills) supports named
+agents, optional model assignments, eight built-in skills and bounded local
+tools. The [local library](desktop-chat.md#reuse-codex-and-opencode-instructions)
+supports on-demand discovery, text-only Markdown and TOML imports and seven
+optional role examples. The importer never runs native agents or scripts and
+never transfers permissions. Pi drives tool rounds using native Chat Completions,
+Anthropic Messages or Responses transport. Public activity stays visible
+during execution and on saved answers. A macOS WebView loopback check
+verified a namespaced plan call, encrypted continuation, the rendered
+checklist and a subsequent provider usage limit with synthetic data.
+
+On macOS, [Live agents](desktop-chat.md#run-codex-or-opencode-on-macos)
+opens one separate native session at a time. The bridge uses Codex app-server
+or OpenCode ACP over private pipes, with a native directory chooser, bounded
+events and individual permission reviews. Tests with Codex 0.180.0-alpha.5.1
+and OpenCode 2.5.0 used the installed executables and loopback model
+responses. The macOS WebView tests selected a native skill for each CLI,
+switched OpenCode to Plan and a second fixture model, and compared the
+contents of a disposable file after allowing, declining and stopping a
+Codex command. They also verified a Codex child command and an OpenCode
+child permission request after each main agent had already replied.
+Native agent availability, delegated work and external authentication depend
+on the local CLI configuration. Live sessions do not attach to existing
+threads in other applications.
+
+Native tests use loopback HTTP, temporary stores and synthetic keys. A macOS
+WebView integration check exercised the four named providers with local
+responses, including recorded public catalog data for Go and OpenRouter.
+It checked provider-specific authorization, paginated discovery, transfer
+review, streaming, cancellation, persistence and disconnect. A separate
+loopback HTTPS fixture with a test-only trust root exercised compatible
+discovery, chat, redirect rejection, credential echoes and changing the
+base URL. These checks do not certify live model access, charges, external
+endpoint compatibility or OS keychain behavior on a deployed build.
+
+### Personal ChatGPT plan access
+
+The optional [personal build](desktop-chat.md#chatgpt-in-companion-personal)
+adds native sign-in, account selection and account-specific catalogs.
+Its macOS WebView check used a local authorization simulator, signed
+synthetic identities, a temporary key store and loopback HTTP. It covered
+cancel, denial, identity-only sign-in, explicit plan consent on the same
+registration, grant verification, token rotation, model discovery, streaming,
+a mid-stream usage limit, resume, sign-out, reauthorization and the fixed
+Claude connector link. The checks do not certify a live
+subscription, remote billing or the system browser consent experience.
+
+## Desktop Runner update
+
+The desktop app now opens at 420 × 680 px with a 320 × 460 px minimum.
+Recording controls precede the meeting list during capture. The Runner
+shows its current step, elapsed time, delivery history and separate agent
+and transcription choices. See [Models and agent activity](README.md#models-and-agent-activity)
+for the current desktop behavior. Earlier window sizes and recording limits
+below describe the original validation builds.
+
 ## Mobile increment
 
 Flutter Android/iOS Companion now lives in `apps/companion-mobile`, with native

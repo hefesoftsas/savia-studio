@@ -1,6 +1,7 @@
 import { useMessages } from "@/i18n/core";
 import { recordsMessages } from "@/i18n/locales/records";
 import { isDatabaseKind } from "@savia/studio-shared/database-sources";
+import { usesNativeRecordStorage } from "@savia/studio-shared/record-runtime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { StudioRecord } from "@savia/studio-shared/metadata";
@@ -40,7 +41,16 @@ export default function CollectionRecordForm(props: DynamicFormProps) {
   const runtime = getStudioRuntime();
   if (isDatabaseKind(props.object.config.studio?.collection?.kind))
     return <DatabaseRecordForm {...props} />;
-  if (!isTenantApiBasePath(runtime.apiBasePath))
+  // Only explicitly bound fields consume the server's relation definitions.
+  // A plain native form must also open on its first visit while offline.
+  if (
+    !isTenantApiBasePath(runtime.apiBasePath) ||
+    (usesNativeRecordStorage(props.object) &&
+      !props.object.config.studio?.requestPage &&
+      !Object.values(props.object.config.fields).some(
+        (field) => field.config?.collectionRelation,
+      ))
+  )
     return <DynamicForm {...props} />;
   return (
     <ManualRelationsForm

@@ -159,10 +159,19 @@ it("only streams the authorized document revision to a capable Runner and live l
       })
       .toMatchObject({ id: expect.any(String) });
     if (!job) throw new Error("The Studio PDF job was not claimed");
-    const claimed = job as { id: string; lease: string };
+    const claimed = job as { id: string; lease: string; acceptsModel?: true };
+    expect(claimed.acceptsModel).toBe(true);
     const path = `/jobs/${claimed.id}/assets`;
     const request = { assetId: id, lease: claimed.lease };
     expect((await send(path, other, request)).status).toBe(409);
+    expect(
+      (
+        await send(`/jobs/${claimed.id}/complete`, owner, {
+          lease: claimed.lease,
+          result: { analysis: "Fixture analysis", model: "gemini-4-argon" },
+        })
+      ).status,
+    ).toBe(400);
     expect(
       (await send(path, owner, { ...request, assetId: crypto.randomUUID() }))
         .status,
@@ -197,11 +206,14 @@ it("only streams the authorized document revision to a capable Runner and live l
       (
         await send(`/jobs/${claimed.id}/complete`, owner, {
           lease: claimed.lease,
-          result: { analysis: "Fixture analysis" },
+          result: { analysis: "Fixture analysis", model: "gpt-6-luna" },
         })
       ).status,
     ).toBe(200);
-    await expect(inference).resolves.toBe("Fixture analysis");
+    await expect(inference).resolves.toEqual({
+      analysis: "Fixture analysis",
+      model: "gpt-6-luna",
+    });
     expect(
       await db
         .prepare("SELECT id FROM companion_runner_jobs WHERE id=?")

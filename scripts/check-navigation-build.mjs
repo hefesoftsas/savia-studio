@@ -38,9 +38,16 @@ const bootScripts = new Set(report.boot.assets.map(({ name }) => name));
 const refreshScripts = new Set(
   report.earlyRefresh.assets.map(({ name }) => name),
 );
-const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
-  (match) => match[1],
-);
+const inlineScripts = [];
+for (let pos = 0; ; ) {
+  const open = html.indexOf("<script>", pos);
+  if (open === -1) break;
+  const start = open + "<script>".length;
+  const close = html.indexOf("</script>", start);
+  if (close === -1) break;
+  inlineScripts.push(html.slice(start, close));
+  pos = close + "</script>".length;
+}
 const moduleOffice = report.officeHome?.assets.some(({ name }) =>
   name.startsWith("workspace-modules/custom.personal-office-suite/"),
 );
@@ -360,6 +367,30 @@ for (const { name } of studioStyles) {
     throw new Error("Studio stylesheet missing from offline shell: " + name);
 }
 const assets = await readdir(join(outputDirectory, "assets"));
+// A late base display utility must never hide a responsive shell control.
+// Both sheets must preserve the order that Tailwind gives these variants.
+for (const prefix of ["main-", "feature-utilities-"]) {
+  const name = assets.find(
+    (file) => file.startsWith(prefix) && file.endsWith(".css"),
+  );
+  if (!name) throw new Error("Missing utility stylesheet for " + prefix);
+  const css = await readFile(join(outputDirectory, "assets", name), "utf8");
+  const hidden = css.indexOf(".hidden{");
+  if (
+    hidden < 0 ||
+    css.indexOf(".md\\:flex{") < hidden ||
+    css.indexOf(".md\\:block{") < hidden
+  )
+    throw new Error("Responsive sidebar styles are incomplete in " + name);
+}
+// Vite removes JS stubs that contain only extracted CSS. A single stale
+// precache URL prevents the entire service worker from installing.
+const offlineAssets = [...worker.matchAll(/\burl:"assets\/([^"]+)"/g)];
+if (!offlineAssets.length)
+  throw new Error("Missing offline application assets");
+for (const [, file] of offlineAssets) {
+  if (!assets.includes(file)) throw new Error("Missing offline asset: " + file);
+}
 const grantValidator = /^membership-grant-receipt-[\w-]{8}\.js$/;
 if (
   !assets.some((file) => grantValidator.test(file)) ||
@@ -373,6 +404,7 @@ if (
 
 for (const root of [
   "positioned-labels",
+  "page-archive",
   "document-pane",
   "editor",
   "history-workspace",
@@ -396,6 +428,7 @@ for (const root of [
 for (const page of [
   "administration",
   "document-pane",
+  "page-archive",
   "password-reset-page",
   "booking-workspace-picker",
   "cookie-preferences-dialog",

@@ -351,6 +351,10 @@ export function createStudioApp(
       )
       .bind(tenant)
       .run();
+    // Recording missing history does not change the replicated catalog.
+    // A seed-capable bootstrap must still trigger normal reconciliation.
+    if (!initialObjects.length)
+      c.header("X-Savia-Bootstrap-Replica", "unchanged");
     return c.json({ ok: true });
   });
   app.get("/api/objects", async (c) => {
@@ -382,12 +386,9 @@ export function createStudioApp(
     );
     const [menu, pluginNavigation] = await Promise.all([
       getMenuLayoutSnapshot(c.env.DB, c.get("tenant"), [...visibleNames]),
-      storePluginSidebarNavigation(
-        c.env.DB,
-        c.get("tenant"),
-        visibleNames,
-        { readableObjects: new Set(data.map((object) => object.name)) },
-      ),
+      storePluginSidebarNavigation(c.env.DB, c.get("tenant"), visibleNames, {
+        readableObjects: new Set(data.map((object) => object.name)),
+      }),
     ]);
     return c.json({
       data,
