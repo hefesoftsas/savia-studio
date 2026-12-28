@@ -6,16 +6,16 @@ export function createRuntimeCloudClient(
     env = process.env,
     fetcher = globalThis.fetch,
     sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
-    readConcurrency = inputs.environment === "preview" ? 4 : 1,
+    readConcurrency = inputs.environment === "preview" ? 8 : 1,
   } = {},
 ) {
   const { accountId, workers } = inputs;
   if (
     !Number.isInteger(readConcurrency) ||
     readConcurrency < 1 ||
-    readConcurrency > 4
+    readConcurrency > 8
   )
-    throw new Error("Runtime read concurrency must be between 1 and 4");
+    throw new Error("Runtime read concurrency must be between 1 and 8");
   if (
     !/^[a-f\d]{32}$/.test(accountId) ||
     (env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_ACCOUNT_ID !== accountId)

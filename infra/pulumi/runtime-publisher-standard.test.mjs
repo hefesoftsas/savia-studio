@@ -212,7 +212,9 @@ test("Preview can preserve provisioned Flows while publishing core runtime only"
       (step) =>
         !step.args?.includes("SAVIA_FLOWS_EXECUTION_ENABLED:false") &&
         !step.args?.includes("SAVIA_FLOWS_MAINTENANCE:true") &&
-        !step.args?.some((arg) => arg.startsWith("SAVIA_FLOWS_POLICY_GENERATION:")),
+        !step.args?.some((arg) =>
+          arg.startsWith("SAVIA_FLOWS_POLICY_GENERATION:"),
+        ),
     ),
   );
   assert.ok(
@@ -220,14 +222,21 @@ test("Preview can preserve provisioned Flows while publishing core runtime only"
       (step) => !step.args?.includes("--export-flows-snapshot"),
     ),
   );
-  assert.deepEqual(plan.migrate.map((step) => step.script), [
-    "scripts/apply-d1-migrations.mjs",
-  ]);
   assert.deepEqual(
-    plan.deploy.filter((step) => step.kind === "wrangler").map((step) => step.worker),
+    plan.migrate.map((step) => step.script),
+    ["scripts/apply-d1-migrations.mjs"],
+  );
+  assert.deepEqual(
+    plan.deploy
+      .filter((step) => step.kind === "wrangler")
+      .map((step) => step.worker),
     ["auth", "api", "gateway"],
   );
-  assert.ok(!plan.verify.some((step) => step.script === "scripts/verify-flows-preview.mjs"));
+  assert.ok(
+    !plan.verify.some(
+      (step) => step.script === "scripts/verify-flows-preview.mjs",
+    ),
+  );
 });
 
 test("Preview verifies the Flows drain before leasing writers and releases before migrations", async () => {
@@ -527,7 +536,7 @@ test("the concrete standard publisher uses existing helpers and never places sec
     };
     const publisher = await createStandardPublisher(inputs, deps);
     await publisher.publish();
-    assert.equal(maximumSecretUploads, 2);
+    assert.equal(maximumSecretUploads, 5);
     const pause = calls.findIndex((row) =>
       row.args.includes("SAVIA_MAINTENANCE:true"),
     );

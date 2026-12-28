@@ -80,13 +80,13 @@ test("every known backend must be readable and ambiguous duplicate stack locatio
   );
 });
 
-test("Preview reads at most four independent checkpoints at a time in catalog order", async () => {
+test("Preview reads at most eight independent checkpoints at a time in catalog order", async () => {
   const names = Array.from(
-    { length: 6 },
+    { length: 10 },
     (_, index) => `organization/savia-cloudflare/preview-${index}`,
   );
   for (const [environment, expected] of [
-    ["preview", 4],
+    ["preview", 8],
     ["production", 1],
   ]) {
     let active = 0;

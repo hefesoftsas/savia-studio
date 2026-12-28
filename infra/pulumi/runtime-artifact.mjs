@@ -326,7 +326,7 @@ export async function freezeRuntimeRelease(
       while (offset < targets.length) {
         if (assetFailure) throw assetFailure.reason;
         const batchSize =
-          environment === "preview" && !assetsInProgress ? 2 : 1;
+          environment === "preview" && !assetsInProgress ? 4 : 1;
         const results = await Promise.allSettled(
           targets.slice(offset, offset + batchSize).map(freezeWorker),
         );
