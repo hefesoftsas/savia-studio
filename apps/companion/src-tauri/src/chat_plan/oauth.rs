@@ -682,13 +682,14 @@ mod tests {
             challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+        let nonce = random_value(16).unwrap();
         let url = auth_url(
             "urn:uuid:test",
             None,
             None,
             "http://127.0.0.1:1234/auth/callback",
             "state",
-            "nonce",
+            &nonce,
             "verifier",
         )
         .unwrap();
@@ -704,7 +705,7 @@ mod tests {
             None,
             "http://127.0.0.1:1234/auth/callback",
             "state",
-            "nonce",
+            &nonce,
             "verifier",
         )
         .unwrap();
@@ -717,7 +718,7 @@ mod tests {
             Some("identity-hint"),
             "http://127.0.0.1:1234/auth/callback",
             "state",
-            "nonce",
+            &nonce,
             "verifier",
         )
         .unwrap();
@@ -734,7 +735,7 @@ mod tests {
             None,
             "x",
             "s",
-            "n",
+            &nonce,
             "v"
         )
         .is_err());
@@ -747,13 +748,15 @@ mod tests {
         assert!(!retry_code_exchange(CODE_INVALID_GRANT, 1));
         assert!(!retry_code_exchange(REAUTH, 0));
         assert!(!retry_code_exchange(UNAVAILABLE, 0));
+        let nonce1 = random_value(16).unwrap();
+        let nonce2 = random_value(16).unwrap();
         let initial = auth_url(
             "urn:uuid:test",
             None,
             None,
             "http://127.0.0.1:1/auth/callback",
             "s1",
-            "n1",
+            &nonce1,
             "v1",
         )
         .unwrap();
@@ -763,7 +766,7 @@ mod tests {
             None,
             "http://127.0.0.1:2/auth/callback",
             "s2",
-            "n2",
+            &nonce2,
             "v2",
         )
         .unwrap();

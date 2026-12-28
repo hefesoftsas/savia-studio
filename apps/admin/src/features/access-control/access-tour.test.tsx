@@ -8,7 +8,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-it("only tours visible controls and never activates the highlighted action", () => {
+it("only tours visible controls and never activates the highlighted action", async () => {
   const save = vi.fn();
   vi.stubGlobal(
     "ResizeObserver",
@@ -45,7 +45,7 @@ it("only tours visible controls and never activates the highlighted action", () 
   const click = (name: string) =>
     fireEvent.click(screen.getByRole("button", { name }));
   click("Quick tour");
-  expect(screen.getByText("Choose the workspace")).toBeVisible();
+  expect(await screen.findByText("Choose the workspace")).toBeVisible();
   click("Next");
   expect(screen.getByText("Save when ready")).toBeVisible();
   click("Back");

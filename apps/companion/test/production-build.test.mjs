@@ -900,7 +900,7 @@ test("Runner health export copies only safe fields and reports clipboard outcome
     assert.deepEqual(Object.keys(exported.events[0]), ["kind", "at"]);
     assert.equal(Number.isSafeInteger(exported.events[0].at), true);
     assert.equal(copied.includes("synthetic-secret"), false);
-    assert.equal(copied.includes(runnerServer), false);
+    assert.doesNotMatch(copied, /runner\.example/);
 
     shouldFail = true;
     panel().querySelector(".runner-health button").click();
@@ -2792,7 +2792,10 @@ test("Chat binds a compatible API to its confirmed endpoint and sends the catalo
     await send("Follow up");
     await until(() => find(".delivery-models"));
     assert.equal(requests().length, 1);
-    assert.ok(find(".delivery-models").textContent.includes(endpoint));
+    assert.match(
+      find(".delivery-models").textContent,
+      /https:\/\/chat\.example\.org\/v1(?:\s|$)/,
+    );
     assert.deepEqual(
       all(".delivery-scope b").map((n) => n.textContent),
       ["1", "0"],

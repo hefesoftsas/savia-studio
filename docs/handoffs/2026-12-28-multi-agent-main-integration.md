@@ -58,18 +58,19 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
 
 - **PR #277**: [feat: integrate multi-agent Cost Guard, WebMCP, Companion, offline loading and Pages/SPA updates](https://github.com/hefesoftsas/savia-studio/pull/277)
 - **Branch**: `feat/multi-agent-integration-20261228` → `main`
-- **Next step**: Wait for the 15 required CI checks and review, then merge PR #277 and fast-forward local `main` from `origin/main`.
+- **CI remediation pushed**:
+  - Fixed `Admin unit tests (shard 5/6)` (`apps/admin/src/features/access-control/access-tour.test.tsx`: awaited lazy `TourDialog`).
+  - Fixed `Public source safety` (`.gitleaks.toml`: narrow exact-path/exact-secret allowlists for the synthetic RS256 test JWT in `apps/companion/src-tauri/src/chat_plan/oauth/jwt.rs` and the synthetic rejection fixture in `apps/companion/src/chat/portable-profiles.test.ts`).
+  - Fixed all 9 `CodeQL` alerts: dynamic test nonces via `random_value(16)` in `apps/companion/src-tauri/src/chat_plan/oauth.rs` (6 critical), regex assertions replacing `.includes(...)` in `apps/companion/test/production-build.test.mjs` (2 high), and index-based `<script>...</script>` extraction replacing the HTML regex in `scripts/check-navigation-build.mjs` (1 high).
+- **Next step**: Wait for the re-run CI checks and review approval, then merge PR #277 and fast-forward local `main` from `origin/main`. Note: `Native companion (macos-15)` was cancelled on the initial run; `Native companion (windows-2022)` passed.
 
 ### Sibling Repository — `/Volumes/Extend/Development/savia-plugins`
 
-- **PR #34**: [feat: simplify LaborApp workflows on top of PRs #32 and #33](https://github.com/hefesoftsas/savia-plugins/pull/34)
-- **Branch**: `feat/laborapp-ux-simplification-20261228` → `main` (commit `53538f3`)
-- **Integrated on local `main`**:
-  - Fast-forwarded to `origin/main` (`eeb7bcd`, PR #31) and `origin/feat/responsive-store-20261224` (`16573a4`, which includes all commits of PR #32 and PR #33).
-  - Cleaned 131 already-merged / PR #33-superseded dirty files (including the older untracked `solutions/procurement-mcp/port/editor.css` so PR #33's full responsive version landed cleanly).
-  - Restored and committed the 78 unique LaborApp UX simplification files (`solutions/laborapp/**`, `scripts/compose-laborapp.mjs`, `scripts/pack-laborapp-mcp.mjs`). Resolved 5 single-hunk conflicts preserving PR #33 responsive CSS alongside large-print/camera CSS and bumping versions (`custom.laborapp-contact@1.0.77`, `custom.laborapp-cases@1.0.92`).
-  - Left `.impeccable/` untracked and unstaged.
-- **Note on PR #32/#33 CI**: `build` and `verify` succeeded on both PRs; `Verify Companion (macos-15/windows-2022)` failed on both PRs with no step entries/logs returned via the GitHub Actions API for run `51675739563`.
+- **Status**: **Merged and synced** (`main...origin/main` at `a2597e3`).
+- **PR #34**: [feat: simplify LaborApp workflows on top of PRs #32 and #33](https://github.com/hefesoftsas/savia-plugins/pull/34) — **squash-merged** (`a2597e3`), remote branch deleted.
+- **PR #32 & PR #33**: closed as superseded (all commits from both were included in PR #34).
+- **Note on `Verify Companion` check**: Failed on PRs #32, #33, and #34 due to GitHub Actions billing/spending limit on paid macOS/Windows runners (`build` and `verify` both passed on every PR).
+- **Left untouched**: `.impeccable/` remains untracked locally.
 - **Backup**: Copy of the original 78 LaborApp files retained in the conversation scratch directory.
 
 ## Worktree Cleanup Summary

@@ -38,9 +38,16 @@ const bootScripts = new Set(report.boot.assets.map(({ name }) => name));
 const refreshScripts = new Set(
   report.earlyRefresh.assets.map(({ name }) => name),
 );
-const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
-  (match) => match[1],
-);
+const inlineScripts = [];
+for (let pos = 0; ; ) {
+  const open = html.indexOf("<script>", pos);
+  if (open === -1) break;
+  const start = open + "<script>".length;
+  const close = html.indexOf("</script>", start);
+  if (close === -1) break;
+  inlineScripts.push(html.slice(start, close));
+  pos = close + "</script>".length;
+}
 const moduleOffice = report.officeHome?.assets.some(({ name }) =>
   name.startsWith("workspace-modules/custom.personal-office-suite/"),
 );
