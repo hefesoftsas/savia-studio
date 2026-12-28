@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -40,6 +40,69 @@ describe("plugin IDE project", () => {
       manifest,
       fixtures: { collections: {}, settings: {} },
     });
+  });
+
+  it("shares the retained SDK locale with the fallback wizard in each mounted root", async () => {
+    const files = createPluginProject();
+    const shared = [
+      "plugin-sdk/src/index.ts",
+      "plugin-sdk/src/voice-recorder.ts",
+      "plugin-sdk/src/react.ts",
+      "studio-shared/src/plugin-locale-react.ts",
+      "studio-shared/src/plugin-localization.ts",
+    ];
+    files["original-source.json"] = JSON.stringify({
+      "packages/example/entry.tsx": `
+        import { defineReactPlugin } from "@savia/plugin-sdk/react";
+        import { usePluginLocale } from "@savia/studio-shared/plugin-locale-react";
+        import { Wizard } from "@savia/plugin-ui/wizard";
+        function Setup() {
+          return <Wizard steps={[{id:"name", title:"Name"}, {id:"save", title:"Save"}]}
+            activeIndex={0} onStepChange={() => {}} finish={null}>
+            <output>{usePluginLocale()}</output>
+          </Wizard>;
+        }
+        export const {render, renderPanel} = defineReactPlugin(Setup);`,
+      ...Object.fromEntries(
+        shared.map((path) => [
+          `packages/${path}`,
+          readFileSync(resolve("../../packages", path), "utf8"),
+        ]),
+      ),
+    });
+    const { entryJs } = await compilePluginProject(files);
+    const dom = new JSDOM("<main></main><aside></aside>", {
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    });
+    const { render, renderPanel } = new dom.window.Function(
+      entryJs.replace(/export const /g, "const ") +
+        ";return {render, renderPanel};",
+    )();
+    const document = dom.window.document;
+    const en = document.querySelector("main")!;
+    const pt = document.querySelector("aside")!;
+    const closeEn = render(en, { i18n: { locale: "en" } });
+    const closePt = renderPanel(pt, { i18n: { locale: "pt" } });
+    try {
+      await vi.waitFor(() =>
+        expect(document.querySelectorAll("output")).toHaveLength(2),
+      );
+      for (const [root, locale, next, progress] of [
+        [en, "en", "Next", "Step 1 of 2: Name"],
+        [pt, "pt", "Próximo", "Etapa 1 de 2: Name"],
+      ] as const) {
+        expect(root.querySelector("output")?.textContent).toBe(locale);
+        expect(root.querySelector("button")?.textContent?.trim()).toBe(next);
+        expect(
+          root.querySelector('[role="group"]')?.getAttribute("aria-label"),
+        ).toBe(progress);
+      }
+    } finally {
+      closeEn();
+      closePt();
+      dom.window.close();
+    }
   });
 
   it("runs the localized wizard on the editor's React root without imports", async () => {

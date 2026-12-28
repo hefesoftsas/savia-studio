@@ -66,6 +66,33 @@ export function findMissingPluginSourceAssets(archive: string): string[] {
   return [...missing];
 }
 
+// The retained SDK and the shipped wizard each own a React locale context.
+// Read the archived hook inside the mounted tree, so separate roots can use
+// different languages and the retained provider and messages stay intact.
+function wizardLocaleBridge(
+  vendors: ReadonlySet<string>,
+  modules: ReadonlyMap<string, string>,
+): string[] {
+  if (!vendors.has("@savia/plugin-ui/wizard")) return [];
+  const locale = [...modules.keys()].find((path) =>
+    /^packages\/studio-shared\/src\/plugin-locale-react(?:\/index)?\.[jt]sx?$/.test(
+      path,
+    ),
+  );
+  if (!locale) return [];
+  return [
+    `__saviaVendors["@savia/plugin-ui/wizard"] = {
+      ...SaviaPluginUI,
+      Wizard(props) {
+        const { usePluginLocale } = __saviaImport(${javascriptLiteral(locale)});
+        const wizard = React.createElement(SaviaPluginUI.Wizard, props);
+        if (typeof usePluginLocale !== "function") return wizard;
+        return React.createElement(SaviaPluginUI.PluginLocaleProvider, { locale: usePluginLocale() }, wizard);
+      }
+    };`,
+  ];
+}
+
 /** Build retained modules against shipped dependencies without evaluating plugin code. */
 export async function compilePluginSourceArchive(
   archive: string,
@@ -231,6 +258,7 @@ export async function compilePluginSourceArchive(
       const module = { exports: {} }; __saviaCache[name] = module;
       __saviaModules[name](module, module.exports, __saviaImport); return module.exports;
     }`,
+    ...wizardLocaleBridge(vendors, modules),
     `const __saviaEntry = __saviaImport(${javascriptLiteral(entry)});`,
     ...["render", "renderPanel", "widgets", "screens"].map(
       (name) => `export const ${name} = __saviaEntry.${name};`,
