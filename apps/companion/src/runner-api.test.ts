@@ -46,22 +46,18 @@ function activityApi(): RunnerTaskApi {
 describe("Runner API boundary", () => {
   afterEach(() => vi.useRealTimers());
   it("uses the configured admin port only for its matching API origin", () => {
-    vi.stubEnv("VITE_SAVIA_RUNNER_ORIGIN", "http://127.0.0.1:28788");
-    vi.stubEnv("VITE_SAVIA_RUNNER_WEB_ORIGIN", "http://127.0.0.1:15174");
-    try {
-      expect(runnerWebOrigin("http://127.0.0.1:28788")).toBe(
-        "http://127.0.0.1:15174",
-      );
-      expect(runnerWebOrigin("http://127.0.0.1:28789")).toBe(
-        "http://127.0.0.1:28789",
-      );
-      vi.stubEnv("VITE_SAVIA_RUNNER_WEB_ORIGIN", "http://localhost:15174");
-      expect(runnerWebOrigin("http://127.0.0.1:28788")).toBe(
-        "http://127.0.0.1:28788",
-      );
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const api = "http://127.0.0.1:28788";
+    const web = "http://127.0.0.1:15174";
+    const other = "http://127.0.0.1:28789";
+    expect(runnerWebOrigin(api, { api, web })).toBe(web);
+    expect(runnerWebOrigin(other, { api, web })).toBe(other);
+    expect(runnerWebOrigin(api, { api, web: "http://localhost:15174" })).toBe(
+      api,
+    );
+    expect(runnerWebOrigin(api, { api, web: "https://127.0.0.1:15174" })).toBe(
+      api,
+    );
+    expect(runnerWebOrigin(api)).toBe(api);
   });
   it("opens local development sections in the admin app and preserves hosted origins", () => {
     expect(runnerWebOrigin("http://127.0.0.1:8787")).toBe(

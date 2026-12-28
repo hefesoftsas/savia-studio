@@ -42,9 +42,12 @@ import {
   type RunnerHealthEvent,
 } from "./runner-health";
 
+const FORWARDED_ORIGINS = {
+  api: import.meta.env.VITE_SAVIA_RUNNER_ORIGIN,
+  web: import.meta.env.VITE_SAVIA_RUNNER_WEB_ORIGIN,
+};
 const DEFAULT_RUNNER_ORIGIN: string =
-  import.meta.env.VITE_SAVIA_RUNNER_ORIGIN ||
-  "https://savia-preview.hefesoft.com";
+  FORWARDED_ORIGINS.api || "https://savia-preview.hefesoft.com";
 const POLL_INTERVAL_MS = 10_000;
 const RENEWAL_RETRY_MS = 60_000;
 type SavedRunnerKey = {
@@ -736,7 +739,7 @@ export function RunnerPanel({
   const openConnections = () => {
     try {
       void native("open_savia", {
-        origin: runnerWebOrigin(apiOrigin(origin)),
+        origin: runnerWebOrigin(apiOrigin(origin), FORWARDED_ORIGINS),
         section: "my-integrations",
       }).catch(() => setError("Runner link failed"));
     } catch {
@@ -1009,7 +1012,7 @@ export function RunnerPanel({
               <a
                 key={section}
                 href={
-                  runnerWebOrigin(origin) +
+                  runnerWebOrigin(origin, FORWARDED_ORIGINS) +
                   "/#/" +
                   section +
                   (section === "companion-recordings" ? "?tab=sessions" : "")
@@ -1020,7 +1023,7 @@ export function RunnerPanel({
                   if (!isTauri()) return;
                   event.preventDefault();
                   void native<void>("open_savia", {
-                    origin: runnerWebOrigin(origin),
+                    origin: runnerWebOrigin(origin, FORWARDED_ORIGINS),
                     section,
                   }).catch(() => setError("Runner link failed"));
                 }}

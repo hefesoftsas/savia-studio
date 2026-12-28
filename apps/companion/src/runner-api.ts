@@ -167,13 +167,15 @@ function throwIfAborted(signal?: AbortSignal): void {
     );
 }
 
-export function runnerWebOrigin(origin: string) {
+export function runnerWebOrigin(
+  origin: string,
+  forwarded?: { api?: string; web?: string },
+) {
   const url = new URL(origin);
   // A desktop build can point to a forwarded API and admin on separate ports.
   // This affects browser links only and never redirects Runner requests.
-  const web = import.meta.env.VITE_SAVIA_RUNNER_WEB_ORIGIN;
-  if (web && url.origin === import.meta.env.VITE_SAVIA_RUNNER_ORIGIN) {
-    const admin = new URL(apiOrigin(web));
+  if (forwarded?.web && url.origin === forwarded.api) {
+    const admin = new URL(apiOrigin(forwarded.web));
     if (admin.protocol === url.protocol && admin.hostname === url.hostname)
       return admin.origin;
   }
