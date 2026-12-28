@@ -6,14 +6,14 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
 
 ## Integrated Commits on Local `main`
 
-| # | Workstream | Source Worktree | Commit | Files | Verification |
-| --- | --- | --- | --- | --- | --- |
-| — | Sync with `origin/main` (PR #275 responsive phone/tablet workspace) | `origin/main` | `a54d2682` | 355 | Fast-forward merge |
-| 1 | Cloudflare Cost Guard (`/rearm`, `cpu_ms: 1000`, Dec 25 runbook) | `f0457bf5` | `a12fb131` | 4 | `pnpm run test:cost-guard`: 61/61 passed |
-| 2 | Chrome WebMCP & unified tenant/agent MCP tools | `e5f0b4d3` | `ef04b0b9` | 80 | `typecheck:core`, API agent tests (40/40), `@savia/mcp` (94/94), Admin WebMCP/sidebar/roles/branding/local-data/realtime (177/177), `test:e2e:mcp:runner`, `lint` all passed |
-| 3 | Savia Companion redesign, direct desktop Chat & live agents | `8fc71851` | `8f1d6b84` | 163 | `typecheck`, `@savia/companion test` (68 node + 175 vitest), API companion/doc tests (37/37), Admin companion/selection-ai tests (10/10), `public-release-hygiene.test.mjs` (1/1), `lint` all passed |
-| 4 | Desktop-speed loading, optimistic previews & offline-first reads | `07867850` | `ff7bad3c` | 105 | `typecheck:core`, Admin loading/offline/studio/sidebar/notifications tests (51/53 initial + fixed `assistant-bar.test.tsx` & `record-navigation.test.tsx` passing), API `dynamic-crm.test.ts`, `studio-server` `api.test.ts` (31/31), `personal-plugins.test.mjs` (5/5), `lint` all passed |
-| 5 | SPA route-styles & Pages lazy split, lazy guided-tour dialog, Request boundary, plugin fragment compression & certification tests | `83271b75` + `journey/current` (`module-loader.ts`) | `63556521` | 86 | `typecheck`, `studio-server` (`plugin-file-storage` + `plugin-projects`), `measure-spa-build.test.mjs`, `certification.test.mjs`, Admin tests (96/103 initial + all 7 remaining files 156/156 after fixes), `build:assets` (76.1 MB originals / 498 KB My Day gzip / 144.5 KB boot gzip / 0 unused sidecars), `lint` all passed |
+| #   | Workstream                                                                                                                        | Source Worktree                                     | Commit     | Files | Verification                                                                                                                                                                                                                                                                                                                    |
+| --- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ---------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| —   | Sync with `origin/main` (PR #275 responsive phone/tablet workspace)                                                               | `origin/main`                                       | `a54d2682` | 355   | Fast-forward merge                                                                                                                                                                                                                                                                                                              |
+| 1   | Cloudflare Cost Guard (`/rearm`, `cpu_ms: 1000`, Dec 25 runbook)                                                                  | `f0457bf5`                                          | `a12fb131` | 4     | `pnpm run test:cost-guard`: 61/61 passed                                                                                                                                                                                                                                                                                        |
+| 2   | Chrome WebMCP & unified tenant/agent MCP tools                                                                                    | `e5f0b4d3`                                          | `ef04b0b9` | 80    | `typecheck:core`, API agent tests (40/40), `@savia/mcp` (94/94), Admin WebMCP/sidebar/roles/branding/local-data/realtime (177/177), `test:e2e:mcp:runner`, `lint` all passed                                                                                                                                                    |
+| 3   | Savia Companion redesign, direct desktop Chat & live agents                                                                       | `8fc71851`                                          | `8f1d6b84` | 163   | `typecheck`, `@savia/companion test` (68 node + 175 vitest), API companion/doc tests (37/37), Admin companion/selection-ai tests (10/10), `public-release-hygiene.test.mjs` (1/1), `lint` all passed                                                                                                                            |
+| 4   | Desktop-speed loading, optimistic previews & offline-first reads                                                                  | `07867850`                                          | `ff7bad3c` | 105   | `typecheck:core`, Admin loading/offline/studio/sidebar/notifications tests (51/53 initial + fixed `assistant-bar.test.tsx` & `record-navigation.test.tsx` passing), API `dynamic-crm.test.ts`, `studio-server` `api.test.ts` (31/31), `personal-plugins.test.mjs` (5/5), `lint` all passed                                      |
+| 5   | SPA route-styles & Pages lazy split, lazy guided-tour dialog, Request boundary, plugin fragment compression & certification tests | `83271b75` + `journey/current` (`module-loader.ts`) | `63556521` | 86    | `typecheck`, `studio-server` (`plugin-file-storage` + `plugin-projects`), `measure-spa-build.test.mjs`, `certification.test.mjs`, Admin tests (96/103 initial + all 7 remaining files 156/156 after fixes), `build:assets` (76.1 MB originals / 498 KB My Day gzip / 144.5 KB boot gzip / 0 unused sidecars), `lint` all passed |
 
 ### Final Cross-Repo Checks (after `63556521`)
 
@@ -41,16 +41,16 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
 
 ## Already Merged into `origin/main` (No Action Needed)
 
-| Worktree ID | Topic | Merged PR(s) | Notes |
-| --- | --- | --- | --- |
-| `f6a276a7` | Mobile & tablet responsive workspace and plugins | #275 | 355/355 files identical to `origin/main`; companion `savia-plugins` PR #33 is still open |
-| `d2b22e0f` | Insurance public quotes & isolated Preview quote trials | #267, #274 (+ `savia-plugins` #31) | Also held an older `apps/companion/*` snapshot superseded by `8fc71851` |
-| `7cdfa828` | Licitaciones simplified bid workspaces + Runner/OpenAI | #271, #273 | Companion `savia-plugins` PR #32 is still open |
-| `9de1062a` | Studio visual layout editor, responsive preview, history & Runner checks | #263, #270 | Merged |
-| `efd7b928` | Amplify, Cloudflare & Docker deploy buttons + Compose runner | #265, #269, #272 | Merged |
-| `df610297` | Android PWA splash screen, maskable icons & mobile sign-in | #268 | Merged |
-| `243bb4a8` | Recoverable web meetings, system audio & sound check | #260, #262, #266 | Merged |
-| `40663088` | Early Companion draft | — | 1 dirty file identical to `main`; superseded by `8fc71851` |
+| Worktree ID | Topic                                                                    | Merged PR(s)                       | Notes                                                                                    |
+| ----------- | ------------------------------------------------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| `f6a276a7`  | Mobile & tablet responsive workspace and plugins                         | #275                               | 355/355 files identical to `origin/main`; companion `savia-plugins` PR #33 is still open |
+| `d2b22e0f`  | Insurance public quotes & isolated Preview quote trials                  | #267, #274 (+ `savia-plugins` #31) | Also held an older `apps/companion/*` snapshot superseded by `8fc71851`                  |
+| `7cdfa828`  | Licitaciones simplified bid workspaces + Runner/OpenAI                   | #271, #273                         | Companion `savia-plugins` PR #32 is still open                                           |
+| `9de1062a`  | Studio visual layout editor, responsive preview, history & Runner checks | #263, #270                         | Merged                                                                                   |
+| `efd7b928`  | Amplify, Cloudflare & Docker deploy buttons + Compose runner             | #265, #269, #272                   | Merged                                                                                   |
+| `df610297`  | Android PWA splash screen, maskable icons & mobile sign-in               | #268                               | Merged                                                                                   |
+| `243bb4a8`  | Recoverable web meetings, system audio & sound check                     | #260, #262, #266                   | Merged                                                                                   |
+| `40663088`  | Early Companion draft                                                    | —                                  | 1 dirty file identical to `main`; superseded by `8fc71851`                               |
 
 ## Open Pull Requests & Sibling Repository
 
@@ -60,9 +60,9 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
 - **Branch**: `feat/multi-agent-integration-20261228` → `main`
 - **CI remediation pushed**:
   - Fixed `Admin unit tests (shard 5/6)` (`apps/admin/src/features/access-control/access-tour.test.tsx`: awaited lazy `TourDialog`).
-  - Fixed `Public source safety` (`.gitleaks.toml`: narrow exact-path/exact-secret allowlists for the synthetic RS256 test JWT in `apps/companion/src-tauri/src/chat_plan/oauth/jwt.rs` and the synthetic rejection fixture in `apps/companion/src/chat/portable-profiles.test.ts`).
+  - Fixed `Public source safety` (`.gitleaks.toml`: narrow exact-path/exact-secret allowlists for the synthetic RS256 test JWT in `apps/companion/src-tauri/src/chat_plan/oauth/jwt.rs` and the synthetic compatible provider ID fixture `compatible-0123456789abcdef0123456789abcdef` in `apps/companion/src/chat/catalog.test.ts`; removed the unneeded `portable-profiles.test.ts` allowlist).
   - Fixed all 9 `CodeQL` alerts: dynamic test nonces via `random_value(16)` in `apps/companion/src-tauri/src/chat_plan/oauth.rs` (6 critical), regex assertions replacing `.includes(...)` in `apps/companion/test/production-build.test.mjs` (2 high), and index-based `<script>...</script>` extraction replacing the HTML regex in `scripts/check-navigation-build.mjs` (1 high).
-- **Next step**: Wait for the re-run CI checks and review approval, then merge PR #277 and fast-forward local `main` from `origin/main`. Note: `Native companion (macos-15)` was cancelled on the initial run; `Native companion (windows-2022)` passed.
+- **Next step**: Wait for `Public source safety` CI check and review approval, then merge PR #277 and fast-forward local `main` from `origin/main`. `Deploy Savia preview` (`.github/workflows/deploy-preview.yml`) runs automatically on `main` after `Savia CI` succeeds.
 
 ### Sibling Repository — `/Volumes/Extend/Development/savia-plugins`
 
