@@ -29,6 +29,7 @@ declare module "virtual:savia-workspace-modules" {
     }
   >;
   export const dependencies: Record<string, () => Promise<unknown>>;
+  export const bundled: Record<string, () => Promise<Record<string, unknown>>>;
   export const tests: Record<
     string,
     () => Promise<{

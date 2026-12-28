@@ -3,7 +3,7 @@ import { useOfficeAvailability } from "@/features/office-settings/office-availab
 import { officeAccessMessages } from "@/features/office-suite/office-access-messages";
 import { Suspense, useState, type ComponentType, type ReactNode } from "react";
 import { ErrorBoundary } from "react-error-boundary";
-import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
+import { adminShellMessages } from "@/i18n/locales/admin-shell";
 import { Button } from "@/components/ui/button";
 import { Link, Navigate, Route, useLocation } from "react-router-dom";
 import { useCanAccess } from "ra-core";
@@ -49,7 +49,7 @@ function WorkspaceSlot({
   let Component = slots.get(key);
   if (!Component) {
     const page = preloadablePage(async () => {
-      const exported = (await loadWorkspaceModule({ id, version }))[slot];
+      const exported = (await loadWorkspaceModule({ id, version }, slot))[slot];
       if (typeof exported !== "function")
         throw new Error("Missing workspace module export");
       return { default: exported as ComponentType<SlotProps> };
@@ -127,7 +127,7 @@ function DayNavigation({
     action: "list",
   });
   const { search } = useLocation();
-  const t = useMessages(studioWorkspaceMessages);
+  const t = useMessages(adminShellMessages);
   const params = new URLSearchParams(search);
   const tasks = params.get("view") === "day-tasks";
   if (tasks && isPending) return <RouteLoading />;

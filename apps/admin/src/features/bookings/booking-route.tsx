@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { BookingPage } from "./booking-page";
 import { WorkspaceOptionLoadError } from "@/features/workspace-options/workspace-option-load-error";
 import { Navigate, useLocation } from "react-router-dom";
@@ -8,12 +8,15 @@ import { RouteLoading } from "@/components/admin/route-loading";
 import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
 import { useMessages } from "@/i18n/core";
 import { bookingMessages } from "@/features/bookings/booking-messages";
-import { BookingWorkspacePicker } from "@/features/bookings/booking-workspace-picker";
 import { isBookingPlatformHost } from "@/features/bookings/booking-organization-link";
 import { BookingSignInRecovery } from "@/features/bookings/booking-sign-in-recovery";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import { useSessionReadsPaused } from "@/auth/logout-progress";
 import { useSessionGeneration } from "@/auth/session-scope";
+const BookingWorkspacePicker = lazy(async () => ({
+  default: (await import("./booking-workspace-picker")).BookingWorkspacePicker,
+}));
+
 export function BookingRoute({ services }: { services: AppServices }) {
   const readsPaused = useSessionReadsPaused();
   const sessionGeneration = useSessionGeneration();
@@ -37,11 +40,13 @@ export function BookingRoute({ services }: { services: AppServices }) {
       : null);
   if (tenantId === null)
     return availability?.data ? (
-      <BookingWorkspacePicker
-        apiClient={services.apiClient}
-        hostname={hostname}
-        allowedTenantIds={bookingTenantIds}
-      />
+      <Suspense fallback={<RouteLoading />}>
+        <BookingWorkspacePicker
+          apiClient={services.apiClient}
+          hostname={hostname}
+          allowedTenantIds={bookingTenantIds}
+        />
+      </Suspense>
     ) : (
       <WorkspaceOptionLoadError retry={availability?.retry} />
     );

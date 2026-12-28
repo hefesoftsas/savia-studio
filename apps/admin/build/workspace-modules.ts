@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parse } from "acorn";
 import type { Plugin } from "vite";
 import {
   buildPersonalModule,
@@ -17,8 +20,52 @@ const hostEntries = new Map([
   ],
 ]);
 const prefix = "/workspace-modules/";
+const namespace = virtual + "/namespace/";
+const sharedPackages = new Set([
+  "react-router-dom",
+  "ra-core",
+  "@tanstack/react-query",
+]);
 type Key = keyof typeof modules;
 const keys = Object.keys(modules) as Key[];
+
+// Compile only first-party source files consisting of direct, named re-exports.
+// A release with initialization logic still uses its standalone entry.
+export function compiledSlots(source: string, descriptor: unknown): string[] {
+  const slots: string[] = [];
+  for (const node of parse(source, {
+    ecmaVersion: "latest",
+    sourceType: "module",
+  }).body) {
+    if (
+      node.type !== "ExportNamedDeclaration" ||
+      typeof node.source?.value !== "string" ||
+      !node.source.value.startsWith("@/features/")
+    )
+      return [];
+    for (const item of node.specifiers) {
+      if (
+        item.exported.type !== "Identifier" ||
+        item.local.type !== "Identifier" ||
+        item.exported.name !== item.local.name
+      )
+        return [];
+      const name = item.exported.name;
+      const key = JSON.stringify([descriptor, name]);
+      slots.push(
+        JSON.stringify(key) +
+          ":()=>import(" +
+          JSON.stringify(node.source.value) +
+          ").then(module=>({" +
+          name +
+          ":module." +
+          name +
+          "}))",
+      );
+    }
+  }
+  return slots;
+}
 
 // Only the platform release directory is executable. Store uploads never write
 // here. A publisher can mount a new immutable version alongside the defaults.
@@ -39,10 +86,12 @@ export function workspaceModulesPlugin(): Plugin {
     return prefix + modules[key].id + "/" + modules[key].version + "/";
   }
   let testing = false;
+  let productionBuild = false;
   return {
     name: "savia-workspace-modules",
     configResolved(config) {
       testing = config.mode === "test";
+      productionBuild = config.command === "build" && !testing;
     },
     resolveId(id) {
       if (id === virtual || id.startsWith(virtual + "/")) return "\0" + id;
@@ -51,14 +100,53 @@ export function workspaceModulesPlugin(): Plugin {
       // Workspace modules can request the whole namespace. Give that dynamic
       // entry its own boundary so the public locale hooks stay tree-shakable.
       if (id === "\0" + adminExports) return 'export * from "ra-core";';
+      if (id.startsWith("\0" + namespace)) {
+        const name = id.slice(namespace.length + 1);
+        if (!sharedPackages.has(name))
+          throw new Error("Invalid shared package");
+        return "export * as api from " + JSON.stringify(name) + ";";
+      }
       if (id === "\0" + virtual) {
-        const imports = shared.map(
-          (name) =>
+        // A direct dynamic import of a barrel already used by the host can
+        // retain its entire namespace in startup. Keep the full v1 ABI on a
+        // lazy facade, with the same underlying router and provider contexts.
+        const imports = shared.map((name) => {
+          const facade = sharedPackages.has(name);
+          const target = hostEntries.get(name) ?? (facade ? namespace + name : name);
+          return (
             JSON.stringify(name) +
             ":()=>import(" +
-            JSON.stringify(hostEntries.get(name) ?? name) +
-            ")",
-        );
+            JSON.stringify(target) +
+            ")" +
+            (facade && !hostEntries.has(name) ? ".then(module=>module.api)" : "")
+          );
+        });
+        // Bind the exact descriptor, including every asset digest and import, to
+        // an equivalent first-party entry in this build. The independent ZIP
+        // remains complete for other hosts and tenant-selected releases.
+        const bundled = productionBuild
+          ? (
+              await Promise.all(
+                keys
+                  .filter((key) =>
+                    ["pages", "bookings", "my-day", "office-suite"].includes(
+                      key,
+                    ),
+                  )
+                  .map(async (key) => {
+                    const { manifest } = await release(key);
+                    const file = fileURLToPath(
+                      new URL(
+                        "../workspace-modules/" + key + "/entry.ts",
+                        import.meta.url,
+                      ),
+                    );
+                    this.addWatchFile(file);
+                    return compiledSlots(readFileSync(file, "utf8"), manifest);
+                  }),
+              )
+            ).flat()
+          : [];
         const local = testing
           ? keys.map(
               (key) =>
@@ -73,6 +161,8 @@ export function workspaceModulesPlugin(): Plugin {
           JSON.stringify(modules) +
           ";export const dependencies={" +
           imports.join(",") +
+          "};export const bundled={" +
+          bundled.join(",") +
           "};export const tests={" +
           local.join(",") +
           "};"

@@ -1,0 +1,10 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "tw-animate-css";
+@import "./theme.css";
+
+/* This stylesheet can arrive after any route. Emit all shared utilities in
+   their original Tailwind order so base rules cannot override an earlier
+   responsive variant (for example, hidden and md:flex on the sidebar). */
+@source "../**/*.{ts,tsx}";
+@source not "../**/*.test.{ts,tsx}";

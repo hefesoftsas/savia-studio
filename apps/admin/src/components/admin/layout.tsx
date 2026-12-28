@@ -50,7 +50,7 @@ import { AppSidebar } from "@/components/admin/app-sidebar";
 import { WebMcpBridge } from "@/features/webmcp/bridge";
 import { Error } from "@/components/admin/error";
 import { Loading } from "@/components/admin/loading";
-import { SaviaRequestProvider } from "@/features/savia-request/savia-request-provider";
+import { RequestBoundary } from "@/features/savia-request/request-boundary";
 import { NotificationBell } from "@/features/notifications/notification-bell";
 import {
   ArrowLeft,
@@ -461,7 +461,7 @@ export const Layout = (props: CoreLayoutProps) => {
         aria-busy={closingSession}
       >
         <BrandingRealtimeSync />
-        <SaviaRequestProvider>
+        <RequestBoundary>
           <button
             type="button"
             data-skip-to-content=""
@@ -536,7 +536,7 @@ export const Layout = (props: CoreLayoutProps) => {
             />
             <PwaInstallBanner deferred={!cookieConsentDecided} />
           </main>
-        </SaviaRequestProvider>
+        </RequestBoundary>
         <Notification />
       </SidebarProvider>
       {closingSession && <LogoutTransition />}

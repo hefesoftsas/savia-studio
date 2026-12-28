@@ -271,3 +271,70 @@ test("uses the grid preload and still counts any statically imported records cat
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("charges the exact compiled route, stylesheet and sidebar, or the complete standalone release", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "savia-compiled-metrics-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = "workspace-modules/custom.personal-pages/2.0.0/";
+  const release = {
+    id: "custom.personal-pages",
+    version: "2.0.0",
+    apiVersion: 1,
+    routes: { "/pages/:pageId?": "PagesPage", "/save-link": "SaveLinkPage" },
+    sidebar: "PagesSidebar",
+    assets: [{ name: "screen.js", sha256: "a".repeat(64) }],
+    imports: ["react"],
+  };
+  const manifest = directory + "manifest.json";
+  const key = (slot) => JSON.stringify(JSON.stringify([release, slot]));
+  const files = {
+    "index.html": '<script src="/assets/main.js"></script>',
+    "assets/main.js": "export {};",
+    "assets/my-day-page-12345678.js": "export {};",
+    "assets/app-abcdefgh.js": 'import "./workspace-registry-12345678.js";',
+    "assets/workspace-registry-12345678.js": [
+      'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/entry.js","assets/page.css"])))=>i.map(i=>d[i]);',
+      'export const host={"react":()=>import("./legacy.js")};',
+      "export const compiled={",
+      key("PagesPage") +
+        ':()=>preload(()=>import("./entry.js"),__vite__mapDeps([0,1])),',
+      key("PagesSidebar") + ':()=>import("./sidebar.js"),',
+      key("SaveLinkPage") + ':()=>import("./other.js")};',
+    ].join("\n"),
+    "assets/entry.js": 'import "./shared.js";',
+    "assets/sidebar.js": 'import "./shared.js";',
+    "assets/shared.js": "export {};",
+    "assets/page.css": ".page{color:inherit}",
+    "assets/legacy.js": "export {};",
+    "assets/other.js": "export {};",
+    [manifest]: JSON.stringify(release),
+    [directory + "screen.js"]: "export function createModule(){}",
+  };
+  for (const [path, data] of Object.entries(files)) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await writeFile(join(root, path), data);
+  }
+  const report = await measureSpaBuild(root);
+  const names = (metric) => metric.assets.map(({ name }) => name);
+  const shell = names(report.privateShell);
+  assert.equal(shell.length, 3);
+  assert.deepEqual(
+    names(report.pagesHome),
+    [
+      ...shell,
+      manifest,
+      "assets/entry.js",
+      "assets/shared.js",
+      "assets/page.css",
+      "assets/sidebar.js",
+    ].sort(),
+  );
+  assert(names(report.authenticatedMyDay).includes("assets/sidebar.js"));
+  assert(!names(report.authenticatedMyDay).includes("assets/entry.js"));
+  release.assets[0].sha256 = "b".repeat(64);
+  await writeFile(join(root, manifest), JSON.stringify(release));
+  assert.deepEqual(
+    names((await measureSpaBuild(root)).pagesHome),
+    [...shell, manifest, directory + "screen.js", "assets/legacy.js"].sort(),
+  );
+});

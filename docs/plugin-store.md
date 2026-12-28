@@ -30,6 +30,14 @@ The initial Studio build includes the default releases. A new compatible
 version can be published independently without rebuilding Studio. Changes to
 the host contract or registered route set require a compatible host release.
 
+The production host can load one export directly from its own signed-off
+build for Pages, My Day, Bookings and Office. This path requires an exact match
+of the released descriptor, including asset digests and imports. It
+still fetches the versioned manifest and checks access. Independent ZIPs
+retain their original entry points and shared dependency contract. A
+different release, a new asset digest or an entry with initialization
+logic uses the standalone package. Keep those files available.
+
 1. Bump the module version and run `pnpm store:pack:personal pages` (omit
    `pages` to build all five). Review and approve the exact immutable ZIP
    in `dist/plugin-store/` through the private release process.

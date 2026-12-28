@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Download, MoreHorizontal, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
-import { pagesMessages } from "./messages";
+import { pagesHomeMessages } from "./home-messages";
 
 export function PagesOptions({
   disabled,
@@ -13,7 +13,7 @@ export function PagesOptions({
   onExport: () => void;
   onImport: () => void;
 }) {
-  const t = useMessages(pagesMessages);
+  const t = useMessages(pagesHomeMessages);
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const handledPointer = useRef(false);

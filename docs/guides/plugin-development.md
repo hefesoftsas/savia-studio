@@ -682,6 +682,14 @@ It can edit one selected text module at a time and test the full project.
 Reopen a published release to obtain newly attached originals; existing drafts
 are not overwritten.
 
+The store keeps small source maps as JSON and larger ones as gzip. If the
+compressed map exceeds the 1,800,000-byte storage budget, the server can
+encode repeated embedded assets once before compression. Opening a release
+restores the original file contents. This does not change the project size
+limit. An upload that still exceeds the storage budget returns HTTP 413.
+Upgrade every reader before writing this format. Older servers can read
+existing JSON and gzip records but cannot restore the new fragment encoding.
+
 Older packages uploaded without
 authoring sources, or whose historical source archives omitted required image
 assets, open the retained compiled JavaScript together with the original

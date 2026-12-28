@@ -2,6 +2,32 @@
 
 Personal screens use the workspace module registry. On a direct Pages visit, Admin can prepare the default module while it checks access. The selected release mounts only after authorization. The host and module share the session-scoped Pages cache so the verified startup index can satisfy the first list request.
 
+The release build compiles the direct re-exports in the Pages, My Day,
+Bookings and Office entries into independent lazy imports. The host compares the full
+release descriptor and requested export before using one. This includes the
+file digests and host import list. A different release uses its original
+integrity-checked script and styles. Both paths share the router, React,
+query client and locale contexts. The Pages sidebar can load without the
+page editor, the import tools or the other workspace screens. Pages loads the
+archive dialog on the first import or export. If the Office entry fails to
+download, its verified fallback reuses the same manifest and credentials.
+
+The initial list request uses a small shared reader. The list and editor
+use the same API client and session cache. Loading a document brings in
+the save, history, sharing and attachment methods. Keyboard focus alone
+does not start a different workspace or open an editor. The production
+check also verifies that precached application files exist on disk after
+Vite removes stylesheet-only JavaScript placeholders.
+
+The build keeps initial router bindings and effectful initialization together.
+The full namespace is available to independent releases on demand. When
+updating React Router, check the package versions, initialization and API
+identity in `build/router-surface.ts` and `build/router-surface.test.ts`.
+The route stylesheet plugin scans core screens and attaches the additional
+utilities to deferred feature entries. The browser loads the notification
+renderer with the first notice. The Request provider loads on the first
+Request visit and retains its workspace during later navigation.
+
 The Admin build retains every brand icon and variant. A build-time transform
 replaces the generated per-icon renderer with one shared React factory and interns
 identical SVG subtrees and long repeated geometry strings. It preserves geometry,
@@ -121,9 +147,11 @@ See [Cloudflare content compression](https://developers.cloudflare.com/speed/opt
 
 Imported upstream marketing screenshots and demo media with no references in
 Savia's application or templates are omitted. Workflow templates, viewers, native
-flows, both TypeScript services and the extension host remain available. The
-TypeScript workers contain different compiler versions and service adapters;
-they are retained rather than treating their similar sizes as proof of duplicates.
+flows and the extension host remain available. The standalone editor and the
+plugin editor share one emitted Monaco TypeScript worker bundle. Each plugin
+editor keeps its own completion session and mirrors the current project in
+memory, including TSX and JSX. When reviewing a build, verify cross-file
+completions as well as the worker count and the total emitted bytes.
 
 ## Measure and enforce
 
@@ -139,12 +167,16 @@ The report separates original files, all published files and compression sidecar
 Startup payloads follow static ESM imports from the emitted HTML. The
 private shell adds the private app entry. Office, Pages and authenticated
 My Day each add the dependencies of the selected route. Workspace modules
-include the selected release manifest, its assets and the shared host imports it requests.
+include the manifest and the complete dependency closure of the selected
+entry. For exact compiled matches, the measurement follows the registry
+import and its Vite preload assets. Other releases include the standalone
+files and their declared host imports.
 The release build retains the existing 85 MB originals, 1.5 MB compressed boot
 and 2 MB compressed My Day limits. The separate `verify:navigation` command
-checks stricter route budgets and lazy entry points. These targets were
-developed for standalone screens. Flows, Studio and Request limit speculative
-hints to 2, 5 and 13 assets respectively. Studio gives its stylesheet
+checks stricter route budgets and lazy entry points. The Office home limit
+is 360,000 gzip bytes in 30 requests. Pages allows 320,000 in 25 requests
+and Studio records allows 496,000 in 43. Flows, Studio and Request limit
+speculative hints to 2, 5 and 13 assets respectively. Studio gives its stylesheet
 priority over the list icons. A direct link to a tenant's records list
 can also preload Dexie without opening a database. The authorized route
 still loads any remaining dependencies. Slow connections and data saver

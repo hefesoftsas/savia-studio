@@ -2,8 +2,8 @@ import { catalog } from "virtual:savia-workspace-modules";
 import { loadWorkspaceModule } from "@/features/personal-plugins/module-loader";
 
 export function preloadPersonalScreen(screen: keyof typeof catalog) {
-  const { id, version } = catalog[screen];
-  return loadWorkspaceModule({ id, version });
+  const { id, version, routes } = catalog[screen];
+  return loadWorkspaceModule({ id, version }, Object.values(routes)[0]);
 }
 
 export const loadStudioEngine = () => import("@/features/studio-engine/app");

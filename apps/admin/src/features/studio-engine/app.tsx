@@ -94,7 +94,7 @@ import { prepareSourceFormControls } from "./source-form-controls";
 import { prepareStudioDrawer } from "./studio-drawer";
 import { Loading, Modal } from "./record-editor-surface";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Toaster, toast } from "@/components/admin/toast";
+import { StudioToaster, toast } from "./studio-notices";
 import {
   ArrowUpRight,
   Plus,
@@ -2998,7 +2998,7 @@ function App({
         view !== "screens" &&
         view !== "remove-screen" &&
         recordEditor}
-      {!embedded ? <Toaster position="bottom-right" richColors /> : null}
+      {!embedded ? <StudioToaster /> : null}
     </div>
   );
 }

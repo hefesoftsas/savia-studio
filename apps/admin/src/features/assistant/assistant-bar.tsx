@@ -68,7 +68,9 @@ export function AssistantBar({
             !mobileNavigation &&
               "h-10 shrink-0 gap-2 rounded-lg px-3",
           )}
-          onFocus={preparePanel}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") preparePanel();
+          }}
           onPointerDown={preparePanel}
           aria-label={t("Abrir asistente")}
         >

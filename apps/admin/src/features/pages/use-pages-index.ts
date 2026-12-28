@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "@/api/api-client";
 import { isReadAccessDenied } from "@/queries/read-state";
-import { PagesClient, type PageSummary } from "./client";
+import { PageIndexClient } from "./index-client";
+import type { PageSummary } from "./client";
 import { subscribePageChanges } from "./page-events";
 import { subscribePageIndexDenials } from "@/api/pages-read-cache";
 
 export function usePagesIndex(api: ApiClient, enabled = true, query = "") {
-  const client = useMemo(() => new PagesClient(api), [api]);
+  const client = useMemo(() => new PageIndexClient(api), [api]);
   const initial = useMemo(
     () => (enabled ? client.cachedList(query) : undefined),
     [client, enabled, query],

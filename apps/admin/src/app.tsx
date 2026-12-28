@@ -22,8 +22,8 @@ import {
 import { WorkspaceOptionAvailabilityProvider } from "@/features/workspace-options/workspace-option-availability";
 import { prefetchWidgetCatalogs } from "@/features/workspace-catalog/catalog-read";
 import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
+import { readPagesList } from "@/features/pages/list-pages";
 import { pagesReadCache } from "@/api/pages-read-cache";
-import { PagesClient } from "@/features/pages/client";
 import { useMessages } from "@/i18n/core";
 import { shellUiMessages } from "@/i18n/locales/shell-ui";
 import { loadingMessages } from "@/i18n/locales/loading";
@@ -328,7 +328,7 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
             if (initial?.pages && pathname === "/pages" && !search) {
               if (initialIndex) pagesReadCache(apiClient, initialIndex);
               // The index shares this request and owns errors and retries.
-              void new PagesClient(apiClient).list().catch(() => {});
+              void readPagesList(apiClient).catch(() => {});
             }
             return initial;
           }}

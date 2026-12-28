@@ -54,7 +54,7 @@ SAVIA_ADMIN_IGNORE_ENV_FILES=true SAVIA_DEV_USE_LOCAL_API=true SAVIA_ADMIN_OUT_D
 node scripts/build-runner-soak.mjs "$stage/soak.mjs"
 mkdir -p "$stage/scripts/personal-visual"
 cp scripts/personal-regression.mjs scripts/test-personal-offline.sh "$stage/scripts/"
-cp scripts/personal-visual/capture.mjs "$stage/scripts/personal-visual/"
+cp scripts/personal-visual/capture.mjs scripts/personal-visual/audit.mjs "$stage/scripts/personal-visual/"
 node "$stage/soak.mjs" 60
 ```
 

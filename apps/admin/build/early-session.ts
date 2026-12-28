@@ -86,14 +86,16 @@ export function privateStartup(bundle: Record<string, Entry>) {
     routes: {
       // Workspace releases resolve their version after authentication.
       // Only standalone entries can have static direct-link hints.
-      ...(lookup("/src/features/office-suite/office-suite-page.tsx")
+      ...(!lookup("virtual:savia-workspace-modules") &&
+      lookup("/src/features/office-suite/office-suite-page.tsx")
         ? {
             "#/office-suite": route(
               "/src/features/office-suite/office-suite-page.tsx",
             ),
           }
         : {}),
-      ...(lookup("/src/features/pages/pages-page.tsx")
+      ...(!lookup("virtual:savia-workspace-modules") &&
+      lookup("/src/features/pages/pages-page.tsx")
         ? { "#/pages": route("/src/features/pages/pages-page.tsx") }
         : {}),
       "#/studio": route("/src/features/studio/studio-page.tsx"),

@@ -1,3 +1,5 @@
+import { routeStyles } from "./build/route-styles.ts";
+import { routerBundles } from "./build/router-surface.ts";
 import { workspaceModulesPlugin } from "./build/workspace-modules.ts";
 import { companionDownloadsResponse } from "./src/companion-downloads-catalog.ts";
 import { PUBLIC_VISITOR_ROUTE_DENYLIST } from "./src/pwa/deployment-recovery.ts";
@@ -70,6 +72,8 @@ export default defineConfig({
         },
       },
     },
+    routeStyles(),
+    routerBundles(),
     workspaceModulesPlugin(),
     earlySessionPlugin(),
     nativePolyglotEntries(),
@@ -155,6 +159,10 @@ export default defineConfig({
           "index.html",
           "assets/*.js",
           "assets/*.css",
+          // The package manifest is the version gate even for precompiled
+          // entries. Let Workbox revision it with the corresponding build.
+          "workspace-modules/*/*/manifest.json",
+          "workspace-modules/custom.personal-office-suite/*/screen.js",
           "*.{ico,png,svg,webp,webmanifest}",
         ],
         manifestTransforms: [

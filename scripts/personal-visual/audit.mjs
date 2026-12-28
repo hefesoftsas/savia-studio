@@ -1,3 +1,17 @@
+export const officeRequiredContent = [
+  "Suite de ofimática",
+  "Nuevo documento",
+  "Documento",
+  "Hoja de cálculo",
+  "Presentación",
+  "Guardar documento en",
+  "Nombre del documento",
+  "Crear y guardar",
+  "Documentos guardados",
+  "Plan comercial.docx",
+  "Presupuesto anual.xlsx",
+];
+
 // Inspect Chromium's computed accessible names, including aria-labelledby.
 export async function auditScreen(page) {
   const session = await page.context().newCDPSession(page);
@@ -76,6 +90,10 @@ export async function auditScreen(page) {
   await page.keyboard.press("Shift+Tab");
   return {
     controls: controls.length,
+    sidebarVisible: await page
+      .locator('[data-slot="sidebar-container"]')
+      .first()
+      .isVisible(),
     unnamed,
     focus,
     dark: await page.evaluate(() =>
@@ -86,6 +104,34 @@ export async function auditScreen(page) {
 
 // Each probe stops before any write, upload, booking or notification.
 export async function keyboardAction(page, scenario) {
+  if (scenario === "office-suite") {
+    // Older compositions expose an inline form; newer ones may open a dialog.
+    const create = page
+      .getByRole("button", { name: /^(Crear|Crear documento)$/ })
+      .first();
+    const dialog = page.getByRole("dialog");
+    if (await create.isVisible()) {
+      await create.focus();
+      await page.keyboard.press("Enter");
+      await dialog.waitFor({ state: "visible" });
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      return { mode: "dialog", opened: true, escaped: true };
+    }
+    const presentation = page
+      .getByRole("button", { name: /Presentación/ })
+      .first();
+    const document = page.getByRole("button", { name: /Documento/ }).first();
+    await presentation.focus();
+    await page.keyboard.press("Enter");
+    if ((await presentation.getAttribute("aria-pressed")) !== "true")
+      throw new Error("Presentation selection did not change");
+    await document.focus();
+    await page.keyboard.press("Space");
+    if ((await document.getAttribute("aria-pressed")) !== "true")
+      throw new Error("Document selection did not change");
+    return { mode: "inline", selected: true, restored: true };
+  }
   const [name, selector] = {
     "my-day": ["Add to my day", '[role="dialog"]'],
     "my-pages": ["Pages options", '[role="menu"]'],

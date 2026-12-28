@@ -1,3 +1,5 @@
+import type { ApiClient } from "@/api/api-client";
+import type { TenantOptionsState } from "./savia-request-scope";
 import type { FlowSummary, RequestFlow } from "./types";
 
 export type SaviaRequestSnapshot = {
@@ -49,4 +51,18 @@ export function clearSaviaRequestSnapshot(scope?: string | undefined): void {
 
 export function clearAllSaviaRequestSnapshots(): void {
   snapshots.clear();
+}
+
+export type TenantOptionsRead = {
+  client: ApiClient;
+  generation: number;
+  state: TenantOptionsState;
+};
+
+export const tenantOptionsCache: { current: TenantOptionsRead | null } = {
+  current: null,
+};
+
+export function clearCachedTenantOptions(): void {
+  tenantOptionsCache.current = null;
 }

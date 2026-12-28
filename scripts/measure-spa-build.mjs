@@ -8,6 +8,78 @@ const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(repository, "apps/admin/package.json"));
 const { parse } = require("acorn");
 
+function walkAst(root, callback) {
+  const queue = [root];
+  while (queue.length) {
+    const node = queue.pop();
+    if (!node || typeof node !== "object") continue;
+    if (node.type) callback(node);
+    for (const child of Object.values(node)) {
+      if (Array.isArray(child))
+        queue.push(...child.filter((x) => x && typeof x === "object"));
+      else if (child && typeof child === "object") queue.push(child);
+    }
+  }
+}
+function localImport(name, specifier) {
+  return specifier.startsWith("/")
+    ? specifier.slice(1)
+    : join(dirname(name), specifier).replaceAll("\\", "/");
+}
+
+// Recover the concrete static import targets from the production registry.
+// This follows Vite's preload wrapper, retaining the manifest and the full
+// dependency closure, without guessing bundle names from component names.
+export function workspaceImports(name, ast) {
+  const imports = new Map();
+  walkAst(ast, (node) => {
+    if (
+      node.type !== "Property" ||
+      node.value?.type !== "ArrowFunctionExpression"
+    )
+      return;
+    const key = node.key.value ?? node.key.name;
+    walkAst(node.value, (child) => {
+      if (child.type !== "ImportExpression") return;
+      const source = child.source;
+      const specifier =
+        source.type === "TemplateLiteral" && !source.expressions.length
+          ? source.quasis[0].value.cooked
+          : source.value;
+      if (typeof specifier === "string")
+        imports.set(key, localImport(name, specifier));
+    });
+  });
+  return imports;
+}
+
+export async function compiledWorkspaceEntries(root) {
+  const entries = new Map();
+  const assets = await readdir(join(root, "assets")).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  for (const file of assets.filter((file) =>
+    /^workspace-registry-[\w-]{8}\.js$/.test(file),
+  )) {
+    const name = "assets/" + file;
+    const ast = parse(await readFile(join(root, name), "utf8"), {
+      ecmaVersion: "latest",
+      sourceType: "module",
+    });
+    for (const [key, target] of workspaceImports(name, ast)) {
+      if (typeof key !== "string" || !key.startsWith("[{")) continue;
+      if (
+        !/^assets\/[\w-]+\.js$/.test(target) ||
+        !assets.includes(target.slice(7))
+      )
+        throw new Error("Missing compiled workspace entry");
+      entries.set(key, "/" + target);
+    }
+  }
+  return entries;
+}
+
 export async function measureSpaBuild(directory) {
   const root = resolve(directory);
   const files = new Map();
@@ -49,6 +121,7 @@ export async function measureSpaBuild(directory) {
   const privateApp = pick(/^assets\/app-[\w-]+\.js$/);
   const startupModules = [];
   const sharedImports = new Map();
+  const releases = new Map();
   const pagesModules = [];
   const officeModules = [];
   // Previous immutable releases can be served alongside the default. A cold
@@ -72,14 +145,13 @@ export async function measureSpaBuild(directory) {
     const officeRelease = name.includes("/custom.personal-office-suite/");
     const startup = manifest.access === "landing" || manifest.sidebar;
     if (!startup && !officeRelease) continue;
-    const assets = [
-      name,
-      ...manifest.assets.map((asset) => join(dirname(name), asset.name)),
-    ];
-    if (startup) startupModules.push(...assets);
-    if (officeRelease) officeModules.push(...assets);
-    if (name.includes("/custom.personal-pages/")) pagesModules.push(...assets);
-    sharedImports.set(name, new Set(manifest.imports));
+    // Resolve the exact descriptor against the production registry after
+    // visiting the shell. Older hosts use the standalone, SRI-verified ZIP.
+    const slots = [Object.values(manifest.routes ?? {})[0], manifest.sidebar]
+      .filter(Boolean)
+      .map((slot) => JSON.stringify([manifest, slot]));
+    releases.set(name, { manifest, slots, startup, officeRelease });
+    sharedImports.set(name, new Set([...manifest.imports, ...slots]));
   }
   const flowsHost = pick(/^assets\/savia-flows-page-[\w-]{8}\.js$/);
   const studioPage = pick(/^assets\/studio-page-[\w-]{8}\.js$/);
@@ -93,7 +165,9 @@ export async function measureSpaBuild(directory) {
   if (
     !privateApp ||
     (!myDay &&
-      !startupModules.some((name) => name.includes("custom.personal-my-day/")))
+      ![...releases.keys()].some((name) =>
+        name.includes("custom.personal-my-day/"),
+      ))
   )
     throw new Error("Missing private app or My Day entry");
   // Vite emits eight-character hashes. Both app entries (shell and
@@ -112,24 +186,6 @@ export async function measureSpaBuild(directory) {
   ];
   const cache = new Map();
   const preloads = new Map();
-  function walkAst(root, callback) {
-    const queue = [root];
-    while (queue.length) {
-      const node = queue.pop();
-      if (!node || typeof node !== "object") continue;
-      if (node.type) callback(node);
-      for (const child of Object.values(node)) {
-        if (Array.isArray(child))
-          queue.push(...child.filter((x) => x && typeof x === "object"));
-        else if (child && typeof child === "object") queue.push(child);
-      }
-    }
-  }
-  function localImport(name, specifier) {
-    return specifier.startsWith("/")
-      ? specifier.slice(1)
-      : join(dirname(name), specifier).replaceAll("\\", "/");
-  }
   const sharedEntries = new Map();
   async function dependencies(name) {
     if (cache.has(name)) return cache.get(name);
@@ -192,30 +248,9 @@ export async function measureSpaBuild(directory) {
       });
       // Resolve only the host dependencies requested by the initial modules.
       if (sharedImports.size)
-        walkAst(ast, (node) => {
-          if (
-            node.type !== "Property" ||
-            ![...sharedImports.values()].some((imports) =>
-              imports.has(node.key.value ?? node.key.name),
-            ) ||
-            node.value.type !== "ArrowFunctionExpression"
-          )
-            return;
-          walkAst(node.value, (child) => {
-            if (child.type !== "ImportExpression") return;
-            const source = child.source;
-            const specifier =
-              source.type === "TemplateLiteral" &&
-              source.expressions.length === 0
-                ? source.quasis[0].value.cooked
-                : source.value;
-            if (typeof specifier === "string")
-              sharedEntries.set(
-                node.key.value ?? node.key.name,
-                localImport(name, specifier),
-              );
-          });
-        });
+        for (const [key, target] of workspaceImports(name, ast))
+          if ([...sharedImports.values()].some((imports) => imports.has(key)))
+            sharedEntries.set(key, target);
       for (const node of ast.body) {
         if (
           node.type === "ImportDeclaration" ||
@@ -286,6 +321,25 @@ export async function measureSpaBuild(directory) {
   // Discover which entry the shell preloads. Static imports of either file
   // are still followed normally. Count all candidates if metadata is absent.
   const privateShell = await closure(privateEntries);
+  for (const [name, { manifest, slots, startup, officeRelease }] of releases) {
+    const compiled = slots.map((key) => sharedEntries.get(key));
+    const native = compiled.length > 0 && compiled.every(Boolean);
+    const assets = native
+      ? [name, ...compiled]
+      : [
+          name,
+          ...manifest.assets.map((asset) => join(dirname(name), asset.name)),
+        ];
+    if (native) sharedImports.delete(name);
+    else sharedImports.set(name, new Set(manifest.imports));
+    if (startup) {
+      if (native && manifest.sidebar && manifest.access !== "landing")
+        startupModules.push(name, compiled.at(-1));
+      else startupModules.push(...assets);
+    }
+    if (officeRelease) officeModules.push(...assets);
+    if (name.includes("/custom.personal-pages/")) pagesModules.push(...assets);
+  }
   // Check the union for private imports. A visitor only loads their own route.
   const publicEntries = js
     .map(([name]) => name)

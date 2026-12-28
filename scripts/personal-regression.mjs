@@ -56,7 +56,8 @@ try {
   process.env.PERSONAL_VISUAL_BASE_URL =
     "http://127.0.0.1:" + server.address().port;
   process.env.PERSONAL_VISUAL_OUTPUT_DIR = output;
-  // Full compatibility reports always include all six scenarios.
+  process.env.PERSONAL_VISUAL_WEB_ROOT = root;
+  // Full compatibility reports always include all seven scenarios.
   delete process.env.PERSONAL_VISUAL_SCENARIOS;
   await import("./personal-visual/capture.mjs");
   if (process.exitCode)
@@ -86,8 +87,8 @@ for (const capture of captures) {
 }
 assert(
   Object.keys(snapshots).length ===
-    (process.env.SAVIA_PERSONAL_CERTIFY === "1" ? 18 : 12),
-  "Missing desktop or mobile captures",
+    (process.env.SAVIA_PERSONAL_CERTIFY === "1" ? 21 : 14),
+  "Missing captures for the requested viewports",
 );
 const previous = baselinePath ? (await load(baselinePath)).snapshots : null;
 if (baselinePath)

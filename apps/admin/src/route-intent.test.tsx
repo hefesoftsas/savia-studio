@@ -117,11 +117,16 @@ it("supports keyboard and pointer presses and skips external or disabled links",
   const target = screen.getByText("Connections");
   fireEvent.focus(screen.getByText("External"));
   expect(load).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByText("External"), { key: "Enter" });
   fireEvent.focus(target);
+  fireEvent.keyDown(target, { key: "Tab" });
+  expect(load).not.toHaveBeenCalled();
+  fireEvent.keyDown(target, { key: "Enter" });
+  expect(load).toHaveBeenCalledOnce();
   fireEvent.pointerDown(target, { button: 0 });
   expect(load).toHaveBeenCalledTimes(2);
   view.rerender(<Shell disabled />);
-  fireEvent.focus(target);
+  fireEvent.keyDown(target, { key: "Enter" });
   expect(load).toHaveBeenCalledTimes(2);
 });
 
@@ -134,7 +139,7 @@ it.each([
   vi.spyOn(PersonalIntegrationsPage, "preload").mockImplementation(load);
   render(<Shell />);
   vi.stubGlobal("navigator", network);
-  fireEvent.focus(screen.getByText("Connections"));
+  fireEvent.keyDown(screen.getByText("Connections"), { key: "Enter" });
   expect(load).not.toHaveBeenCalled();
 });
 

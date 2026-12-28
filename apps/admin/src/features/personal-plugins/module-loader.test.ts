@@ -231,3 +231,173 @@ it("recovers a failed Office helper import without retrying the manifest", async
     first.mockRestore();
   }
 });
+
+it.each(
+  [
+    [{ name: "screen.js", sha256: "g".repeat(64) }],
+    [{ name: "screen.js", sha256: "a".repeat(63) }],
+    [{ name: "other.js", sha256: "a".repeat(64) }],
+    [null],
+    [],
+    [manifest.assets[0], manifest.assets[0]],
+  ].map((assets) => [assets]),
+)(
+  "rejects malformed or ambiguous module assets before fetching code: %j",
+  async (assets) => {
+    const append = vi.spyOn(document.head, "append");
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(Response.json({ ...manifest, assets })),
+      );
+      await expect(loadWorkspaceModule(release)).rejects.toThrow(
+        "Invalid workspace module release",
+      );
+      expect(append).not.toHaveBeenCalled();
+    } finally {
+      append.mockRestore();
+    }
+  },
+);
+
+it("uses the compiled screen only for the matching immutable release", async () => {
+  const { bundled } = await import("virtual:savia-workspace-modules");
+  const screen = { PagesPage: () => null };
+  const load = vi.fn().mockResolvedValue(screen);
+  const signature = JSON.stringify([manifest, "PagesPage"]);
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        ...manifest,
+        assets: [{ name: "screen.js", sha256: "b".repeat(64) }],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json(manifest));
+  vi.stubGlobal("fetch", fetch);
+  bundled[signature] = load;
+  const append = vi
+    .spyOn(document.head, "append")
+    .mockImplementation((element) => {
+      if (element instanceof HTMLScriptElement)
+        queueMicrotask(() => element.dispatchEvent(new Event("error")));
+    });
+  try {
+    await expect(loadWorkspaceModule(release, "PagesPage")).rejects.toThrow(
+      "Could not load workspace module script",
+    );
+    const script = append.mock.calls[0]![0] as HTMLScriptElement;
+    expect(script.integrity).toBe(
+      "sha256-" + btoa(String.fromCharCode(0xbb).repeat(32)),
+    );
+    expect(script.src).toContain(
+      `/workspace-modules/custom.personal-pages/${release.version}/screen.js`,
+    );
+    expect(load).not.toHaveBeenCalled();
+    await expect(loadWorkspaceModule(release, "PagesPage")).resolves.toBe(
+      screen,
+    );
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(append).toHaveBeenCalledTimes(1);
+  } finally {
+    append.mockRestore();
+    delete bundled[signature];
+  }
+});
+
+it("uses the same verified Office release after a failed native import", async () => {
+  const { bundled } = await import("virtual:savia-workspace-modules");
+  const office = { id: "custom.personal-office-suite", version: "2.1.2" };
+  const descriptor = { ...manifest, ...office };
+  const signature = JSON.stringify([descriptor, "OfficeSuitePage"]);
+  const load = vi.fn().mockRejectedValue(new TypeError("Network error"));
+  const fetch = vi.fn().mockResolvedValue(Response.json(descriptor));
+  vi.stubGlobal("fetch", fetch);
+  bundled[signature] = load;
+  const append = vi
+    .spyOn(document.head, "append")
+    .mockImplementation((element) => {
+      if (element instanceof HTMLScriptElement)
+        queueMicrotask(() => element.dispatchEvent(new Event("error")));
+    });
+  try {
+    await expect(
+      loadWorkspaceModule(office, "OfficeSuitePage"),
+    ).rejects.toThrow("Could not load workspace module script");
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const script = append.mock.calls[0]![0] as HTMLScriptElement;
+    expect(script.integrity).toBe(
+      "sha256-" + btoa(String.fromCharCode(0xaa).repeat(32)),
+    );
+    expect(script.src).toContain(
+      "/workspace-modules/custom.personal-office-suite/2.1.2/screen.js",
+    );
+  } finally {
+    append.mockRestore();
+    delete bundled[signature];
+  }
+});
+
+it("shares one release check without evaluating other compiled screens", async () => {
+  const { bundled } = await import("virtual:savia-workspace-modules");
+  const release = { id: "custom.personal-pages", version: "2.1.1" };
+  const descriptor = { ...manifest, ...release };
+  const sidebar = JSON.stringify([descriptor, "PagesSidebar"]);
+  const page = JSON.stringify([descriptor, "PagesPage"]);
+  const simple = { PagesSidebar: () => null };
+  const document = { PagesPage: () => null };
+  const sidebarLoader = vi.fn().mockResolvedValue(simple);
+  const pageLoader = vi.fn().mockResolvedValue(document);
+  const fetch = vi.fn().mockResolvedValue(Response.json(descriptor));
+  vi.stubGlobal("fetch", fetch);
+  bundled[sidebar] = sidebarLoader;
+  bundled[page] = pageLoader;
+  try {
+    const first = loadWorkspaceModule(release, "PagesSidebar");
+    expect(loadWorkspaceModule(release, "PagesSidebar")).toBe(first);
+    await expect(first).resolves.toBe(simple);
+    expect(pageLoader).not.toHaveBeenCalled();
+    await expect(loadWorkspaceModule(release, "PagesPage")).resolves.toBe(
+      document,
+    );
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(sidebarLoader).toHaveBeenCalledOnce();
+    expect(pageLoader).toHaveBeenCalledOnce();
+  } finally {
+    delete bundled[sidebar];
+    delete bundled[page];
+  }
+});
+
+it("rejects ambiguous dependency and asset lists before executing any code", async () => {
+  const coordinates = { ...release, version: "2.1.9" };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        ...manifest,
+        ...coordinates,
+        imports: ["react", "react"],
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        ...manifest,
+        ...coordinates,
+        assets: [...manifest.assets, ...manifest.assets],
+      }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const append = vi.spyOn(document.head, "append");
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(
+        loadWorkspaceModule(coordinates, "AnotherSlot"),
+      ).rejects.toThrow("Invalid workspace module release");
+    }
+    expect(append).not.toHaveBeenCalled();
+  } finally {
+    append.mockRestore();
+  }
+});

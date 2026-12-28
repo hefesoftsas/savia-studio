@@ -17,6 +17,9 @@ export const adminShellMessages = {
     "Select row %{number}",
     "Selecionar linha %{number}",
   ],
+  "Mi día": ["Mi día", "My day", "Meu dia"],
+  Agenda: ["Agenda", "Agenda", "Agenda"],
+  Tareas: ["Tareas", "Tasks", "Tarefas"],
   "Cargando cabecera…": [
     "Cargando cabecera…",
     "Loading header…",

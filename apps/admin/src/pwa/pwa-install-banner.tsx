@@ -1,11 +1,14 @@
-import { useCallback, useState } from "react";
+import { lazy, Suspense, useCallback, useState } from "react";
 import { Download, X } from "lucide-react";
 import { useTranslate } from "ra-core";
 import { Button } from "@/components/ui/button";
 import { usePwaInstall } from "./use-pwa-install";
 import { usePwaInstallAction } from "./use-pwa-install-action";
-import { PwaInstallDialog } from "./pwa-install-dialog";
 import { cn } from "@/lib/utils";
+
+const PwaInstallDialog = lazy(async () => ({
+  default: (await import("./pwa-install-dialog")).PwaInstallDialog,
+}));
 
 export const PWA_BANNER_DISMISS_KEY = "savia.pwa.install-banner-dismissed";
 export const PWA_BANNER_DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -112,11 +115,15 @@ export function PwaInstallBanner({
         </div>
       </div>
 
-      <PwaInstallDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        platform={platform}
-      />
+      {dialogOpen && (
+        <Suspense fallback={null}>
+          <PwaInstallDialog
+            open={dialogOpen}
+            onOpenChange={setDialogOpen}
+            platform={platform}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

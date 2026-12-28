@@ -25,11 +25,13 @@ import {
 import { createReactAdminAuthProvider } from "./auth/react-admin-auth-provider";
 import { createLocalSession } from "./local-data/session";
 import { createWorkspaceManager } from "./local-data/workspaces";
-import { clearOfflineStoreScreens } from "./features/studio-engine/offline-store-screen";
+import { clearOfflineStoreScreens } from "./features/studio-engine/offline-store-cache";
 import { createAdminQueryClient } from "./queries/query-policy";
 import { clearStudioQueryCache } from "@/features/studio-engine/studio-query-cache";
-import { clearAllSaviaRequestSnapshots } from "@/features/savia-request/savia-request-cache";
-import { clearCachedTenantOptions } from "@/features/savia-request/savia-request-scope";
+import {
+  clearAllSaviaRequestSnapshots,
+  clearCachedTenantOptions,
+} from "@/features/savia-request/savia-request-cache";
 
 export function createAppServices(
   remoteSession = new BetterAuthOAuthSession({ apiUrl }),

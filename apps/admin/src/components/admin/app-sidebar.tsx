@@ -53,7 +53,6 @@ import {
 import { LinkBase, useNotify, useTranslate } from "ra-core";
 import { useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { TruncatedWithTooltip } from "@/components/ui/truncated-with-tooltip";
 import {
   Collapsible,
@@ -92,7 +91,7 @@ import { isReadAccessDenied } from "@/queries/read-state";
 import { useOnlineStatus } from "@/offline/use-online-status";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { WebMcpBridge } from "@/features/webmcp/bridge";
-import { useSaviaRequestWorkspace } from "@/features/savia-request/savia-request-provider";
+import { SaviaRequestWorkspaceContext } from "@/features/savia-request/savia-request-context";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import {
   platformConsoleHome,
@@ -406,7 +405,8 @@ export function AppSidebar() {
   const preferences = services.userPreferences;
   const { openMobile, setOpenMobile, state } = useSidebar();
   const viewport = useWorkspaceViewport();
-  const { active: saviaRequestActive } = useSaviaRequestWorkspace();
+  const saviaRequestActive =
+    useContext(SaviaRequestWorkspaceContext)?.active ?? false;
   const {
     isLoading,
     layout: defaultLayout,
@@ -1882,6 +1882,12 @@ function SortableNavigationItem({
 }) {
   const translate = useTranslate();
   const drag = useContext(DragContext);
+  const visibilityLabel = organizationMode
+    ? translate(
+        isHidden ? "savia.sidebar.showItem" : "savia.sidebar.hideItem",
+        { item: item.label },
+      )
+    : undefined;
   const sidebarSlot =
     !organizationMode && workspaceSidebarSlot(item.id, onNavigate);
   const showDropBefore =
@@ -1929,20 +1935,27 @@ function SortableNavigationItem({
             ) : null}
           </LinkBase>
           <div className="flex items-center">
-            <Switch
-              aria-label={translate(
-                isHidden ? "savia.sidebar.showItem" : "savia.sidebar.hideItem",
-                { item: item.label },
-              )}
-              checked={!isHidden}
-              className="mr-1 scale-75 origin-center shrink-0 cursor-pointer"
-              disabled={saving}
-              onCheckedChange={() => onToggleVisibility?.(item.id)}
-              title={translate(
-                isHidden ? "savia.sidebar.showItem" : "savia.sidebar.hideItem",
-                { item: item.label },
-              )}
-            />
+            {drag ? (
+              <drag.Switch
+                aria-label={visibilityLabel}
+                title={visibilityLabel}
+                checked={!isHidden}
+                className="mr-1 scale-75 origin-center shrink-0 cursor-pointer"
+                disabled={saving}
+                onCheckedChange={() => onToggleVisibility?.(item.id)}
+              />
+            ) : (
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={visibilityLabel}
+                title={visibilityLabel}
+                className="mr-1 size-5"
+                checked={!isHidden}
+                disabled={saving}
+                onChange={() => onToggleVisibility?.(item.id)}
+              />
+            )}
             <button
               aria-label={translate("savia.sidebar.moveUp", {
                 item: item.label,

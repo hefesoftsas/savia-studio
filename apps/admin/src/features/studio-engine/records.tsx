@@ -76,7 +76,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { toast } from "@/components/admin/toast";
+import { toast } from "./studio-notices";
 import {
   ArchiveRestore,
   Search,

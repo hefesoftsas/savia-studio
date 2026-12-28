@@ -235,7 +235,12 @@ it("groups only the private React Admin contexts and query client dependencies",
   expect(privateContextChunk("/repo/src/auth/usePermissions.js")).toBeNull();
   const query = "/repo/node_modules/@tanstack/query-core/build/modern/";
   expect(saviaManualChunk(query + "queryClient.js")).toBe("query-vendor");
-  expect(saviaManualChunk(query + "infiniteQueryObserver.js")).toBeUndefined();
+  // Unread notifications share a hook module with the paged inbox.
+  expect(saviaManualChunk(query + "infiniteQueryObserver.js")).toBe(
+    "query-vendor",
+  );
+  expect(saviaManualChunk(query + "queriesObserver.js")).toBeUndefined();
+  expect(saviaManualChunk(query + "hydration.js")).toBeUndefined();
 });
 
 it("groups the small static list icons without bundling the configurable catalog", () => {
@@ -251,6 +256,10 @@ it("groups the small static list icons without bundling the configurable catalog
     const path = root + icon + ".mjs";
     expect(saviaManualChunk(path)).toBe("list-icons");
     expect(saviaManualChunk(path + "?savia-configurable-icon")).toBeUndefined();
+  }
+  // Both public meetings and private tools share these actions.
+  for (const icon of ["copy", "share-2"]) {
+    expect(saviaManualChunk(root + icon + ".mjs")).toBe("icons");
   }
   expect(saviaManualChunk(root + "rocket.mjs")).toBeUndefined();
   expect(saviaManualChunk(root + "table-2.mjs.map")).toBeUndefined();
@@ -287,7 +296,6 @@ it("groups small list helpers without pulling in designer or validation code", (
   const shared = "/repo/packages/studio-shared/src/";
   for (const name of [
     "canonical-json",
-    "record-runtime",
     "record-table-columns",
     "field-label-values",
     "map-location-value",
@@ -300,6 +308,7 @@ it("groups small list helpers without pulling in designer or validation code", (
       "/repo/apps/admin/src/features/studio-engine/table-scroll.ts",
     ),
   ).toBe("record-helpers");
+  expect(adminModuleChunk(shared + "record-runtime.ts")).toBe("session-hooks");
   expect(adminModuleChunk(shared + "record-validation.ts")).toBeUndefined();
   expect(
     adminModuleChunk(
@@ -327,7 +336,8 @@ it("keeps optional menu and navigation controls outside the boot primitives", ()
   expect(
     bootPrimitiveChunk("/repo/apps/admin/src/components/ui/label.tsx?import"),
   ).toBe("boot-primitives");
-  expect(resolve("react-dialog")).toBeNull();
+  // The mobile sheet and notification bell open dialogs. Switches belong to the organizer.
+  expect(resolve("react-dialog")).toBe("boot-primitives");
   expect(resolve("react-switch")).toBeNull();
   expect(resolve("react-collection")).toBeNull();
   expect(resolve("react-menu")).toBeNull();
@@ -387,10 +397,13 @@ it("groups only the shell extension contracts and the static download icon", () 
     "packages/studio-shared/src/plugin-api.ts",
   ])
     expect(adminModuleChunk("/repo/" + file)).toBe("session-hooks");
-  for (const file of ["index", "runtime", "solution"])
+  for (const file of ["index", "runtime"])
     expect(
       adminModuleChunk(`/repo/packages/release-catalog/src/${file}.ts`),
-    ).toBeUndefined();
+    ).toBe("workspace-registry");
+  expect(
+    adminModuleChunk("/repo/packages/release-catalog/src/solution.ts"),
+  ).toBeUndefined();
   const icon = "/repo/node_modules/lucide-react/dist/esm/icons/download.mjs";
   expect(saviaManualChunk(icon)).toBe("loading-ui");
   expect(saviaManualChunk(icon + "?savia-configurable-icon")).toBeUndefined();
@@ -502,7 +515,12 @@ it("combines the Studio list transport and captions without eager history or des
   const resolve = group.name;
   if (typeof resolve !== "function") throw new Error("Missing isolated groups");
   expect(group.includeDependenciesRecursively).toBe(false);
-  for (const file of ["api.ts", "record-path.ts", "record-history-client.ts"]) {
+  for (const file of [
+    "api.ts",
+    "record-path.ts",
+    "record-history-client.ts",
+    "runtime.ts",
+  ]) {
     expect(resolve(root + "features/studio-engine/" + file)).toBe("studio-api");
   }
   for (const file of ["record-list.ts", "studio-screen-actions.ts"]) {
@@ -511,7 +529,6 @@ it("combines the Studio list transport and captions without eager history or des
   for (const file of [
     "features/studio-engine/record-history.tsx",
     "features/studio-engine/record-history-settings-form.tsx",
-    "features/studio-engine/runtime.ts",
     "i18n/locales/studio.ts",
     "i18n/locales/records.ts",
   ]) {
@@ -565,4 +582,23 @@ it("initializes shared navigation and registry exports before the hosted catalog
   expect(session?.moduleIds).toContain(values);
   expect(session?.moduleIds).not.toContain(catalog);
   expect(session?.imports).toEqual([]);
+});
+
+it("keeps the early session independent of UI and separates meeting logos from the lookup catalog", () => {
+  expect(
+    adminModuleChunk("/repo/packages/studio-shared/src/plugin-screens.ts"),
+  ).toBe("tenant-host");
+  expect(
+    adminModuleChunk(
+      "/repo/packages/studio-shared/src/plugin-locale-react.tsx",
+    ),
+  ).toBe("ui-base");
+  expect(
+    saviaManualChunk("/repo/node_modules/ra-core/dist/i18n/useTranslate.js"),
+  ).toBe("ui-base");
+  for (const logo of ["google-calendar", "microsoft-teams", "zoom"]) {
+    const file = "/repo/node_modules/@thesvg/react/dist/" + logo + ".js";
+    expect(saviaManualChunk(file)).toBe("meeting-icons");
+    expect(saviaManualChunk(file + "?savia-configurable-icon")).toBeUndefined();
+  }
 });

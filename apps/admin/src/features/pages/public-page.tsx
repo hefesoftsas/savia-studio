@@ -5,7 +5,7 @@ import { readResponseBodyWithInactivityTimeout } from "@/api/response-body-timeo
 import { Button } from "@/components/ui/button";
 import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
 import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
-import { pagesMessages } from "./messages";
+import { publicPageMessages } from "./public-page-messages";
 import "./public-page.css";
 
 type PublicNode = Record<string, unknown> & {
@@ -123,7 +123,7 @@ function PublicAttachment({
   mime: string;
   alt: string;
 }) {
-  const t = useMessages(pagesMessages);
+  const t = useMessages(publicPageMessages);
   const [asset, setAsset] = useState<{ url: string; mime: string }>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -432,7 +432,7 @@ export function PublicPage({
   token: string;
   pageId?: string;
 }) {
-  const t = useMessages(pagesMessages);
+  const t = useMessages(publicPageMessages);
   const locale = useAppLocale();
   const apiBase = (
     import.meta.env.VITE_SAVIA_API_URL ?? window.location.origin
