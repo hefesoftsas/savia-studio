@@ -34,7 +34,17 @@ jobs:
               break
             fi
           done
-          test -n "$run_id"
+          if [[ -z "$run_id" ]]; then
+            preview_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/deploy-preview.yml"
+            latest_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-preview.yml/runs?head_sha=$GITHUB_SHA&per_page=1" \
+              --jq '.workflow_runs[0].id // empty')" || latest_id=""
+            if [[ "$latest_id" =~ ^[0-9]+$ ]]; then
+              preview_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$latest_id"
+            fi
+            echo "::error::Cloudflare production requires a successful preview deployment of $GITHUB_SHA. See $preview_url"
+            printf '[Review Cloudflare preview](%s)\n' "$preview_url" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name preview-release --dir "$RUNNER_TEMP/preview-release"
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';

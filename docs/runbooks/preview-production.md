@@ -1,9 +1,9 @@
 # Preview and production
 
-Production is currently stopped. Its versioned definitions are retained so it can
-be rebuilt later; no production application is deployed. Production operations
-remain disabled until a separately authorized rebuild. See
-[production rebuild](production-rebuild.md) for the missing state and credentials.
+For a regular release, use the [Cloudflare deployment button](../guides/deploy-from-github.md#release-cloudflare-with-pulumi).
+Check the active workflows, `PRODUCTION_OPERATIONS_ENABLED` and the target
+stack before promotion. A fresh installation requires the separately
+reviewed [production rebuild procedure](production-rebuild.md).
 
 ## Delivery flow
 
@@ -180,12 +180,15 @@ If a released feature disappears after **Actualizar y recargar**:
 ## Promote to production
 
 1. Verify that preview succeeded for the current `main` commit and test preview.
-2. Open Actions → Deploy Savia production → Run workflow, selecting `main`.
+2. Use the [Cloudflare button](../../README.md#deploy) or open Actions → Deploy
+   Savia production → Run workflow. Select `main` and leave
+   `initialize_environment` off for an existing stack.
 3. The action checks a successful deployment job and its SHA-bound promotion
-   evidence artifact for that commit, then reruns CI. Evidence is retained for
-   30 days; an expired artifact requires rerunning the successful preview
-   workflow before promotion.
-4. Approve the pending `production` environment deployment.
+   evidence, then verifies the latest trusted push CI result for that commit.
+   The preview artifact has a 90-day maximum lifetime. The
+   [seven-day run cleanup](../onboarding/04-workflow.md#github-actions-run-retention)
+   can delete it sooner. Promote while both runs are available.
+4. Approve the pending `production-app` environment deployment.
 5. Review the ordered Worker deployments and domain migrations.
 6. Verify authentication separately from `/health`: an anonymous
    `/api/auth/get-session` request must return HTTP 200 (an empty session is
