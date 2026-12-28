@@ -23,9 +23,17 @@ export type SaviaUserIdentity = UserIdentity & {
 export const IMPERSONATION_CHANNEL_NAME = "savia:impersonation";
 export const IMPERSONATION_STORAGE_KEY = "savia:impersonation-changed";
 
+const localImpersonationStamps = new Set<string>();
+
+export function isLocalImpersonationStamp(stamp: unknown): boolean {
+  return typeof stamp === "string" && localImpersonationStamps.has(stamp);
+}
+
 export function broadcastImpersonationChange(): void {
   if (typeof window === "undefined") return;
   const stamp = `${Date.now()}-${Math.random()}`;
+  if (localImpersonationStamps.size >= 20) localImpersonationStamps.clear();
+  localImpersonationStamps.add(stamp);
   try {
     if (typeof BroadcastChannel !== "undefined") {
       const channel = new BroadcastChannel(IMPERSONATION_CHANNEL_NAME);

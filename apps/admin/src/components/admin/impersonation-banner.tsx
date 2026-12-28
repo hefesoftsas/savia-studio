@@ -5,6 +5,7 @@ import {
   broadcastImpersonationChange,
   IMPERSONATION_CHANNEL_NAME,
   IMPERSONATION_STORAGE_KEY,
+  isLocalImpersonationStamp,
   type SaviaUserIdentity,
 } from "@/auth/auth-session";
 import { rotateSessionScope } from "@/auth/session-scope";
@@ -30,7 +31,11 @@ export function ImpersonationBanner() {
       window.location.reload();
     };
     const onStorage = (event: StorageEvent) => {
-      if (event.key === IMPERSONATION_STORAGE_KEY && event.newValue) {
+      if (
+        event.key === IMPERSONATION_STORAGE_KEY &&
+        event.newValue &&
+        !isLocalImpersonationStamp(event.newValue)
+      ) {
         syncOtherTab();
       }
     };
@@ -39,7 +44,10 @@ export function ImpersonationBanner() {
     try {
       if (typeof BroadcastChannel !== "undefined") {
         channel = new BroadcastChannel(IMPERSONATION_CHANNEL_NAME);
-        channel.onmessage = () => syncOtherTab();
+        channel.onmessage = (event: MessageEvent<{ stamp?: unknown }>) => {
+          if (isLocalImpersonationStamp(event.data?.stamp)) return;
+          syncOtherTab();
+        };
       }
     } catch {
       channel = undefined;
