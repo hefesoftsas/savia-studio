@@ -316,6 +316,7 @@ export async function resolveImpersonatedActor(
   realActor: AppActor,
 ): Promise<{ actor: AppActor; expired: boolean }> {
   if (
+    !realActor ||
     realActor.credential?.kind === "personal-api-key" ||
     realActor.credential?.kind === "companion-runner"
   ) {

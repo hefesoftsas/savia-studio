@@ -74,7 +74,7 @@ export function authenticationMiddleware(
         }
         actor = resolved.actor;
         if (
-          actor.impersonation &&
+          actor?.impersonation &&
           isBlockedWhileImpersonating(context.req.method, context.req.path)
         ) {
           return Response.json(
