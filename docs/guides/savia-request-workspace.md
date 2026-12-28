@@ -532,11 +532,17 @@ incompatible contract changes.
 
 ### Local setup
 
-Standalone Request databases use migrations 0003_workspace.sql and
-0004_connectors.sql. The shared core database uses 0123_request_integrations.sql.
-Each has a corresponding PostgreSQL migration. Use the migration stream for
-the database that actually backs the service. Existing tenant purge operations
-also remove connector publications and private workspace records.
+Standalone Request databases use the migrations in `apps/savia-request/migrations`,
+including `0007_monitoring.sql`. Hosted Request and the API share the domain
+database and use `packages/db/migrations`, including `0123_request_integrations.sql`
+and `0139_request_monitoring.sql`. Both streams have PostgreSQL equivalents.
+
+Tenant deletion clears monitoring snapshots, contract alerts, connector
+publications and private workspace records in one transaction. All five
+monitoring tables must exist even when the tenant has never run a check.
+If cleanup failed because the tables were missing, apply the shared database
+migration and retry deletion with the same tenant name. The tenant stays
+inactive until the deletion completes.
 
 ## Workflows and shared actions
 
