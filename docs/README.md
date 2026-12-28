@@ -51,6 +51,8 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 
 - [Core localization](localization.md) — ES/EN/PT coverage, translated labels, locale formatting and regression checks.
 
+- [Deploy from GitHub](guides/deploy-from-github.md) — use the README buttons, set up Amplify OIDC and promote a Cloudflare preview through Pulumi.
+- [AWS Amplify Basic](guides/aws-amplify.md) — build a Gen 3 release, test it on an isolated Docker host and review the limits before publishing.
 - [PostgreSQL for Docker](guides/self-hosted-postgres.md) — optional database, offline SQLite import, backup and recovery.
 - [Licensing](licensing.md): revenue threshold, commercial licensing, source redistribution, and mandatory attribution.
 
@@ -61,6 +63,7 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 
 - [MCP collection sources](mcp-collection-sources.md): consume external read-only MCP tools as connected collections, with OAuth.
 - [Remote MCP](remote-mcp.md) covers per-tenant public and OAuth connections for ChatGPT, Claude and Antigravity.
+- [Working in Savia with an agent](guides/agent-control.md) covers the general MCP endpoint, Chrome WebMCP, plugin discovery and approvals.
 - [Virtual AI employees](guides/virtual-employees.md) — tenant ownership, employee access, files and collection scope.
 - [low-code-fields.md](low-code-fields.md) — field types, temporal values and consistent record display.
 

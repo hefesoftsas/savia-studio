@@ -1,4 +1,8 @@
-import { startCatalogRead, type MetadataRead } from "./catalog-read";
+import {
+  invalidateObjectCatalog,
+  startCatalogRead,
+  type MetadataRead,
+} from "./catalog-read";
 import { getSessionGeneration } from "@/auth/session-scope";
 import type { AuthSession } from "@/auth/auth-session";
 import type { ApiClient } from "@/api/api-client";
@@ -24,6 +28,8 @@ export function createWorkspaceManager(
 ) {
   const active = new Set<{
     close: () => void;
+    scope: string;
+    requestSync: () => void;
     store: Awaited<ReturnType<typeof openLocalStore>>;
   }>();
   let generation = 0;
@@ -48,6 +54,17 @@ export function createWorkspaceManager(
     return { scope, principal, permissions, current, expected, owner };
   };
   return {
+    /** Changes made through the API outside Studio's embedded transport. */
+    async reconcileRemoteChange(apiBasePath: string, catalogChanged: boolean) {
+      const { scope, current } = await workspaceScope(apiBasePath);
+      if (!current()) return;
+      if (catalogChanged)
+        await invalidateObjectCatalog(scope, revalidatedMetadata);
+      if (!current()) return;
+      for (const workspace of active) {
+        if (workspace.scope === scope) workspace.requestSync();
+      }
+    },
     async cachedMetadata<T>(
       apiBasePath: string,
       load: (signal: AbortSignal) => Promise<T>,

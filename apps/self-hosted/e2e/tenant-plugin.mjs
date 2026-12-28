@@ -1,4 +1,10 @@
+import {
+  verifyDelegatedOperations,
+  verifyDelegatedWrite,
+  verifyWebMcp,
+} from "./agent-tools.mjs";
 import { verifyNativeMcp } from "./native-mcp-client.mjs";
+import { openMemberSession } from "./chrome-devtools.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -34,6 +40,7 @@ function packExample() {
 // Local fixture only. Exercise a tenant-created Store package without any
 // private release module, pre-seeded server, provider credential or runner.
 export async function verifyTenantPlugin({
+  callGeneral,
   page,
   request,
   origin,
@@ -97,6 +104,14 @@ export async function verifyTenantPlugin({
   );
   expect(task.public).toBe(false);
   expect(visitor.public).toBe(true);
+  await verifyDelegatedOperations({
+    page,
+    origin,
+    tenant,
+    task,
+    recordId,
+    call: callGeneral,
+  });
   const publish = async (access, tool) => {
     const handle = "tasks-" + access;
     const server = await page.request.post(path, {
@@ -142,61 +157,90 @@ export async function verifyTenantPlugin({
   );
   expect(denied.isError).toBe(true);
   const browser = page.context().browser();
-  const member = await browser.newPage({ baseURL: origin });
+  const session = await openMemberSession(browser, origin);
+  const member = session.page;
   try {
-    const verifier = randomBytes(48).toString("base64url");
-    const state = randomBytes(24).toString("hex");
-    const resource = origin + endpoint;
-    const query = new URLSearchParams({
-      client_id: clientId,
-      response_type: "code",
-      redirect_uri: callback,
-      scope: "openid savia.api.read offline_access",
-      resource,
-      state,
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      code_challenge_method: "S256",
-    });
-    await member.goto(discovery.authorization_endpoint + "?" + query);
-    const login = member.locator('[data-oauth-form="sign-in"]');
-    await login.getByLabel("Correo electrónico", { exact: true }).fill(email);
-    await login.getByLabel("Contraseña", { exact: true }).fill(password);
-    await login.getByRole("button", { name: "Continuar", exact: true }).click();
-    await member.waitForURL((url) =>
-      ["/api/auth/mfa-enroll", "/api/auth/consent"].includes(url.pathname),
-    );
-    if (new URL(member.url()).pathname === "/api/auth/mfa-enroll") {
-      await member.getByLabel("Confirma tu contraseña").fill(password);
-      await member
-        .getByRole("button", { name: "Generar código de configuración" })
-        .click();
-      await member.getByText("Configurar manualmente", { exact: true }).click();
-      await expect(member.locator("[data-oauth-totp-uri]")).toContainText(
-        "otpauth://",
-      );
-      await member
-        .getByLabel("Código de autenticación", { exact: true })
-        .fill(totp(await member.locator("[data-oauth-totp-uri]").innerText()));
-      await member.getByRole("button", { name: "Activar y continuar" }).click();
-    }
-    await member.getByRole("button", { name: "Autorizar acceso" }).click();
-    await member.waitForURL(
-      (url) => url.pathname === "/docs" && url.searchParams.has("code"),
-    );
-    const redirect = new URL(member.url());
-    expect(redirect.searchParams.get("state")).toBe(state);
-    const exchange = await request.post(discovery.token_endpoint, {
-      form: {
-        grant_type: "authorization_code",
+    // Request a fresh, audience-bound grant for each client. Consent stays
+    // in the browser, including when reusing the authenticated session.
+    const authorize = async (clientId, resource, scope, signIn) => {
+      const verifier = randomBytes(48).toString("base64url");
+      const state = randomBytes(24).toString("hex");
+      const query = new URLSearchParams({
         client_id: clientId,
-        code: redirect.searchParams.get("code"),
+        response_type: "code",
         redirect_uri: callback,
-        code_verifier: verifier,
+        scope,
         resource,
+        state,
+        code_challenge: createHash("sha256")
+          .update(verifier)
+          .digest("base64url"),
+        code_challenge_method: "S256",
+      });
+      await member.goto(discovery.authorization_endpoint + "?" + query);
+      if (signIn) await signIn();
+      await expect(member.locator("[data-oauth-scopes]")).toContainText(
+        scope.includes("savia.api.write")
+          ? "savia.api.write"
+          : "savia.api.read",
+      );
+      await member.getByRole("button", { name: "Autorizar acceso" }).click();
+      await member.waitForURL(
+        (url) => url.pathname === "/docs" && url.searchParams.has("code"),
+      );
+      const redirect = new URL(member.url());
+      expect(redirect.searchParams.get("state")).toBe(state);
+      const exchange = await request.post(discovery.token_endpoint, {
+        form: {
+          grant_type: "authorization_code",
+          client_id: clientId,
+          code: redirect.searchParams.get("code"),
+          redirect_uri: callback,
+          code_verifier: verifier,
+          resource,
+        },
+      });
+      expect(exchange.status()).toBe(200);
+      return (await exchange.json()).access_token;
+    };
+    const login = member.locator('[data-oauth-form="sign-in"]');
+    const token = await authorize(
+      clientId,
+      origin + endpoint,
+      "openid savia.api.read offline_access",
+      async () => {
+        await login
+          .getByLabel("Correo electrónico", { exact: true })
+          .fill(email);
+        await login.getByLabel("Contraseña", { exact: true }).fill(password);
+        await login
+          .getByRole("button", { name: "Continuar", exact: true })
+          .click();
+        await member.waitForURL((url) =>
+          ["/api/auth/mfa-enroll", "/api/auth/consent"].includes(url.pathname),
+        );
+        if (new URL(member.url()).pathname === "/api/auth/mfa-enroll") {
+          await member.getByLabel("Confirma tu contraseña").fill(password);
+          await member
+            .getByRole("button", { name: "Generar código de configuración" })
+            .click();
+          await member
+            .getByText("Configurar manualmente", { exact: true })
+            .click();
+          await expect(member.locator("[data-oauth-totp-uri]")).toContainText(
+            "otpauth://",
+          );
+          await member
+            .getByLabel("Código de autenticación", { exact: true })
+            .fill(
+              totp(await member.locator("[data-oauth-totp-uri]").innerText()),
+            );
+          await member
+            .getByRole("button", { name: "Activar y continuar" })
+            .click();
+        }
       },
-    });
-    expect(exchange.status()).toBe(200);
-    const token = (await exchange.json()).access_token;
+    );
     const privateTools = await rpcBody(
       await rpc(request, token, "tools/list", {}, endpoint),
     );
@@ -229,6 +273,9 @@ export async function verifyTenantPlugin({
     // Admin authorization must resume the safe tab, without a tenant override.
     await expect(login.or(section)).toBeVisible({ timeout: 20000 });
     if (await login.isVisible()) {
+      // This is a new document reached after Admin's initial navigation.
+      // Its deferred script must handle sign-in instead of a native form POST.
+      await member.waitForLoadState("domcontentloaded");
       await login.getByLabel("Correo electrónico", { exact: true }).fill(email);
       await login.getByLabel("Contraseña", { exact: true }).fill(password);
       await login
@@ -250,6 +297,21 @@ export async function verifyTenantPlugin({
       rpc,
       rpcBody,
       visitor,
+    });
+    if (process.env.SAVIA_E2E_WEBMCP === "1")
+      await verifyWebMcp({ member, tenant, task, recordId, api });
+    await session.verify?.({ tenant, task, recordId });
+    await verifyDelegatedWrite({
+      member,
+      request,
+      discovery,
+      callback,
+      origin,
+      tenant,
+      api,
+      authorize,
+      rpc,
+      rpcBody,
     });
     await verifySdk({
       origin,
@@ -275,7 +337,7 @@ export async function verifyTenantPlugin({
       "Verified the tenant administrator, isolated Store example, OAuth record permission, public template and Admin links.",
     );
   } finally {
-    await member.close();
+    await session.close();
   }
 }
 

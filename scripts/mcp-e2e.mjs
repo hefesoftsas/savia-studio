@@ -125,7 +125,7 @@ try {
     "-d",
     "--wait",
     "--wait-timeout",
-    "180",
+    "480",
   ]);
   const values = Object.fromEntries(
     (await readFile(envPath, "utf8"))

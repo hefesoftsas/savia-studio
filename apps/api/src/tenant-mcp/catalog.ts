@@ -1,4 +1,21 @@
+import { canReadCollectionPage } from "@savia/studio-server/access-authorization";
+import { configurationTools } from "./configuration-tools";
+import { companionTools } from "./companion-tools";
+import { packageTools } from "./package-tools";
+import { collectionOptionTools, sourceDirectory } from "./source-tools";
+import { studioTools } from "./studio-tools";
+import { canEditMyDayWidgets, personalTools } from "./personal-tools";
+import { collectionTools } from "./record-tools";
+import { object, pathId, recordId, type Json, type Schema } from "./tool-input";
 import { sanitizeAssistantCopy } from "@savia/studio-shared/plugin-store";
+import { dashboardLayoutSchema } from "@savia/studio-shared/dashboard-layout";
+import { z } from "@hono/zod-openapi";
+import {
+  agentCatalogSources,
+  needsPluginRecords,
+  pluginRecords,
+  type AgentFocus,
+} from "./agent-screens";
 import { catalogSources } from "./selection";
 import {
   canDiscoverOperation,
@@ -15,13 +32,6 @@ import { dynamicOpenApi } from "../studio/dynamic-openapi";
 import { loadPluginMcpCatalog } from "../studio/plugin-mcp-catalog";
 import { requiredOAuthScope, SAVIA_WRITE_SCOPE } from "../auth/oauth-resource";
 
-type Json = Record<string, unknown>;
-type Schema = {
-  type: "object";
-  properties: Json;
-  required?: string[];
-  additionalProperties: boolean;
-};
 type Operation = {
   summary?: string;
   tags?: string[];
@@ -44,6 +54,8 @@ export type Tool = {
   description: string;
   group: string;
   plugin?: string;
+  pluginRecord?: true;
+  collection?: string;
   write: boolean;
   inputSchema: Schema;
   method: string;
@@ -53,15 +65,10 @@ export type Tool = {
   maxStringLength?: number;
   public?: true;
   execute?: (input: Json) => Promise<unknown>;
+  project?: (data: unknown) => unknown;
   fixedQuery?: Json;
   fixedBody?: Json;
 };
-const object = (properties: Json = {}, required: string[] = []): Schema => ({
-  type: "object",
-  properties,
-  required,
-  additionalProperties: false,
-});
 // OpenAPI references are local to the generated document. MCP clients receive
 // a self-contained schema, with recursive edges delegated to API validation.
 function expand(value: unknown, schemas: Json, seen: string[] = []): unknown {
@@ -118,17 +125,7 @@ function apiTool(
   const names = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
   if (names.length) {
     properties.path = object(
-      Object.fromEntries(
-        names.map((name) => [
-          name,
-          {
-            type: "string",
-            minLength: 1,
-            maxLength: 200,
-            pattern: "^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$",
-          },
-        ]),
-      ),
+      Object.fromEntries(names.map((name) => [name, pathId])),
       names,
     );
     required.push("path");
@@ -196,6 +193,23 @@ async function aiChannelEnabled(
   return flag === undefined || flag === true;
 }
 
+// The registered core routes are static for the lifetime of a Hono app.
+// Never cache a principal, tenant, generated Studio schema or grant decision.
+const coreDocuments = new WeakMap<
+  OpenAPIHono,
+  ReturnType<OpenAPIHono["getOpenAPI31Document"]>
+>();
+function coreDocument(app: OpenAPIHono) {
+  const cached = coreDocuments.get(app);
+  if (cached) return cached;
+  const document = app.getOpenAPI31Document({
+    openapi: "3.1.0",
+    info: { title: "Savia", version: "1" },
+  });
+  coreDocuments.set(app, document);
+  return document;
+}
+
 export async function operationCatalog(
   app: OpenAPIHono,
   db: D1Database,
@@ -204,8 +218,12 @@ export async function operationCatalog(
   manager: boolean,
   origin: string,
   allowed?: ReadonlySet<string>,
+  agent?: AgentFocus,
 ) {
-  const sources = catalogSources(allowed);
+  const sources = agent ? agentCatalogSources(agent) : catalogSources(allowed);
+  const screenObjects = needsPluginRecords(agent)
+    ? new Map<string, Set<string>>()
+    : undefined;
   const scope = `tenant:${tenantId}` as const;
   const policy = manager ? undefined : await loadAccessPolicy(db, actor, scope);
   const [
@@ -214,9 +232,10 @@ export async function operationCatalog(
     employees,
     availability,
     office,
+    canEditWidgets,
   ] = await Promise.all([
     sources.studio ? dynamicOpenApi(db, tenantId) : undefined,
-    loadPluginMcpCatalog(db, scope, policy, sources.plugins),
+    loadPluginMcpCatalog(db, scope, policy, sources.plugins, screenObjects),
     sources.employees
       ? db
           .prepare(
@@ -234,21 +253,70 @@ export async function operationCatalog(
           .bind(scope, tenantId)
           .first()
       : null,
+    agent &&
+    sources.core &&
+    (!agent.screen || agent.screen === "my-day") &&
+    (!agent.name || agent.name === "savia_save_my_day_widgets")
+      ? canEditMyDayWidgets(db, actor.principal.id, tenantId)
+      : false,
   ]);
   const tools: Tool[] = [];
   const presets: { name: string; plugin: string; operations: string[] }[] = [];
   const prefix = `/v1/studio/${tenantId}/api`;
+  if (studio && agent && !agent.plugin && !agent.collection) {
+    tools.push(...packageTools(prefix, manager, agent.screen));
+    if (
+      manager &&
+      actor.globalRoles.includes("platform_admin") &&
+      studio.paths["/sources"]?.get &&
+      (!agent.screen || agent.screen === "domain-sources")
+    )
+      tools.push(sourceDirectory(prefix));
+  }
+  if (
+    studio &&
+    agent &&
+    !agent.collection &&
+    !agent.plugin &&
+    (manager ||
+      policy?.grants.some(
+        ({ resource, action }) =>
+          action === "read" &&
+          resource.startsWith("page:") &&
+          canReadCollectionPage(policy, resource.slice(5)),
+      ))
+  )
+    tools.push(
+      ...studioTools(
+        prefix,
+        manager,
+        agent.screen === "studio" ? "page-administrator" : agent.screen,
+      ),
+    );
   if (studio)
     for (const [route, verbs] of Object.entries(studio.paths)) {
-      // No generic action dispatcher, credentials, plugin development or secret material.
+      // Do not expose webhook credentials or document delivery confirmations.
       if (
         !/^\/(published|record-bundles|objects|collection-relations|record-links|collection-catalog|collection-bindings|workflow-bundles|workflows|workflow-executions|workflow-receipts|workflow-inbox|notifications|crm-workspace|file)(\/|$)/.test(
           route,
         ) ||
-        /\/(webhook|secret|install|office|download)(\/|$)/.test(route)
+        /\/(webhook|secret|install|office|download)(\/|$)/.test(route) ||
+        (agent !== undefined &&
+          (/\/delivery(?:\/|$)/.test(route) ||
+            route === "/record-links/{object}/{id}"))
       )
         continue;
+      const notification = agent && /^\/notifications(?:\/|$)/.test(route);
       const collection = /^\/published\/([a-z][a-z0-9_]*)/.exec(route)?.[1];
+      const boundCollection =
+        collection ?? /^\/record-bundles\/([a-z][a-z0-9_]*)$/.exec(route)?.[1];
+      if (agent?.collection && boundCollection !== agent.collection) continue;
+      if (
+        agent?.plugin &&
+        (!boundCollection ||
+          !screenObjects?.get(agent.plugin)?.has(boundCollection))
+      )
+        continue;
       for (const [verb, op] of Object.entries(verbs)) {
         const action = (
           {
@@ -262,6 +330,7 @@ export async function operationCatalog(
         if (!action) continue;
         if (
           policy &&
+          !notification &&
           (!collection ||
             !policy.grants.some(
               (g) =>
@@ -271,12 +340,45 @@ export async function operationCatalog(
         )
           continue;
         const tool = apiTool(
-          prefix + route.replace(/^\/published\//, "/records/"),
+          notification
+            ? "/api" + route
+            : prefix + route.replace(/^\/published\//, "/records/"),
           verb.toUpperCase(),
-          op as Operation,
+          notification && route === "/notifications/read-all"
+            ? {
+                ...(op as Operation),
+                summary: "Mark the current workspace inbox as read",
+              }
+            : (op as Operation),
           studio.components.schemas,
         );
         if (!tool) continue;
+        if (boundCollection) tool.collection = boundCollection;
+        if (agent && (collection || route.startsWith("/record-links/"))) {
+          const path = tool.inputSchema.properties.path as Schema | undefined;
+          if (path?.properties.id) path.properties.id = recordId;
+        }
+        if (
+          agent &&
+          collection &&
+          verb === "get" &&
+          route === `/published/${collection}` &&
+          studio.paths[`/record-bundles/${collection}`]
+        ) {
+          const query = tool.inputSchema.properties.query as Schema | undefined;
+          if (query) {
+            query.properties.cursor = {
+              type: "string",
+              description:
+                "The nextCursor from the previous page of this query.",
+            };
+            query.properties.trash = {
+              type: "boolean",
+              description:
+                "List soft-deleted records instead of active records.",
+            };
+          }
+        }
         if (policy && collection) {
           // Do not advertise field names that have no matching grant.
           const grants = policy.grants.filter(
@@ -305,17 +407,110 @@ export async function operationCatalog(
         tools.push(tool);
       }
     }
+  if (studio && agent && !agent.screen)
+    for (const route of Object.keys(studio.paths)) {
+      const collection = /^\/published\/([a-z][a-z0-9_]{0,47})$/.exec(
+        route,
+      )?.[1];
+      if (
+        !collection ||
+        (agent?.collection && collection !== agent.collection) ||
+        (agent.plugin && !screenObjects?.get(agent.plugin)?.has(collection))
+      )
+        continue;
+      const record = studio.components.schemas[`${collection}_Record`] as
+        Schema | undefined;
+      if (agent.externalCollections && manager && record?.properties)
+        tools.push(
+          ...collectionOptionTools(prefix, collection, record.properties),
+        );
+      const local = Boolean(studio.paths[`/record-bundles/${collection}`]);
+      if (
+        !local &&
+        !(
+          manager &&
+          studio.paths["/record-links/{object}/{id}"]?.get &&
+          studio.paths[`/published/${collection}/{id}`]?.get
+        )
+      )
+        continue;
+      tools.push(
+        ...collectionTools(
+          prefix,
+          collection,
+          expand(record?.properties ?? {}, studio.components.schemas) as Json,
+          policy,
+          local,
+        ),
+      );
+    }
+  if (screenObjects?.size)
+    tools.push(...pluginRecords(tools, installed, screenObjects));
   if (availability) {
-    const core = app.getOpenAPI31Document({
-      openapi: "3.1.0",
-      info: { title: "Savia", version: "1" },
-    });
+    if (agent)
+      tools.push(
+        ...configurationTools(
+          prefix,
+          tenantId,
+          manager,
+          Boolean(agent.assistantConfiguration),
+          agent.screen,
+        ),
+      );
+    if (agent?.companion)
+      tools.push(
+        ...companionTools(availability["companion-recordings"], agent.screen),
+      );
+    if (agent)
+      tools.push(
+        ...personalTools(
+          tenantId,
+          Boolean(office),
+          agent.screen,
+          canEditWidgets,
+          availability["my-day"],
+        ),
+      );
+    const core = coreDocument(app);
     for (const [route, verbs] of Object.entries(core.paths ?? {})) {
       const tenantPath =
         /^\/v1\/(tenants|tenant-workspaces)\/\{tenantId\}(?:\/(?:workspace-options|user-preferences|pages-search-settings|office-settings|branding|user-capacity|my-day-widget-capabilities)(?:\/|$)|$)/.test(
           route,
         );
       const forms = route === "/v1/public-forms";
+      // These reads resolve the explicit tenant and check active membership.
+      const memberWorkspace =
+        agent &&
+        (route === "/v1/tenants/{tenantId}" ||
+          /^\/v1\/tenants\/\{tenantId\}\/(?:branding|office-settings|user-preferences\/dashboard-layout)$/.test(
+            route,
+          ) ||
+          route ===
+            "/v1/tenant-workspaces/{tenantId}/my-day-widget-capabilities");
+      const workspaceAvailability = agent && route === "/v1/workspace-options";
+      const platform = actor.globalRoles.includes("platform_admin");
+      // These extra operations belong to the signed-in surface only. They
+      // cannot be granted to a public or curated endpoint through this path.
+      const accessRoute =
+        agent &&
+        (route === "/v1/access-control/effective" ||
+          (manager &&
+            /^\/v1\/access-control\/(?:roles(?:\/\{id\})?|members|catalog|assignments\/\{principalId\}|audit(?:\/\{id\})?)$/.test(
+              route,
+            )));
+      const requestPage =
+        agent && manager && route === "/v1/request-pages/runs";
+      const requestResult =
+        agent &&
+        platform &&
+        tenantId > 0 &&
+        /^\/v1\/request-results\/flows\/\{flowId\}\/runs(?:\/\{runId\})?$/.test(
+          route,
+        );
+      const pageSearch =
+        agent &&
+        availability.pages &&
+        (route === "/v1/pages/search" || route === "/v1/pages/search/status");
       const crm =
         tenantId > 0 &&
         /^\/v1\/crm\/(contacts(?:\/\{contactId\})?|companies|deals|providers)$/.test(
@@ -323,7 +518,11 @@ export async function operationCatalog(
         );
       const booking =
         availability.bookingTenantIds.includes(tenantId) &&
-        route.startsWith("/v1/tenants/{tenantId}/booking");
+        (agent !== undefined
+          ? /^\/v1\/tenants\/\{tenantId\}\/booking(?:\/availability|\/reservations(?:\/\{id\}\/cancel)?)?$/.test(
+              route,
+            )
+          : route.startsWith("/v1/tenants/{tenantId}/booking"));
       const quotes =
         manager &&
         tenantId > 0 &&
@@ -335,18 +534,40 @@ export async function operationCatalog(
         office &&
         /^\/v1\/office-documents(?:$|\/(members|\{id\})(?:$|\/))/.test(route);
       if (
+        !accessRoute &&
+        !requestPage &&
+        !requestResult &&
+        !pageSearch &&
         !booking &&
         !quotes &&
         !pages &&
         !documents &&
         !crm &&
+        !memberWorkspace &&
+        !workspaceAvailability &&
         !(manager && (tenantPath || forms))
       )
         continue;
       for (const [verb, definition] of Object.entries(verbs ?? {})) {
         if (
           !["get", "post", "patch", "put", "delete"].includes(verb) ||
-          (route === "/v1/tenants/{tenantId}" && verb !== "get")
+          (route === "/v1/tenants/{tenantId}" && verb !== "get") ||
+          (accessRoute &&
+            verb !== "get" &&
+            (!manager ||
+              !(
+                (route === "/v1/access-control/roles" && verb === "post") ||
+                (route === "/v1/access-control/roles/{id}" &&
+                  ["patch", "delete"].includes(verb)) ||
+                (route === "/v1/access-control/assignments/{principalId}" &&
+                  verb === "put")
+              ))) ||
+          (requestPage && verb === "get" && !platform) ||
+          (memberWorkspace &&
+            !manager &&
+            verb !== "get" &&
+            !route.endsWith("/dashboard-layout")) ||
+          (route.endsWith("/my-day-widget-capabilities") && verb !== "get")
         )
           continue;
         const op = definition as Operation;
@@ -357,19 +578,57 @@ export async function operationCatalog(
         )
           continue;
         if (crm && verb !== "get" && !op.requestBody) continue;
-        const binding = forms
-          ? { tenantId }
-          : crm
-            ? { agencyId: tenantId }
-            : {};
+        let binding: Json = {};
+        if (workspaceAvailability || forms || requestPage)
+          binding = { tenantId };
+        if (crm) binding = { agencyId: tenantId };
+        if (accessRoute) {
+          binding = { scope };
+          if (!manager) binding.principalId = actor.principal.id;
+        }
+        if (requestResult) binding = { tenant: scope };
+        const bindQuery =
+          verb === "get" || requestResult || (accessRoute && verb === "delete");
         const tool = apiTool(
           route.replace("{tenantId}", String(tenantId)),
           verb.toUpperCase(),
           op,
           core.components?.schemas ?? {},
-          verb === "get" ? binding : {},
-          verb === "get" ? {} : binding,
+          bindQuery ? binding : {},
+          bindQuery ? {} : binding,
         );
+        if (tool && accessRoute && verb !== "get") {
+          const action = {
+            post: "Create a custom role",
+            patch: "Update a custom role",
+            delete: "Delete a custom role",
+            put: "Replace a member's custom role assignments",
+          }[verb];
+          tool.description = `${action} in this workspace using the current access revision. (${tool.id})`;
+          const body = tool.inputSchema.properties.body as Schema | undefined;
+          if (body) body.additionalProperties = false;
+        }
+        if (
+          tool &&
+          route.endsWith("/user-preferences/dashboard-layout") &&
+          verb === "put"
+        )
+          tool.inputSchema.properties.body = z.toJSONSchema(
+            dashboardLayoutSchema,
+            { io: "input" },
+          );
+        // Tenant administrators cannot change platform grants. Keep the
+        // writable schema aligned with the actor's actual authority.
+        if (tool && !actor.globalRoles.includes("platform_admin")) {
+          const body = tool.inputSchema.properties.body as Schema | undefined;
+          const key = route.endsWith("/office-settings")
+            ? "platformAllowed"
+            : route.endsWith("/pages-search-settings")
+              ? "allowed"
+              : undefined;
+          if (key && body?.properties) delete body.properties[key];
+          if (route.endsWith("/user-capacity") && verb !== "get") continue;
+        }
         if (tool) tools.push(tool);
       }
     }
@@ -473,6 +732,7 @@ export async function operationCatalog(
         tools.push({
           id,
           plugin,
+          collection: op.record?.collection,
           name: toolName(op.id, id),
           description: op.description,
           group,
@@ -537,7 +797,7 @@ export async function operationCatalog(
     }
     presets.push(preset);
   }
-  if (!sources.anonymous) return { tools, presets };
+  if (agent !== undefined || !sources.anonymous) return { tools, presets };
   const anonymous = await publicCatalog(
     db,
     scope,

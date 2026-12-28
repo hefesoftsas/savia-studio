@@ -1,3 +1,13 @@
+import {
+  agentOperationsPath,
+  agentValidationResult,
+  agentScreensPath,
+  agentScreenPage,
+  type SaviaAgentScreenPage,
+  type SaviaAgentScreenQuery,
+  type SaviaAgentOperationPage,
+  type SaviaAgentOperationQuery,
+} from "./agent-tools";
 import { retryDeadline } from "@savia/studio-shared/retry-after";
 import { hasRecordFilters } from "@savia/studio-shared/record-filter-input";
 import {
@@ -145,6 +155,106 @@ export class SaviaApiClient {
 
   async listEmployees(): Promise<unknown> {
     return this.request("/api/assistant/mcp/employees");
+  }
+
+  async listAgentScreens(
+    query: SaviaAgentScreenQuery = {},
+  ): Promise<SaviaAgentScreenPage> {
+    const tenantId = await this.resolveAgentTenantId();
+    const response = await this.request<{ data: SaviaAgentScreenPage }>(
+      agentScreensPath(tenantId, query),
+    );
+    if (response.data.tenantId !== tenantId)
+      throw new Error("Agent screen list returned a different workspace");
+    return agentScreenPage.parse(response.data);
+  }
+
+  async findAgentOperations(
+    query: SaviaAgentOperationQuery = {},
+  ): Promise<SaviaAgentOperationPage> {
+    const tenantId = await this.resolveAgentTenantId();
+    const response = await this.request<{ data: SaviaAgentOperationPage }>(
+      agentOperationsPath(tenantId, query),
+    );
+    if (response.data.tenantId !== tenantId)
+      throw new Error("Agent operation catalog returned a different workspace");
+    return response.data;
+  }
+
+  async executeAgentOperation(
+    tenantId: number,
+    effect: "read" | "write",
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const activeTenantId = await this.resolveAgentTenantId();
+    if (tenantId !== activeTenantId)
+      throw new Error(
+        "The active workspace changed. Find the operation again before continuing.",
+      );
+    const response = await this.request<{ data: unknown }>(
+      `${agentOperationsPath(activeTenantId)}/${effect}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, arguments: args }),
+      },
+    );
+    return response.data;
+  }
+
+  async validateAgentOperation(
+    tenantId: number,
+    name: string,
+    args: Record<string, unknown>,
+  ) {
+    const activeTenantId = await this.resolveAgentTenantId();
+    if (tenantId !== activeTenantId)
+      throw new Error(
+        "The active workspace changed. Find the operation again before continuing.",
+      );
+    const response = await this.request<{ data: unknown }>(
+      `${agentOperationsPath(activeTenantId)}/validate`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, arguments: args }),
+      },
+    );
+    const result = agentValidationResult.parse(response.data);
+    if (result.tenantId !== activeTenantId || result.operation.name !== name)
+      throw new Error(
+        "Agent validation returned a different workspace or operation",
+      );
+    return result;
+  }
+
+  async getAgentContext() {
+    // A pinned transport must never enumerate a principal's other memberships.
+    if (this.fixedTenantId !== undefined)
+      return { tenantId: this.fixedTenantId, selection: "fixed" as const };
+    const active = await this.request<{
+      activeTenantId?: unknown;
+      tenants?: Array<{ id: number; name: string }>;
+    }>("/v1/assistant/active-tenant");
+    const id = active.activeTenantId;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0)
+      return { tenantId: null, selection: "required" as const };
+    const workspace = active.tenants?.find((item) => item.id === id);
+    return {
+      tenantId: id,
+      selection: "active" as const,
+      ...(workspace ? { label: workspace.name } : {}),
+    };
+  }
+
+  private async resolveAgentTenantId(): Promise<number> {
+    const { tenantId } = await this.getAgentContext();
+    if (tenantId === null)
+      throw new Error(
+        "Select an active Savia workspace in assistant settings before using agent operations",
+      );
+    return tenantId;
   }
 
   async invokeEmployee(

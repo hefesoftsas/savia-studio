@@ -29,6 +29,7 @@ import {
   taskPageSchema,
   meetingDraftPageSchema,
 } from "./meeting";
+import { tenantMcpRequests } from "../tenant-mcp/scope";
 
 export function registerCompanionSessionRoutes(
   app: OpenAPIHono,
@@ -330,10 +331,12 @@ export function registerCompanionSessionRoutes(
     }),
     async (c) =>
       c.json(
-        await options.sessions.getForReview(
-          await access(c),
-          c.req.valid("param").id,
-        ),
+        await (tenantMcpRequests.has(c.req.raw)
+          ? options.sessions.get(await access(c), c.req.valid("param").id)
+          : options.sessions.getForReview(
+              await access(c),
+              c.req.valid("param").id,
+            )),
         200,
       ),
   );

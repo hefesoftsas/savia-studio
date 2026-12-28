@@ -205,6 +205,10 @@ Savia also exposes the general Streamable HTTP endpoint at
 and its independent tools. Use the exact tenant URL above for a curated
 connection.
 
+See [Working in Savia with an agent](guides/agent-control.md) for Chrome
+WebMCP, delegated workspace access, plugin discovery and a tested task
+example. The browser tools use the signed-in Admin session.
+
 ## Connect from another machine
 
 The client machine does not need the Savia repository, Wrangler, or the local
@@ -349,6 +353,19 @@ returns to Claude after consent. The local Savia repository and local ports are
 not required on that machine.
 
 ## Available operations
+
+Start with `savia_get_context` to verify the active workspace. Call
+`savia_list_screens` for a compact inventory of areas, collections and
+plugins available to this grant. It includes read and write counts. Pass
+an entry's `operationFilter` to `savia_find_operations` to discover the
+exact schemas. You can also filter by effect, name or search text.
+Check proposed inputs with `savia_validate_operation` before execution.
+This returns the current write flag and any schema issues. It grants no
+permissions and performs no target operation.
+Pass the returned workspace ID, name and arguments to
+`savia_read_operation` or `savia_write_operation`. Re-run discovery after
+changing workspaces or updating a plugin. A write-capable remote client
+should request approval for the specific change before execution.
 
 The `savia_list_studio_collections` tool discovers installed local, custom
 and provider collections and their schemas dynamically. Record query, read,

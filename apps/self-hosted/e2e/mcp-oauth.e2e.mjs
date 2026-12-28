@@ -205,6 +205,9 @@ test("browser login, MFA and consent produce tools, collection reads and scoped 
   await expect(
     page.getByRole("heading", { name: "Verificación en dos pasos" }),
   ).toBeVisible();
+  // The redirected HTML can paint before the deferred OAuth script binds
+  // its submit handler. Wait for that document before filling the form.
+  await page.waitForLoadState("domcontentloaded");
   await page
     .getByLabel("Confirma tu contraseña")
     .fill(process.env.SAVIA_E2E_PASSWORD);
@@ -249,6 +252,9 @@ test("browser login, MFA and consent produce tools, collection reads and scoped 
   const tools = await rpcBody(await rpc(request, tokens.access_token));
   expect(tools.tools.map((tool) => tool.name)).toEqual(
     expect.arrayContaining([
+      "savia_find_operations",
+      "savia_read_operation",
+      "savia_write_operation",
       "savia_list_crm_collections",
       "savia_list_crm_records",
       "savia_create_crm_record",
@@ -413,6 +419,13 @@ test("browser login, MFA and consent produce tools, collection reads and scoped 
     (await rpc(request, customToken, "tools/list", {}, endpoint)).status(),
   ).toBe(404);
   await verifyTenantPlugin({
+    callGeneral: async (name, args) =>
+      rpcBody(
+        await rpc(request, refreshed.access_token, "tools/call", {
+          name,
+          arguments: args,
+        }),
+      ),
     page,
     request,
     origin,

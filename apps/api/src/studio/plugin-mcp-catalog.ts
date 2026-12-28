@@ -1,4 +1,5 @@
 import {
+  canReadCollectionPage,
   policyFor,
   queryAccessFields,
 } from "@savia/studio-server/access-authorization";
@@ -16,6 +17,7 @@ import {
   storeJsonSchema,
   storeMcpActions,
   type StoreAction,
+  type StoreScreen,
 } from "@savia/studio-shared/plugin-store";
 
 type OpenInputSchema = {
@@ -27,6 +29,7 @@ type OpenInputSchema = {
 export type PluginMcpTool = {
   name: string;
   actionId: string;
+  collection?: string;
   label?: string;
   description: string;
   method: "POST";
@@ -81,7 +84,24 @@ export function pluginMcpServersForInstallation(
   row: InstalledPluginRow,
   policy?: AccessPolicy,
   installed?: Map<string, string>,
+  screenObjects?: Map<string, Set<string>>,
 ): PluginMcpServer[] {
+  // An installed screen can expose its collection through the host's existing
+  // record operations. A screen never supplies its own method, URL or grant.
+  function collectScreens(screens: StoreScreen[]) {
+    if (!screenObjects) return;
+    const objects = new Set<string>();
+    for (const screen of screens) {
+      const name = screen.object;
+      if (
+        name &&
+        !screen.hidden &&
+        (!policy || canReadCollectionPage(policy, name))
+      )
+        objects.add(name);
+    }
+    if (objects.size) screenObjects.set(row.id, objects);
+  }
   let manifest;
   let config;
   try {
@@ -98,8 +118,11 @@ export function pluginMcpServersForInstallation(
       // A registry package can also declare hosted/runner actions. Those
       // are never dispatchable via Store presets. Only release-owned
       // operations for a matching installation may be offered.
-      if (installed && registryStoreJsonSchema.safeParse(raw).success)
-        installed.set(row.id, row.version);
+      const registry = registryStoreJsonSchema.safeParse(raw);
+      if (registry.success) {
+        installed?.set(row.id, row.version);
+        collectScreens(registry.data.screens);
+      }
       return [];
     }
     config = parsed.data;
@@ -110,6 +133,7 @@ export function pluginMcpServersForInstallation(
   // Trusted release operations have their own field requirements. They do
   // not depend on permission to use a separate Store summary action.
   installed?.set(row.id, row.version);
+  collectScreens(config.screens);
   const actions = new Map(config.actions.map((action) => [action.id, action]));
   // Ambiguous action identifiers cannot be safely mapped to an endpoint.
   const duplicates = new Set<string>();
@@ -137,6 +161,7 @@ export function pluginMcpServersForInstallation(
       tools.push({
         name: tool.name,
         actionId: action.id,
+        ...(action.kind === "record-read" ? { collection: action.object } : {}),
         description: tool.description,
         method: "POST",
         path: actionPath(row.id, action),
@@ -168,6 +193,7 @@ export function pluginMcpServersForInstallation(
     legacyTools.push({
       name: action.id,
       actionId: action.id,
+      ...(action.kind === "record-read" ? { collection: action.object } : {}),
       label:
         "mcp" in action && action.mcp
           ? sanitizeAssistantCopy(action.mcp.label, 100)
@@ -214,6 +240,7 @@ export async function loadPluginMcpCatalog(
   tenant: string,
   policy: AccessPolicy | undefined = policyFor(db),
   selected?: ReadonlySet<string>,
+  screenObjects?: Map<string, Set<string>>,
 ) {
   const installed = new Map<string, string>();
   if (selected?.size === 0)
@@ -242,7 +269,7 @@ export async function loadPluginMcpCatalog(
     throw error;
   }
   const servers = rows.flatMap((row) =>
-    pluginMcpServersForInstallation(row, policy, installed),
+    pluginMcpServersForInstallation(row, policy, installed, screenObjects),
   );
   return { installed, servers };
 }

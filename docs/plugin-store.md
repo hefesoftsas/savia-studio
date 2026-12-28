@@ -906,6 +906,19 @@ choose **View all plugins** to return to the inventory.
 
 ## Tenant MCP server presets
 
+The [signed-in agent catalog](guides/agent-control.md) also uses these
+declarations on the general MCP endpoint and in Chrome WebMCP. An enabled
+record-read action can appear directly on its authorized collection screen.
+For a visible screen with an `object`, a signed-in agent can also filter by
+plugin ID to find the host's authorized collection operations. This includes
+named screens bound to an object and works without a custom MCP declaration.
+The current installation, version, collection permissions, field restrictions
+and page access are checked again when the agent runs the operation.
+A hidden screen or an unbound page contributes no collection operations.
+Custom plugin logic still needs an explicit tool declaration. Test with the
+installed version and the intended user's role. Publishing a curated server
+remains a separate, explicit choice.
+
 A plugin can declare named server presets in `store.json` through
 `mcpServers`. Each tool refers to a local action and declares its input schema
 and whether it writes. An example for an existing `tasks` collection follows.

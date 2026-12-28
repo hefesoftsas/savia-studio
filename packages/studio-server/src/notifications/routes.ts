@@ -38,6 +38,8 @@ export const notificationRequests = {
 
 export interface NotificationRouteOptions {
   policy?: NotificationPolicy;
+  /** A server-bound delegate can only act in the current workspace. */
+  workspaceOnly?: (request: Request) => boolean;
   onWorkflowTaskResolved?: (workspace: string, principalId: string) => void;
 }
 
@@ -66,6 +68,12 @@ function session(c: Context<Env>, options: NotificationRouteOptions) {
   return {
     principalId,
     tenant,
+    scopes: (only?: string): NoticeScope[] =>
+      options.workspaceOnly?.(c.req.raw)
+        ? tenant
+          ? [{ kind: "workspace", id: tenant }]
+          : fail("Workspace required.", 403)
+        : scopes(tenant, principalId, only),
     policy: options.policy ?? denyPolicy,
     repository: new NotificationRepository(c.env.DB),
   };
@@ -89,7 +97,7 @@ export function registerNotifications(
   options: NotificationRouteOptions = {},
 ) {
   app.get("/api/notifications", async (c) => {
-    const { principalId, tenant, repository } = session(c, options);
+    const { principalId, scopes, repository } = session(c, options);
     const query = inboxQuerySchema.parse({
       cursor: c.req.query("cursor"),
       limit: c.req.query("limit"),
@@ -99,13 +107,13 @@ export function registerNotifications(
     return c.json({
       data: await repository.list(
         principalId,
-        scopes(tenant, principalId, c.req.query("scope")),
+        scopes(c.req.query("scope")),
         query,
       ),
     });
   });
   app.get("/api/notifications/count", async (c) => {
-    const { principalId, tenant, repository } = session(c, options);
+    const { principalId, scopes, repository } = session(c, options);
     const filter = c.req.query("filter");
     if (filter !== undefined && !["all", "unread", "pending"].includes(filter))
       return fail("Invalid count filter.", 400);
@@ -114,7 +122,7 @@ export function registerNotifications(
       data: {
         count: await repository.count(
           principalId,
-          scopes(tenant, principalId, c.req.query("scope")),
+          scopes(c.req.query("scope")),
           {
             filter:
               (filter as "all" | "unread" | "pending" | undefined) ?? "all",
@@ -124,7 +132,7 @@ export function registerNotifications(
     });
   });
   app.post("/api/notifications/read-all", async (c) => {
-    const { principalId, tenant, repository } = session(c, options);
+    const { principalId, scopes, repository } = session(c, options);
     const text = await c.req.text();
     let input: unknown = {};
     if (text !== "") {
@@ -139,39 +147,35 @@ export function registerNotifications(
     return c.json({
       data: await repository.markAllRead(
         principalId,
-        scopes(tenant, principalId),
+        scopes(),
         body.data.cursor,
       ),
     });
   });
   app.post("/api/notifications/:id/read", async (c) => {
-    const { principalId, tenant, repository } = session(c, options);
+    const { principalId, scopes, repository } = session(c, options);
     const body = notificationRequests.readBody.parse(
       await c.req.json().catch(() => ({})),
     );
     await repository.markRead(
       principalId,
-      scopes(tenant, principalId),
+      scopes(),
       c.req.param("id"),
       body.read,
     );
     return c.json({ data: { updated: true } });
   });
   app.post("/api/notifications/:id/archive", async (c) => {
-    const { principalId, tenant, repository } = session(c, options);
-    await repository.archive(
-      principalId,
-      scopes(tenant, principalId),
-      c.req.param("id"),
-    );
+    const { principalId, scopes, repository } = session(c, options);
+    await repository.archive(principalId, scopes(), c.req.param("id"));
     return c.json({ data: { updated: true } });
   });
   app.post("/api/notifications/:id/resolve", async (c) => {
-    const { principalId, tenant } = session(c, options);
+    const { principalId, scopes } = session(c, options);
     const workspace = await resolveTaskNotice(
       c.env.DB,
       principalId,
-      scopes(tenant, principalId),
+      scopes(),
       c.req.param("id"),
     );
     if (workspace) {
@@ -184,13 +188,13 @@ export function registerNotifications(
     return c.json({ data: { resolved: true } });
   });
   app.get("/api/notifications/action/:id", async (c) => {
-    const { principalId, tenant } = session(c, options);
+    const { principalId, scopes } = session(c, options);
     c.header("Cache-Control", "no-store");
     return c.json({
       data: await resolveNoticeAction(
         c.env.DB,
         principalId,
-        scopes(tenant, principalId),
+        scopes(),
         c.req.param("id"),
       ),
     });

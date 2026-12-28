@@ -87,6 +87,7 @@ describe("plugin MCP catalog", () => {
     expect(servers[0].tools[0]).toMatchObject({
       name: "status",
       actionId: "task-status",
+      collection: "tasks",
       method: "POST",
       path: "/api/extensions/custom.tasks/record-reads/task-status",
       write: false,

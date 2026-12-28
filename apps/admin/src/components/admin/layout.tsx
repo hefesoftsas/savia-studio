@@ -47,6 +47,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { Notification } from "@/components/admin/notification";
 import { AppSidebar } from "@/components/admin/app-sidebar";
+import { WebMcpBridge } from "@/features/webmcp/bridge";
 import { Error } from "@/components/admin/error";
 import { Loading } from "@/components/admin/loading";
 import { SaviaRequestProvider } from "@/features/savia-request/savia-request-provider";
@@ -469,7 +470,11 @@ export const Layout = (props: CoreLayoutProps) => {
           >
             {t("Skip to content")}
           </button>
-          {!hasModuleNavigation && <AppSidebar />}
+          {hasModuleNavigation ? (
+            <WebMcpBridge tenant={tenant} />
+          ) : (
+            <AppSidebar />
+          )}
           <main
             data-workspace=""
             className={cn(

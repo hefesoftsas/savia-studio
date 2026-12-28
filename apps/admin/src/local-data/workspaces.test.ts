@@ -473,7 +473,53 @@ it("discards a late sidebar response after a newer authoritative read", async ()
   }
 });
 
-it.each(["session change", "catalog mutation"])(
+it("refreshes only the changed replica and discards both catalog snapshots after a delegated schema write", async () => {
+  const session = {
+    getIdentity: async () => ({ id: "member" }),
+    getPermissions: async () => ({
+      memberships: [{ tenantId: 42 }, { tenantId: 43 }],
+    }),
+  } as unknown as AuthSession;
+  let current = { data: [{ name: "tasks" }] };
+  const manager = createWorkspaceManager(
+    session,
+    new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => "test" },
+      fetcher: async () => Response.json(current),
+    }),
+    "delegated-catalog",
+  );
+  const prefix = "/v1/studio/42";
+  const other = "/v1/studio/43";
+  try {
+    const workspace = await manager.open(prefix);
+    const second = await manager.open(other);
+    const sync = vi.spyOn(workspace, "requestSync");
+    const otherSync = vi.spyOn(second, "requestSync");
+    const initial = current;
+    const read = async () => (await workspace.transport("/api/objects")).json();
+    expect(await read()).toEqual(initial);
+    await manager.cachedMetadata(other, async () => initial);
+    current = { data: [...initial.data, { name: "projects" }] };
+    await manager.reconcileRemoteChange(prefix, false);
+    expect(sync).toHaveBeenCalledOnce();
+    expect(await read()).toEqual(initial);
+    await manager.reconcileRemoteChange(prefix, true);
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(otherSync).not.toHaveBeenCalled();
+    expect(await read()).toEqual(current);
+    const load = vi.fn(async () => ({ data: [] }));
+    expect(await manager.cachedMetadata(prefix, load)).toEqual(current);
+    expect(await manager.cachedMetadata(other, load)).toEqual(initial);
+    expect(load).not.toHaveBeenCalled();
+  } finally {
+    await manager.forgetMetadata();
+    await manager.clear();
+  }
+});
+
+it.each(["session change", "catalog mutation", "delegated schema change"])(
   "does not restore outdated sidebar metadata after a %s",
   async (event) => {
     const { rotateSessionScope } = await import("@/auth/session-scope");
@@ -498,6 +544,8 @@ it.each(["session change", "catalog mutation"])(
       const previous = manager.cachedMetadata(prefix, load);
       await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
       if (event === "session change") rotateSessionScope("principal-change");
+      else if (event === "delegated schema change")
+        await manager.reconcileRemoteChange(prefix, true);
       else
         await workspace.transport("/api/objects/obsolete", {
           method: "DELETE",

@@ -11,6 +11,7 @@
     "./whatsapp": "./src/whatsapp.ts",
     "./public-ui": "./src/public-ui.ts",
     "./sidebar-presets": "./src/sidebar-presets.ts",
+    "./agent-tools": "./src/agent-tools.ts",
     "./assistant-api-client": "./src/assistant-api-client.ts",
     "./assistant-operations": "./src/assistant-operations.ts"
   },

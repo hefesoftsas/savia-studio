@@ -1,4 +1,5 @@
 import { localStudioWorkspaceEnabled } from "@/features/tenants/local-studio-workspace";
+import { useWorkspaceRoute } from "@/features/tenants/workspace-route";
 import {
   prepareStudioModules,
   SaviaRequestWorkspace,
@@ -241,15 +242,31 @@ function AccountRoute({
   );
 }
 
+function WorkspaceRolesRoute({ services }: { services: AppServices }) {
+  const workspace = useWorkspaceRoute();
+  return (
+    <RolePages
+      key={workspace?.requestedTenantId}
+      services={services}
+      workspace={workspace}
+    />
+  );
+}
+
 function TenantBrandingRoute({ services }: { services: AppServices }) {
   const t = useMessages(shellUiMessages);
+  const workspace = useWorkspaceRoute();
   const { search } = useLocation();
   const openMcp = new URLSearchParams(search).get("tab") === "mcp";
   return (
     <Suspense
       fallback={<RouteLoading label={t("Cargando identidad del tenant…")} />}
     >
-      <TenantBrandingPage services={services} openMcp={openMcp} />
+      <TenantBrandingPage
+        services={services}
+        openMcp={openMcp}
+        workspace={workspace}
+      />
     </Suspense>
   );
 }
@@ -511,7 +528,7 @@ function AppContent({
             path="/roles"
             element={
               <Suspense fallback={<RouteLoading />}>
-                <RolePages services={appServices} />
+                <WorkspaceRolesRoute services={appServices} />
               </Suspense>
             }
           />

@@ -1,5 +1,6 @@
 import { I18nContextProvider } from "ra-core";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { useWorkspaceRoute } from "@/features/tenants/workspace-route";
 import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -72,6 +73,51 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
+
+it.each([
+  ["tenantId=2", "2"],
+  ["tenantId=3", ""],
+  ["tenantId=2&tenantId=1", ""],
+])(
+  "binds the branding editor to a single authorized route for %s",
+  async (search, expected) => {
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: [
+          { id: 1, name: "One" },
+          { id: 2, name: "Two" },
+        ],
+      })
+      .mockResolvedValue({ data: branding, canManage: true });
+    const services = service(get);
+    function Route() {
+      const workspace = useWorkspaceRoute();
+      return (
+        <>
+          <output>{useLocation().search}</output>
+          <TenantBrandingPage services={services} workspace={workspace} />
+        </>
+      );
+    }
+    render(<Route />, `/tenant-branding?tab=mcp&${search}`);
+    const selector = await screen.findByLabelText("Organización");
+    expect(selector).toHaveValue(expected);
+    if (expected) await screen.findByLabelText("Nombre visible");
+    expect(get.mock.calls.map(([path]) => path)).toEqual([
+      "/v1/tenants",
+      ...(expected ? ["/v1/tenants/2/branding"] : []),
+    ]);
+    fireEvent.change(selector, { target: { value: "1" } });
+    expect(screen.getByText("?tab=mcp&tenantId=1")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith(
+        "/v1/tenants/1/branding",
+        expect.anything(),
+      ),
+    );
+  },
+);
 it("previews edits locally, saves explicitly with the loaded version and resets unsaved changes", async () => {
   const get = vi
     .fn()
@@ -623,9 +669,9 @@ it("loads API keys only after opening the tab and hides branding controls there"
   ).toBeInTheDocument();
 });
 
-function render(ui: ReactElement) {
+function render(ui: ReactElement, initialEntry = "/") {
   return testingRender(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <I18nContextProvider
         value={{
           translate: (key: string) => key,

@@ -16,6 +16,7 @@ import {
   type FormEvent,
 } from "react";
 import { parseTenantSlugFromHostname } from "@savia/tenant-host";
+import type { WorkspaceRoute } from "@/features/tenants/workspace-route";
 import { colorThemes, isColorTheme } from "@savia/tenant-host/color-theme";
 import { TenantAccessUrl } from "./tenant-access-url";
 import {
@@ -169,19 +170,28 @@ function message(error: unknown): keyof typeof settingsMessages {
 export function TenantBrandingPage({
   services,
   openMcp = false,
+  workspace,
 }: {
   services: AppServices;
   openMcp?: boolean;
+  workspace?: WorkspaceRoute;
 }) {
   const t = useMessages(settingsMessages);
   const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [selected, setSelected] = useState("");
+  const [defaultTenant, setSelected] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [canCreateOrganization, setCanCreateOrganization] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const dedicated = !!parseTenantSlugFromHostname(window.location.hostname);
+  const requested = dedicated ? undefined : workspace?.requestedTenantId;
+  const selected =
+    requested === undefined
+      ? defaultTenant
+      : tenants.some((tenant) => String(tenant.id) === requested)
+        ? requested
+        : "";
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -282,7 +292,7 @@ export function TenantBrandingPage({
         />
       ) : tenants.length ? (
         <>
-          {dedicated || tenants.length === 1 ? (
+          {dedicated || (tenants.length === 1 && selected) ? (
             <p className="tenant-branding-agency">{tenants[0].name}</p>
           ) : (
             <div className="tenant-branding-selector">
@@ -290,8 +300,14 @@ export function TenantBrandingPage({
               <select
                 id="branding-tenant"
                 value={selected}
-                onChange={(event) => setSelected(event.target.value)}
+                onChange={(event) => {
+                  if (workspace) workspace.selectTenant(event.target.value);
+                  else setSelected(event.target.value);
+                }}
               >
+                {!selected && (
+                  <option value="">{t("Selecciona una organización")}</option>
+                )}
                 {tenants.map((tenant) => (
                   <option key={tenant.id} value={tenant.id}>
                     {tenant.name}

@@ -17,6 +17,11 @@ import {
   sidebarNavigationItemIds,
 } from "../user-preferences/contracts";
 import { createUserPreferencesRepository } from "../user-preferences/repository";
+import { tenantMcpRequests } from "../tenant-mcp/scope";
+import {
+  MyDayWidgetsConflictError,
+  saveScopedMyDayWidgets,
+} from "../user-preferences/scoped-my-day";
 
 const sidebarNavigationItemSchema = z.union([
   z.enum(sidebarNavigationItemIds),
@@ -288,6 +293,16 @@ const saveMyDayWidgetsRoute = createRoute({
       },
       description: "Invalid My Day widgets layout",
     },
+    409: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            error: z.object({ code: z.string(), message: z.string() }),
+          }),
+        },
+      },
+      description: "The delegated layout revision is no longer current",
+    },
   },
 });
 
@@ -375,6 +390,25 @@ export function registerUserPreferenceRoutes(
 
   app.openapi(saveMyDayWidgetsRoute, async (context) => {
     try {
+      const tenantId = tenantMcpRequests.get(context.req.raw);
+      if (tenantId !== undefined) {
+        const input = z
+          .strictObject({
+            layout: z.unknown(),
+            revision: z.string().regex(/^[a-f0-9]{64}$/),
+          })
+          .safeParse(context.req.valid("json"));
+        if (!input.success)
+          throw new MyDayWidgetsError("Invalid delegated layout");
+        const saved = await saveScopedMyDayWidgets(
+          database,
+          actorFromContext(context).principal.id,
+          tenantId,
+          input.data.revision,
+          input.data.layout,
+        );
+        return context.json({ data: saved }, 200);
+      }
       const layout = parseMyDayWidgets(context.req.valid("json"));
       const saved = await preferences.saveMyDayWidgets(
         actorFromContext(context).principal.id,
@@ -382,6 +416,18 @@ export function registerUserPreferenceRoutes(
       );
       return context.json({ data: saved }, 200);
     } catch (error) {
+      if (error instanceof MyDayWidgetsConflictError) {
+        return context.json(
+          {
+            error: {
+              code: "MY_DAY_LAYOUT_CONFLICT",
+              message:
+                "Read the current My Day layout before proposing another change.",
+            },
+          },
+          409,
+        );
+      }
       if (error instanceof MyDayWidgetsError) {
         return context.json(
           {

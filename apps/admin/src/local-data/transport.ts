@@ -1,4 +1,4 @@
-import type { MetadataRead } from "./catalog-read";
+import { invalidateObjectCatalog, type MetadataRead } from "./catalog-read";
 import { localRecordLinks } from "./link-snapshots";
 import { embeddedApiPathname } from "@/api/embedded-transport";
 import { isOfflineError } from "@/offline/offline-error";
@@ -497,31 +497,7 @@ export function createLocalTransport(
         segments[1] === "collection-bindings" ||
         segments[1] === "sources"
       ) {
-        // Bindings, source policies, and object mutations change the authoritative collection catalog.
-        // Refresh every metadata fallback before navigating or editing again.
-        // Fence pending reads before the first asynchronous deletion.
-        for (const cachedKey of revalidatedMetadata.keys()) {
-          if (cachedKey.startsWith(`${store.scope}:metadata:/api/objects`))
-            revalidatedMetadata.delete(cachedKey);
-        }
-        const removes: Promise<unknown>[] = [
-          removeWorkspaceMetadata(`${store.scope}:metadata:/api/objects`),
-          removeWorkspaceMetadata(`${store.scope}:objects`),
-        ];
-        try {
-          const [principal, apiBasePath] = JSON.parse(store.scope) as [
-            string,
-            string,
-          ];
-          removes.push(
-            removeWorkspaceMetadata(`${principal}:navigation:${apiBasePath}`),
-          );
-        } catch {}
-        try {
-          const [, apiBasePath] = JSON.parse(store.scope) as [string, string];
-          removes.push(removeWorkspaceMetadata(`navigation:${apiBasePath}`));
-        } catch {}
-        await Promise.allSettled(removes);
+        await invalidateObjectCatalog(store.scope, revalidatedMetadata);
       }
       if (extensionCatalogMutation || solutionCatalogMutation) {
         // Package installs and removals change the same tenant extension catalog.

@@ -1361,7 +1361,10 @@ export interface paths {
                 result?: unknown;
               }[];
               sections?: (
-                "my-day" | "pages" | "bookings" | "companion-recordings"
+                | "my-day"
+                | "pages"
+                | "bookings"
+                | "companion-recordings"
               )[];
               /** Format: date-time */
               credentialExpiresAt?: string;
@@ -5530,7 +5533,9 @@ export interface paths {
             id: string;
             /** @enum {string} */
             provider:
-              "google_drive" | "onedrive_personal" | "onedrive_business";
+              | "google_drive"
+              | "onedrive_personal"
+              | "onedrive_business";
             fileId: string;
             /** @enum {boolean} */
             consent: true;
@@ -7732,7 +7737,9 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    "connected" | "not_connected" | "reconnect_required";
+                    | "connected"
+                    | "not_connected"
+                    | "reconnect_required";
                 };
               };
             };
@@ -7889,7 +7896,9 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    "connected" | "not_connected" | "reconnect_required";
+                    | "connected"
+                    | "not_connected"
+                    | "reconnect_required";
                 };
               };
             };
@@ -8080,7 +8089,9 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    "connected" | "not_connected" | "reconnect_required";
+                    | "connected"
+                    | "not_connected"
+                    | "reconnect_required";
                 };
               };
             };
@@ -8256,7 +8267,9 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    "connected" | "not_connected" | "reconnect_required";
+                    | "connected"
+                    | "not_connected"
+                    | "reconnect_required";
                 };
               };
             };
@@ -8423,7 +8436,9 @@ export interface paths {
                   conferenceProvider: "auto" | "zoom";
                   /** @enum {string} */
                   zoomStatus:
-                    "connected" | "not_connected" | "reconnect_required";
+                    | "connected"
+                    | "not_connected"
+                    | "reconnect_required";
                 };
               };
             };
@@ -12383,7 +12398,10 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
+                      | "tenant_admin"
+                      | "agency_admin"
+                      | "operator"
+                      | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -12527,7 +12545,10 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
+                      | "tenant_admin"
+                      | "agency_admin"
+                      | "operator"
+                      | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -12628,7 +12649,10 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
+                      | "tenant_admin"
+                      | "agency_admin"
+                      | "operator"
+                      | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -12761,7 +12785,10 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
+                      | "tenant_admin"
+                      | "agency_admin"
+                      | "operator"
+                      | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -12859,7 +12886,10 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
+                      | "tenant_admin"
+                      | "agency_admin"
+                      | "operator"
+                      | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -13008,7 +13038,10 @@ export interface paths {
                     id: string;
                     /** @enum {string} */
                     role:
-                      "tenant_admin" | "agency_admin" | "operator" | "viewer";
+                      | "tenant_admin"
+                      | "agency_admin"
+                      | "operator"
+                      | "viewer";
                     attributes: {
                       isActive: boolean;
                     };
@@ -13336,7 +13369,9 @@ export interface paths {
                 applicationType: "native" | "web";
                 /** @enum {string} */
                 clientAuthentication:
-                  "none" | "client_secret_basic" | "client_secret_post";
+                  | "none"
+                  | "client_secret_basic"
+                  | "client_secret_post";
                 clientId: string;
                 clientName: string;
                 grantTypes: ("authorization_code" | "refresh_token")[];
@@ -13372,7 +13407,9 @@ export interface paths {
             applicationType?: "native" | "web";
             /** @enum {string} */
             clientAuthentication:
-              "none" | "client_secret_basic" | "client_secret_post";
+              | "none"
+              | "client_secret_basic"
+              | "client_secret_post";
             clientName: string;
             grantTypes?: ("authorization_code" | "refresh_token")[];
             redirectUris: string[];
@@ -13395,7 +13432,9 @@ export interface paths {
                 applicationType: "native" | "web";
                 /** @enum {string} */
                 clientAuthentication:
-                  "none" | "client_secret_basic" | "client_secret_post";
+                  | "none"
+                  | "client_secret_basic"
+                  | "client_secret_post";
                 clientId: string;
                 clientName: string;
                 grantTypes: ("authorization_code" | "refresh_token")[];
@@ -13492,7 +13531,9 @@ export interface paths {
                 applicationType: "native" | "web";
                 /** @enum {string} */
                 clientAuthentication:
-                  "none" | "client_secret_basic" | "client_secret_post";
+                  | "none"
+                  | "client_secret_basic"
+                  | "client_secret_post";
                 clientId: string;
                 clientName: string;
                 grantTypes: ("authorization_code" | "refresh_token")[];
@@ -13731,6 +13772,472 @@ export interface paths {
             [name: string]: unknown;
           };
           content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/tenants/{tenantId}/agent-tools/screens": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List authorized workspace areas, collections and plugins */
+    get: {
+      parameters: {
+        query?: {
+          q?: string;
+          offset?: number | null;
+          limit?: number;
+        };
+        header?: never;
+        path: {
+          tenantId: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Authorized screen filters and operation counts */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                tenantId: number;
+                total: number;
+                nextOffset: number | null;
+                screens: {
+                  id: string;
+                  operationFilter:
+                    | {
+                        /** @enum {string} */
+                        screen:
+                          | "access-control"
+                          | "account"
+                          | "assistant-configuration"
+                          | "bookings"
+                          | "companion-recordings"
+                          | "dashboard"
+                          | "domain-history"
+                          | "domain-operations"
+                          | "domain-packages"
+                          | "domain-sources"
+                          | "integrations"
+                          | "my-day"
+                          | "office-suite"
+                          | "page-administrator"
+                          | "pages"
+                          | "plugin-studio"
+                          | "provider-credentials"
+                          | "savia-flows"
+                          | "service-credentials"
+                          | "studio"
+                          | "tenant-branding"
+                          | "tenants"
+                          | "users"
+                          | "virtual-employees";
+                      }
+                    | {
+                        plugin: string;
+                      }
+                    | {
+                        collection: string;
+                      };
+                  reads: number;
+                  writes: number;
+                }[];
+              };
+            };
+          };
+        };
+        /** @description The request was not authorized, was invalid, or could not be completed */
+        default: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/tenants/{tenantId}/agent-tools": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Find authorized workspace operations and their input schemas */
+    get: {
+      parameters: {
+        query?: {
+          q?: string;
+          plugin?: string;
+          collection?: string;
+          screen?:
+            | "access-control"
+            | "account"
+            | "assistant-configuration"
+            | "bookings"
+            | "companion-recordings"
+            | "dashboard"
+            | "domain-history"
+            | "domain-operations"
+            | "domain-packages"
+            | "domain-sources"
+            | "integrations"
+            | "my-day"
+            | "office-suite"
+            | "page-administrator"
+            | "pages"
+            | "plugin-studio"
+            | "provider-credentials"
+            | "savia-flows"
+            | "service-credentials"
+            | "studio"
+            | "tenant-branding"
+            | "tenants"
+            | "users"
+            | "virtual-employees";
+          effect?: "read" | "write";
+          name?: string;
+          offset?: number | null;
+          limit?: number;
+        };
+        header?: never;
+        path: {
+          tenantId: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description A page of operations available to this caller */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                tenantId: number;
+                total: number;
+                nextOffset: number | null;
+                operations: {
+                  name: string;
+                  description: string;
+                  group: string;
+                  plugin?: string;
+                  collection?: string;
+                  /** @enum {string} */
+                  screen?:
+                    | "access-control"
+                    | "account"
+                    | "assistant-configuration"
+                    | "bookings"
+                    | "companion-recordings"
+                    | "dashboard"
+                    | "domain-history"
+                    | "domain-operations"
+                    | "domain-packages"
+                    | "domain-sources"
+                    | "integrations"
+                    | "my-day"
+                    | "office-suite"
+                    | "page-administrator"
+                    | "pages"
+                    | "plugin-studio"
+                    | "provider-credentials"
+                    | "savia-flows"
+                    | "service-credentials"
+                    | "studio"
+                    | "tenant-branding"
+                    | "tenants"
+                    | "users"
+                    | "virtual-employees";
+                  write: boolean;
+                  inputSchema: {
+                    [key: string]: unknown;
+                  };
+                }[];
+              };
+            };
+          };
+        };
+        /** @description The request was not authorized, was invalid, or could not be completed */
+        default: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/tenants/{tenantId}/agent-tools/read": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Run an authorized workspace read */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          tenantId: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            name: string;
+            /** @description Arguments matching the discovered inputSchema */
+            arguments: {
+              [key: string]: unknown;
+            };
+          };
+        };
+      };
+      responses: {
+        /** @description The selected operation's JSON result */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data?: unknown;
+            };
+          };
+        };
+        /** @description The request was not authorized, was invalid, or could not be completed */
+        default: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/tenants/{tenantId}/agent-tools/write": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Apply an authorized workspace change */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          tenantId: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            name: string;
+            /** @description Arguments matching the discovered inputSchema */
+            arguments: {
+              [key: string]: unknown;
+            };
+          };
+        };
+      };
+      responses: {
+        /** @description The selected operation's JSON result */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data?: unknown;
+            };
+          };
+        };
+        /** @description The request was not authorized, was invalid, or could not be completed */
+        default: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/tenants/{tenantId}/agent-tools/validate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Check operation arguments without executing them */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          tenantId: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            name: string;
+            /** @description Arguments matching the discovered inputSchema */
+            arguments: {
+              [key: string]: unknown;
+            };
+          };
+        };
+      };
+      responses: {
+        /** @description Current operation and schema validation issues */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                tenantId: number;
+                operation: {
+                  name: string;
+                  description: string;
+                  group: string;
+                  plugin?: string;
+                  collection?: string;
+                  /** @enum {string} */
+                  screen?:
+                    | "access-control"
+                    | "account"
+                    | "assistant-configuration"
+                    | "bookings"
+                    | "companion-recordings"
+                    | "dashboard"
+                    | "domain-history"
+                    | "domain-operations"
+                    | "domain-packages"
+                    | "domain-sources"
+                    | "integrations"
+                    | "my-day"
+                    | "office-suite"
+                    | "page-administrator"
+                    | "pages"
+                    | "plugin-studio"
+                    | "provider-credentials"
+                    | "savia-flows"
+                    | "service-credentials"
+                    | "studio"
+                    | "tenant-branding"
+                    | "tenants"
+                    | "users"
+                    | "virtual-employees";
+                  write: boolean;
+                  inputSchema: {
+                    [key: string]: unknown;
+                  };
+                };
+                valid: boolean;
+                issues: {
+                  schemaPath: string;
+                  rule: string;
+                }[];
+              };
+            };
+          };
+        };
+        /** @description The request was not authorized, was invalid, or could not be completed */
+        default: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
         };
       };
     };
@@ -14305,7 +14812,11 @@ export interface paths {
             "application/json": {
               /** @enum {string} */
               state:
-                "ready" | "processing" | "complete" | "cancelled" | "failed";
+                | "ready"
+                | "processing"
+                | "complete"
+                | "cancelled"
+                | "failed";
               /** @enum {boolean} */
               simulated?: true;
               prices?: {
@@ -14385,7 +14896,11 @@ export interface paths {
             "application/json": {
               /** @enum {string} */
               state:
-                "ready" | "processing" | "complete" | "cancelled" | "failed";
+                | "ready"
+                | "processing"
+                | "complete"
+                | "cancelled"
+                | "failed";
               /** @enum {boolean} */
               simulated?: true;
               prices?: {
@@ -14465,7 +14980,11 @@ export interface paths {
             "application/json": {
               /** @enum {string} */
               state:
-                "ready" | "processing" | "complete" | "cancelled" | "failed";
+                | "ready"
+                | "processing"
+                | "complete"
+                | "cancelled"
+                | "failed";
               /** @enum {boolean} */
               simulated?: true;
               prices?: {
@@ -15540,7 +16059,10 @@ export interface paths {
                   connectionBlocked?: boolean;
                   /** @enum {string} */
                   activeProvider?:
-                    "hubspot" | "salesforce" | "zoho" | "pipedrive";
+                    | "hubspot"
+                    | "salesforce"
+                    | "zoho"
+                    | "pipedrive";
                 };
               }[];
             };
@@ -19870,7 +20392,12 @@ export interface paths {
                  * @enum {string}
                  */
                 color:
-                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
+                  | "blue"
+                  | "emerald"
+                  | "violet"
+                  | "amber"
+                  | "rose"
+                  | "slate";
                 /** @default UTC */
                 timeZone: string;
                 visible: boolean;
@@ -19905,7 +20432,12 @@ export interface paths {
                  * @enum {string}
                  */
                 color?:
-                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
+                  | "blue"
+                  | "emerald"
+                  | "violet"
+                  | "amber"
+                  | "rose"
+                  | "slate";
                 /** @default UTC */
                 timeZone?: string;
                 url: string;
@@ -19919,7 +20451,12 @@ export interface paths {
                  * @enum {string}
                  */
                 color?:
-                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
+                  | "blue"
+                  | "emerald"
+                  | "violet"
+                  | "amber"
+                  | "rose"
+                  | "slate";
                 /** @default UTC */
                 timeZone?: string;
                 content: string;
@@ -19944,7 +20481,12 @@ export interface paths {
                  * @enum {string}
                  */
                 color:
-                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
+                  | "blue"
+                  | "emerald"
+                  | "violet"
+                  | "amber"
+                  | "rose"
+                  | "slate";
                 /** @default UTC */
                 timeZone: string;
                 visible: boolean;
@@ -20057,7 +20599,12 @@ export interface paths {
                  * @enum {string}
                  */
                 color:
-                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
+                  | "blue"
+                  | "emerald"
+                  | "violet"
+                  | "amber"
+                  | "rose"
+                  | "slate";
                 /** @default UTC */
                 timeZone: string;
                 visible: boolean;
@@ -20190,7 +20737,12 @@ export interface paths {
                  * @enum {string}
                  */
                 color:
-                  "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
+                  | "blue"
+                  | "emerald"
+                  | "violet"
+                  | "amber"
+                  | "rose"
+                  | "slate";
                 /** @default UTC */
                 timeZone: string;
                 visible: boolean;
@@ -23455,7 +24007,9 @@ export interface paths {
               data: {
                 /** @enum {string} */
                 provider:
-                  "google_drive" | "onedrive_personal" | "onedrive_business";
+                  | "google_drive"
+                  | "onedrive_personal"
+                  | "onedrive_business";
                 label: string;
                 accountLabel: string | null;
               }[];
@@ -23531,7 +24085,9 @@ export interface paths {
                 format: "docx" | "xlsx" | "pptx";
                 /** @enum {string} */
                 provider:
-                  "google_drive" | "onedrive_personal" | "onedrive_business";
+                  | "google_drive"
+                  | "onedrive_personal"
+                  | "onedrive_business";
                 /** Format: uri */
                 url: string;
                 createdAt: string;
@@ -23605,7 +24161,9 @@ export interface paths {
                 format: "docx" | "xlsx" | "pptx";
                 /** @enum {string} */
                 provider:
-                  "google_drive" | "onedrive_personal" | "onedrive_business";
+                  | "google_drive"
+                  | "onedrive_personal"
+                  | "onedrive_business";
                 /** Format: uri */
                 url: string;
                 createdAt: string;
@@ -23627,7 +24185,9 @@ export interface paths {
                 format: "docx" | "xlsx" | "pptx";
                 /** @enum {string} */
                 provider:
-                  "google_drive" | "onedrive_personal" | "onedrive_business";
+                  | "google_drive"
+                  | "onedrive_personal"
+                  | "onedrive_business";
                 /** Format: uri */
                 url: string;
                 createdAt: string;
@@ -25365,7 +25925,8 @@ export interface paths {
                       apiBasePath: string;
                       collection: string;
                       kind:
-                        ("summary" | "items" | "chart" | "actions") | string;
+                        | ("summary" | "items" | "chart" | "actions")
+                        | string;
                       title?: string;
                       config?: {
                         statusField?: string;
@@ -25384,7 +25945,10 @@ export interface paths {
                       id: string;
                       /** @enum {string} */
                       kind:
-                        "agenda" | "quick_task" | "mail" | "office_documents";
+                        | "agenda"
+                        | "quick_task"
+                        | "mail"
+                        | "office_documents";
                       title?: string;
                       /** @enum {string} */
                       size?: "sm" | "md" | "lg";
@@ -25426,7 +25990,8 @@ export interface paths {
                       apiBasePath: string;
                       collection: string;
                       kind:
-                        ("summary" | "items" | "chart" | "actions") | string;
+                        | ("summary" | "items" | "chart" | "actions")
+                        | string;
                       title?: string;
                       config?: {
                         statusField?: string;
@@ -25445,7 +26010,10 @@ export interface paths {
                       id: string;
                       /** @enum {string} */
                       kind:
-                        "agenda" | "quick_task" | "mail" | "office_documents";
+                        | "agenda"
+                        | "quick_task"
+                        | "mail"
+                        | "office_documents";
                       title?: string;
                       /** @enum {string} */
                       size?: "sm" | "md" | "lg";
@@ -25465,6 +26033,20 @@ export interface paths {
               error: {
                 /** @enum {string} */
                 code: "INVALID_MY_DAY_WIDGETS";
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description The delegated layout revision is no longer current */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
                 message: string;
               };
             };

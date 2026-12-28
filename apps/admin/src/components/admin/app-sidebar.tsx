@@ -90,6 +90,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { isReadAccessDenied } from "@/queries/read-state";
 import { useAppServices } from "@/features/assistant/assistant-context";
+import { WebMcpBridge } from "@/features/webmcp/bridge";
 import { useSaviaRequestWorkspace } from "@/features/savia-request/savia-request-provider";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import {
@@ -1512,8 +1513,23 @@ export function AppSidebar() {
       </SidebarFooter>
     </Sidebar>
   );
+  const webMcpBridge = !isLoading && !preferencesLoading && (
+    <WebMcpBridge
+      tenant={currentTenant}
+      studioTenantId={tenantId}
+      canUseStudio={hasStudioPermission}
+      items={itemsById}
+      hidden={displayedLayout.hiddenItems}
+    />
+  );
 
-  if (viewport !== "tablet" || platformConsole) return sidebar;
+  if (viewport !== "tablet" || platformConsole)
+    return (
+      <>
+        {sidebar}
+        {webMcpBridge}
+      </>
+    );
 
   // The full drawer and the shortcuts share permissions, order and visibility.
   const shortcuts =
@@ -1531,6 +1547,7 @@ export function AppSidebar() {
     <>
       <TabletNavigation items={shortcuts} />
       {sidebar}
+      {webMcpBridge}
     </>
   );
 }

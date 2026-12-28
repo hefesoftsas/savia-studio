@@ -452,6 +452,65 @@ export class CompanionRecordings {
       cursor: result.truncated ? result.cursor : null,
     };
   }
+  /** Delegated pages expose only an owned recording ID as the continuation.
+   * Legacy storage is partitioned by owner, so R2 cursors can cross workspaces. */
+  async listScoped(owner: RecordingAccess, after?: string) {
+    if (
+      !owner.requireTenant ||
+      !Number.isSafeInteger(owner.tenantId) ||
+      owner.tenantId! < 0 ||
+      (after !== undefined && !recordingIdSchema.safeParse(after).success)
+    )
+      throw new CompanionError("INVALID_REQUEST", "Invalid recording page.");
+    const prefix = await this.prefix(owner);
+    const recordings: Recording[] = [];
+    let startAfter = after ? `${prefix}${after}.ogg` : undefined;
+    for (let scan = 0; scan < 4; scan++) {
+      const page = await this.storage().list({
+        prefix,
+        limit: 50,
+        startAfter,
+        include: ["customMetadata"],
+      });
+      for (const [index, entry] of page.objects.entries()) {
+        if (
+          !entry.key.endsWith(".ogg") ||
+          isDeletedRecording(entry) ||
+          entry.customMetadata?.tenantId !== String(owner.tenantId)
+        )
+          continue;
+        const recording = this.metadata(entry);
+        if (entry.key !== `${prefix}${recording.id}.ogg`) continue;
+        recordings.push(recording);
+        if (recordings.length === 50)
+          return {
+            recordings,
+            cursor:
+              page.truncated || index < page.objects.length - 1
+                ? recording.id
+                : null,
+          };
+      }
+      if (!page.truncated) return { recordings, cursor: null };
+      const last = page.objects.at(-1)?.key;
+      if (!last || (startAfter !== undefined && last <= startAfter))
+        throw new CompanionError(
+          "STORAGE_UNAVAILABLE",
+          "Could not continue the recording list.",
+          503,
+        );
+      startAfter = last;
+    }
+    // Bound work even when many older recordings belong to other workspaces.
+    // A page without an owned anchor cannot safely expose a continuation.
+    if (!recordings.length)
+      throw new CompanionError(
+        "STORAGE_UNAVAILABLE",
+        "Too many unrelated recordings to continue this list.",
+        503,
+      );
+    return { recordings, cursor: recordings.at(-1)!.id };
+  }
   async get(owner: RecordingOwner, id: string): Promise<R2ObjectBody> {
     const object = await this.storage().get(await this.key(owner, id));
     if (!object) throw missing();

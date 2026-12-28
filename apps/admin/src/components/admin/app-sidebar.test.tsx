@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ModelContext, WebTool } from "@/features/webmcp/model-context";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
 import { App } from "@/app";
@@ -253,6 +255,173 @@ describe("AppSidebar navigation preferences", () => {
       services.userPreferences.saveSidebarNavigation,
     ).not.toHaveBeenCalled();
   });
+
+  it("registers the actual menu with WebMCP and reviews each proposed change before dispatch", async () => {
+    const services = createServices();
+    let resolvePreferences!: (layout: SidebarNavigationLayout) => void;
+    const preferences = new Promise<SidebarNavigationLayout>((resolve) => {
+      resolvePreferences = resolve;
+    });
+    const readMenu = vi.mocked(services.userPreferences.getSidebarNavigation);
+    readMenu.mockReturnValue(preferences);
+    const registered = new Map<string, WebTool>();
+    const context: ModelContext = {
+      registerTool(tool, { signal }) {
+        registered.set(tool.name, tool);
+        signal.addEventListener("abort", () => registered.delete(tool.name));
+      },
+    };
+    const previous = Object.getOwnPropertyDescriptor(document, "modelContext");
+    Object.defineProperty(document, "modelContext", {
+      configurable: true,
+      value: context,
+    });
+    const operation = {
+      name: "savia_task_create_123456",
+      description: "Create one task\u2066",
+      plugin: "custom.tasks",
+      collection: "tasks",
+      group: "Tasks",
+      write: true,
+      inputSchema: { type: "object" },
+    };
+    const get = vi.mocked(services.apiClient.get);
+    const fallback = get.getMockImplementation()!;
+    get.mockImplementation((path, options) => {
+      if (!path.startsWith("/v1/tenants/101/agent-tools?"))
+        return fallback(path, options);
+      return Promise.resolve({
+        data: {
+          tenantId: 101,
+          total: 1,
+          operations: [operation],
+          nextOffset: null,
+        },
+      });
+    });
+    const validate = vi.fn().mockResolvedValue({
+      data: { tenantId: 101, operation, valid: true, issues: [] },
+    });
+    const post = vi.fn().mockResolvedValue({ data: { id: "task-id" } });
+    services.apiClient.post = vi
+      .fn()
+      .mockImplementation((path, ...args) =>
+        path === "/v1/tenants/101/agent-tools/validate"
+          ? validate(...args)
+          : path === "/v1/tenants/101/agent-tools/write"
+            ? post(path, ...args)
+            : Promise.resolve({}),
+      );
+    const input = {
+      tenantId: 101,
+      name: operation.name,
+      arguments: { body: { title: "Review sales\u202e" } },
+    };
+    try {
+      const { unmount } = render(<App services={services} />);
+      await waitFor(() => expect(readMenu).toHaveBeenCalled(), {
+        timeout: 10000,
+      });
+      expect(registered.size).toBe(0);
+      await act(async () => {
+        resolvePreferences({
+          ...defaultLayout,
+          hiddenItems: ["page:101:activity"],
+        });
+        await preferences;
+      });
+      await screen.findByRole(
+        "link",
+        { name: /^Empresas/ },
+        { timeout: 10000 },
+      );
+      await waitFor(
+        () => expect(registered.has("savia_list_screens")).toBe(true),
+        { timeout: 10000 },
+      );
+      // Studio is replaced by its dynamic children in the actual sidebar.
+      // Its permission still controls access to the workspace selector.
+      expect(
+        await registered.get("savia_list_workspaces")!.execute({}),
+      ).toMatchObject({
+        workspaces: [{ tenantId: 101, label: "Norte", active: true }],
+      });
+      const menu = await registered
+        .get("savia_list_screens")!
+        .execute({ q: "Empresas" });
+      expect(menu).toMatchObject({
+        tenantId: 101,
+        screens: [
+          expect.objectContaining({
+            id: "page:101:account",
+            label: "Empresas",
+          }),
+        ],
+      });
+      expect(
+        await registered
+          .get("savia_list_screens")!
+          .execute({ q: "Actividades" }),
+      ).toMatchObject({ total: 0, screens: [] });
+      expect(
+        await registered
+          .get("savia_open_screen")!
+          .execute({ id: "page:101:activity" }),
+      ).toMatchObject({ ok: false, error: { code: "SCREEN_UNAVAILABLE" } });
+      const propose = async () => {
+        let result!: Promise<unknown>;
+        await act(async () => {
+          result = registered.get("savia_write_operation")!.execute(input);
+        });
+        const dialog = await screen.findByRole("dialog", {
+          name: "Revisar cambio del agente",
+        });
+        expect(dialog).toHaveTextContent("Espacio de trabajo 101");
+        expect(dialog).toHaveTextContent("Norte");
+        expect(dialog).toHaveTextContent("Plugin · custom.tasks");
+        expect(dialog).toHaveTextContent("Colección · tasks");
+        expect(dialog).toHaveTextContent("Create one task\\u2066");
+        expect(dialog).toHaveTextContent("Review sales\\u202e");
+        expect(dialog.textContent).not.toMatch(/[\u2066\u202e]/);
+        return { dialog, result };
+      };
+      const first = await propose();
+      expect(validate).toHaveBeenCalledWith(
+        { name: operation.name, arguments: input.arguments },
+        expect.anything(),
+      );
+      expect(post).not.toHaveBeenCalled();
+      fireEvent.click(
+        within(first.dialog).getByRole("button", { name: "Cancelar" }),
+      );
+      expect(await first.result).toMatchObject({ error: { code: "DECLINED" } });
+      expect(post).not.toHaveBeenCalled();
+      const second = await propose();
+      fireEvent.click(
+        within(second.dialog).getByRole("button", { name: "Aprobar una vez" }),
+      );
+      expect(await second.result).toMatchObject({
+        ok: true,
+        data: { id: "task-id" },
+      });
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledWith(
+        "/v1/tenants/101/agent-tools/write",
+        { name: operation.name, arguments: input.arguments },
+        expect.anything(),
+      );
+      const third = await propose();
+      unmount();
+      expect(await third.result).toMatchObject({
+        error: { code: "STALE_CONTEXT" },
+      });
+      expect(registered.size).toBe(0);
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      if (previous) Object.defineProperty(document, "modelContext", previous);
+      else Reflect.deleteProperty(document, "modelContext");
+    }
+  }, 30000);
 
   it("connects keyboard drag handles only while organizing the sidebar", async () => {
     const user = userEvent.setup();
@@ -1390,7 +1559,10 @@ describe("AppSidebar navigation preferences", () => {
     await screen.findByRole("link", { name: /^Empresas/ }, { timeout: 5000 });
     await user.click(screen.getByRole("button", { name: "Organizar menú" }));
 
-    const hideSwitch = screen.getByRole("switch", { name: "Ocultar Empresas" });
+    // The organizer loads its drag controls before it mounts the switches.
+    const hideSwitch = await screen.findByRole("switch", {
+      name: "Ocultar Empresas",
+    });
     expect(hideSwitch).toBeChecked();
 
     await user.click(hideSwitch);
