@@ -331,11 +331,29 @@ Transferring or suspending a member or promoting them to platform administrator
 also checks the source tenant at the time of the write. If concurrent changes
 would leave it without active users, one is rejected and its user keeps their
 prior membership and activity status.
-Deleting a user first disables their Savia identity with the same source
-tenant check. The API then removes the Auth account and local memberships.
-If the removal cannot be confirmed, the user stays disabled and reactivation
-is blocked. The user stays visible in the Inactive list. Open their details
-or choose Retry deletion from the list to finish removing the account.
+
+To delete several users, select their rows in **Users** or use the checkbox
+above the list to select the current page. Your own account is excluded.
+Changing the page, search, tab, or sort clears the selection. Choose **Delete**
+with the selected count, review the names and email addresses, and confirm
+once. The same action works for pending deletions in **Inactive users**.
+
+Savia processes the confirmed users one at a time. Each request checks the
+administrator's scope and protects the last active member of a tenant and
+the last active platform administrator. If a shared record needs the user's
+identity, such as a workspace connection or another owner's credential, Savia
+rejects the deletion before disabling the user. Switching workspaces or
+signing out stops the remaining requests.
+
+Deleting a user first disables their Savia identity. The API then removes
+the Auth account and disconnects personal integrations. It keeps grants
+used by other accounts or workspaces. A final database transaction removes
+the user's preferences, personal connection records, private credentials
+and related history, memberships and identity. If removal cannot be confirmed,
+the user stays disabled in **Inactive users**. Choose **Retry deletion** to
+resume. Successful deletions stay in effect if another user fails. The results
+list explains each failure, and affected users still on the page remain selected.
+
 If a combined profile and membership update is rejected while saving
 access, Savia restores the previous profile and tenant settings in Auth.
 It saves the principal's display name only after the access change succeeds.

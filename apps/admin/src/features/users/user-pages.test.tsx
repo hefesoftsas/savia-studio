@@ -690,3 +690,227 @@ describe("tenant-admin user pages", () => {
     ).toBeNull();
   });
 });
+
+describe("user directory bulk deletion", () => {
+  function user(id: string, name: string, isActive = true) {
+    return {
+      id,
+      displayName: name,
+      firstName: name,
+      lastName: "Test",
+      email: `${name.toLowerCase()}@example.test`,
+      platformAdmin: false,
+      isActive,
+      twoFactorEnabled: false,
+      memberships: [{ tenantId: 101, role: "viewer", isActive: true }],
+    };
+  }
+
+  async function openDirectory() {
+    open("/users");
+    const appServices = services();
+    let records = [
+      user("admin", "Admin"),
+      user("ari", "Ari"),
+      user("bea", "Bea"),
+      user("inactive", "Inactive", false),
+    ];
+    vi.mocked(appServices.dataProvider.getList).mockImplementation(
+      async (resource, params) => {
+        if (resource !== "users") return { data: [], total: 0 };
+        const filtered = records.filter(
+          (record) =>
+            (params.filter?.isActive === undefined ||
+              record.isActive === params.filter.isActive) &&
+            (!params.filter?.q ||
+              record.email.includes(String(params.filter.q).toLowerCase())),
+        );
+        return { data: filtered, total: filtered.length };
+      },
+    );
+    vi.mocked(appServices.dataProvider.delete).mockImplementation(
+      async (_resource, params) => {
+        const record = records.find((item) => item.id === params.id);
+        if (!record) throw new Error("Unknown test user");
+        records = records.filter((item) => item.id !== params.id);
+        return { data: record };
+      },
+    );
+    await renderApp(appServices);
+    await screen.findByText("ari@example.test");
+    return appServices;
+  }
+
+  function select(email: string) {
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: `Seleccionar ${email}` }),
+    );
+  }
+
+  async function openConfirmation() {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Eliminar 2 usuarios" }),
+    );
+    return screen.findByRole("dialog");
+  }
+
+  it("confirms once and deletes selected users individually", async () => {
+    const appServices = await openDirectory();
+    expect(
+      screen.getByRole("checkbox", { name: "Seleccionar admin@example.test" }),
+    ).toBeDisabled();
+    const page = screen.getByRole("checkbox", {
+      name: "Seleccionar usuarios de esta página",
+    });
+    select("ari@example.test");
+    expect(page).toBePartiallyChecked();
+    fireEvent.click(page);
+    const dialog = await openConfirmation();
+    expect(dialog).toHaveTextContent("ari@example.test");
+    expect(dialog).toHaveTextContent("bea@example.test");
+    expect(appServices.dataProvider.delete).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() =>
+      expect(appServices.dataProvider.delete).toHaveBeenCalledTimes(2),
+    );
+    for (const id of ["ari", "bea"]) {
+      expect(appServices.dataProvider.delete).toHaveBeenCalledWith(
+        "users",
+        expect.objectContaining({
+          id,
+          previousData: expect.objectContaining({ id }),
+        }),
+      );
+    }
+    expect(appServices.dataProvider.deleteMany).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.queryByText("ari@example.test")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("cancels without deleting and keeps the selection", async () => {
+    const appServices = await openDirectory();
+    select("ari@example.test");
+    select("bea@example.test");
+    const dialog = await openConfirmation();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+    expect(appServices.dataProvider.delete).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("checkbox", { name: "Seleccionar ari@example.test" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Seleccionar bea@example.test" }),
+    ).toBeChecked();
+  });
+
+  it("reports partial failures and leaves failed users selected for retry", async () => {
+    const appServices = await openDirectory();
+    const remove = vi.mocked(appServices.dataProvider.delete);
+    remove.mockRejectedValueOnce(
+      new ApiClientError(409, "LAST_ACTIVE_MEMBER", "Last active member"),
+    );
+    select("ari@example.test");
+    select("bea@example.test");
+    const dialog = await openConfirmation();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await within(dialog).findByText("1 de 2 usuarios eliminados");
+    expect(dialog).toHaveTextContent("ari@example.test");
+    expect(dialog).toHaveTextContent(
+      /tenant debe conservar al menos un usuario activo/i,
+    );
+    fireEvent.click(
+      within(dialog).getAllByRole("button", { name: "Cerrar" })[0],
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("bea@example.test")).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Seleccionar ari@example.test" }),
+    ).toBeChecked();
+    expect(remove).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar 1 usuario" }));
+    const retry = await screen.findByRole("dialog");
+    fireEvent.click(within(retry).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(screen.queryByText("ari@example.test")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("clears selection when switching status tabs", async () => {
+    await openDirectory();
+    select("ari@example.test");
+    fireEvent.mouseDown(
+      screen.getByRole("tab", { name: /Suspendidos|Inactivos/i }),
+      { button: 0 },
+    );
+    await screen.findByText("inactive@example.test");
+    fireEvent.mouseDown(
+      screen.getByRole("tab", { name: /Usuarios activos/i }),
+      {
+        button: 0,
+      },
+    );
+    await screen.findByText("ari@example.test");
+    expect(
+      screen.getByRole("checkbox", { name: "Seleccionar ari@example.test" }),
+    ).not.toBeChecked();
+  });
+
+  it("clears selection when searching", async () => {
+    await openDirectory();
+    select("ari@example.test");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Buscar por usuario o correo…" }),
+      { target: { value: "bea" } },
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("ari@example.test")).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Seleccionar bea@example.test" }),
+    ).not.toBeChecked();
+    expect(
+      screen.queryByRole("button", { name: /Eliminar 1 usuario/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides selection when deletion is denied", async () => {
+    open("/users");
+    const appServices = services();
+    vi.mocked(appServices.authProvider.canAccess!).mockImplementation(
+      async ({ action }) => action !== "delete",
+    );
+    vi.mocked(appServices.dataProvider.getList).mockResolvedValue({
+      data: [user("ari", "Ari")],
+      total: 1,
+    });
+    await renderApp(appServices);
+    await screen.findByText("ari@example.test");
+    expect(
+      screen.queryByRole("checkbox", { name: /Seleccionar/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("stops before the next deletion if the active tenant changes", async () => {
+    const appServices = await openDirectory();
+    let finish!: (value: { data: { id: string } }) => void;
+    vi.mocked(appServices.dataProvider.delete).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    select("ari@example.test");
+    select("bea@example.test");
+    const dialog = await openConfirmation();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar" }));
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    await act(async () => {
+      window.dispatchEvent(new Event("savia:active-tenant-changed"));
+      finish({ data: { id: "ari" } });
+    });
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(appServices.dataProvider.delete).toHaveBeenCalledTimes(1);
+  });
+});

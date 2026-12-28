@@ -274,6 +274,19 @@ export async function deletePrincipal(
          ON CONFLICT(id) DO UPDATE SET revision=identity_directory_revision.revision+1`,
       )
       .bind(principalId),
+    // Private rows with restrictive foreign keys must go before their owner.
+    // Leave live connections in place so a concurrent grant cannot be orphaned.
+    ...[
+      "DELETE FROM user_appearance_preferences WHERE principal_id=?",
+      "DELETE FROM user_navigation_preferences WHERE principal_id=?",
+      "DELETE FROM user_my_day_widgets WHERE principal_id=?",
+      "DELETE FROM user_dashboard_layouts WHERE principal_id=?",
+      "DELETE FROM user_provider_credential_audit_events WHERE owner_principal_id=?",
+      "DELETE FROM user_provider_credentials WHERE owner_principal_id=?",
+      "DELETE FROM zoom_personal_meetings WHERE principal_id=?",
+      "DELETE FROM personal_integration_audit_events WHERE principal_id=?",
+      "DELETE FROM personal_integration_connections WHERE principal_id=? AND disconnected_at IS NOT NULL",
+    ].map((sql) => d1.prepare(sql).bind(principalId)),
     d1.prepare("DELETE FROM identity_principal WHERE id=?").bind(principalId),
   ];
   try {

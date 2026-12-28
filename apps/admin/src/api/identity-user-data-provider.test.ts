@@ -4,6 +4,36 @@ import { IdentityClient } from "./identity-client";
 import { createIdentityUserDataProvider } from "./identity-user-data-provider";
 
 describe("identity user data provider", () => {
+  it.each([200, 202, 204])(
+    "only confirms a removal on 204 (received %i)",
+    async (status) => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(null, { status }));
+      const provider = createIdentityUserDataProvider(
+        new IdentityClient(
+          new ApiClient({
+            baseUrl: "https://api.example.test",
+            tokenSource: { getAccessToken: async () => null },
+            fetcher,
+          }),
+        ),
+      );
+      const deletion = provider.delete("users", { id: "member" });
+      if (status === 204)
+        await expect(deletion).resolves.toEqual({ data: { id: "member" } });
+      else
+        await expect(deletion).rejects.toMatchObject({
+          code: "UNEXPECTED_SUCCESS_RESPONSE",
+          status,
+        });
+      expect(fetcher).toHaveBeenCalledWith(
+        "https://api.example.test/v1/identity/users/member",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    },
+  );
+
   describe("tenant assignment receipts", () => {
     const assignment = { tenantId: 102, role: "viewer" } as const;
     const principalId = "principal-1";

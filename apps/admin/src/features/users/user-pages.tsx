@@ -10,6 +10,8 @@ import {
   ResourceEditSync,
   ResourceReadSync,
 } from "@/realtime/resource-realtime";
+import { useUserSelection } from "./user-bulk-delete";
+import { asApiErrorLike, deleteUserErrorMessage } from "./user-delete-errors";
 import { UserAccessRoles } from "./user-access-roles";
 import { useMessages } from "@/i18n/core";
 import { settingsMessages } from "@/i18n/locales/settings";
@@ -175,63 +177,6 @@ function getUserStatusView(isActive: unknown): UserStatusView {
   if (isActive === true) return "active";
   if (isActive === false) return "inactive";
   return "all";
-}
-
-type ApiErrorLike = {
-  code?: string;
-  status?: number;
-};
-
-function asApiErrorLike(error: unknown): ApiErrorLike {
-  if (typeof error !== "object" || error === null) return {};
-  const candidate = error as Record<string, unknown>;
-  const nested =
-    typeof candidate.body === "object" && candidate.body !== null
-      ? (candidate.body as Record<string, unknown>).error
-      : undefined;
-  const nestedRecord =
-    typeof nested === "object" && nested !== null
-      ? (nested as Record<string, unknown>)
-      : undefined;
-  const code =
-    (typeof candidate.code === "string" && candidate.code) ||
-    (nestedRecord && typeof nestedRecord.code === "string"
-      ? (nestedRecord.code as string)
-      : undefined);
-  const status =
-    typeof candidate.status === "number" ? candidate.status : undefined;
-  return { code, status };
-}
-
-export function deleteUserErrorMessage(
-  error: unknown,
-): keyof typeof settingsMessages {
-  const { code, status } = asApiErrorLike(error);
-  if (code === "IDENTITY_DELETION_PENDING") {
-    return "La eliminación quedó pendiente. Puedes reintentar desde la ficha del usuario o desde Inactivos.";
-  }
-  if (isOfflineError(error)) {
-    return "Sin conexión o servicio no disponible. Inténtalo de nuevo.";
-  }
-  if (code === "LAST_ACTIVE_MEMBER") {
-    return "No se puede eliminar: el tenant debe conservar al menos un usuario activo.";
-  }
-  if (code === "AUTHORIZATION_FORBIDDEN") {
-    return "No tienes permiso para eliminar este usuario (no puedes eliminarte a ti mismo).";
-  }
-  if (
-    code === "VALIDATION_ERROR" ||
-    code === "LAST_ACTIVE_PLATFORM_ADMINISTRATOR"
-  ) {
-    return "No se puede eliminar al último administrador de plataforma activo.";
-  }
-  if (code === "NOT_FOUND" || status === 404) {
-    return "El usuario ya no existe. Actualiza la lista.";
-  }
-  if (status === 403) {
-    return "No tienes permiso para eliminar usuarios.";
-  }
-  return "No fue posible eliminar el usuario.";
 }
 
 /**
@@ -621,86 +566,103 @@ function UserTabbedTable({
 function UserTable({ storeKey }: { storeKey: string }) {
   const t = useMessages(settingsMessages);
   const translate = useTranslate();
+  const selection = useUserSelection();
   return (
-    <DataTable<UserRecord>
-      stackOnMobile
-      className="user-directory-table"
-      storeKey={storeKey}
-      bulkActionButtons={false}
-      rowClick="show"
-    >
-      <DataTable.Col
-        source="displayName"
-        label={translate("savia.users.fields.name", { _: "Usuario" })}
-        className="user-name font-medium"
-      />
-      <DataTable.Col
-        source="email"
-        className="user-email stacked-table-subtitle"
-        label={translate("savia.users.fields.email", { _: "Correo" })}
-        render={({ email }) => {
-          if (!email) return null;
-          const domain = email.lastIndexOf("@");
-          return domain < 0 ? (
-            email
-          ) : (
-            <>
-              {email.slice(0, domain)}
-              <wbr />
-              {email.slice(domain)}
-            </>
-          );
-        }}
-      />
-      <DataTable.Col
-        source="platformAdmin"
-        label={t("Acceso")}
-        className="user-access"
-        render={(record) => <UserAccessSummary record={record as UserRecord} />}
-      />
-      <DataTable.Col
-        source="twoFactorEnabled"
-        label={t("Verificación en dos pasos")}
-        className="user-verification"
-        render={(record) =>
-          record.deletionPending ? (
-            "—"
-          ) : (
-            <MfaStatus enabled={record.twoFactorEnabled} />
-          )
+    <>
+      <DataTable<UserRecord>
+        stackOnMobile
+        className="user-directory-table"
+        storeKey={storeKey}
+        bulkActionButtons={false}
+        rowClick="show"
+        rowClassName={(user) =>
+          selection.isSelected(user) ? "bg-muted" : undefined
         }
-      />
-      <DataTable.Col
-        source="isActive"
-        className="user-status"
-        label={translate("savia.users.fields.status", { _: "Estado" })}
-        render={(record) => (
-          <UserStatus
-            active={record.isActive}
-            deletionPending={record.deletionPending}
+      >
+        {selection.enabled && (
+          <DataTable.Col<UserRecord>
+            disableSort
+            className="user-select w-11 p-0"
+            label={selection.pageCheckbox}
+            render={selection.rowCheckbox}
           />
         )}
-      />
-      <DataTable.Col
-        label={translate("savia.tenants.table.actions", { _: "Acciones" })}
-        disableSort
-        className="user-actions w-px"
-        headerClassName="text-right"
-        render={(record) => (
-          <div
-            className="flex justify-end gap-2 py-1 max-md:flex-wrap max-md:[&>*]:flex-1 max-md:[&>*]:px-2 max-[430px]:[&_svg]:hidden"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <ShowButton />
-            {!record.deletionPending && <EditButton />}
-            <UserDeleteButton
-              label={translate("ra.action.delete")}
-              redirectTo={false}
+        <DataTable.Col
+          source="displayName"
+          label={translate("savia.users.fields.name", { _: "Usuario" })}
+          className="user-name font-medium"
+        />
+        <DataTable.Col
+          source="email"
+          className="user-email stacked-table-subtitle"
+          label={translate("savia.users.fields.email", { _: "Correo" })}
+          render={({ email }) => {
+            if (!email) return null;
+            const domain = email.lastIndexOf("@");
+            return domain < 0 ? (
+              email
+            ) : (
+              <>
+                {email.slice(0, domain)}
+                <wbr />
+                {email.slice(domain)}
+              </>
+            );
+          }}
+        />
+        <DataTable.Col
+          source="platformAdmin"
+          label={t("Acceso")}
+          className="user-access"
+          render={(record) => (
+            <UserAccessSummary record={record as UserRecord} />
+          )}
+        />
+        <DataTable.Col
+          source="twoFactorEnabled"
+          label={t("Verificación en dos pasos")}
+          className="user-verification"
+          render={(record) =>
+            record.deletionPending ? (
+              "—"
+            ) : (
+              <MfaStatus enabled={record.twoFactorEnabled} />
+            )
+          }
+        />
+        <DataTable.Col
+          source="isActive"
+          className="user-status"
+          label={translate("savia.users.fields.status", { _: "Estado" })}
+          render={(record) => (
+            <UserStatus
+              active={record.isActive}
+              deletionPending={record.deletionPending}
             />
-          </div>
-        )}
-      />
-    </DataTable>
+          )}
+        />
+        <DataTable.Col
+          label={translate("savia.tenants.table.actions", { _: "Acciones" })}
+          disableSort
+          className="user-actions w-px"
+          headerClassName="text-right"
+          render={(record) => (
+            <div
+              className="flex justify-end gap-2 py-1 max-md:flex-wrap max-md:[&>*]:flex-1 max-md:[&>*]:px-2 max-[430px]:[&_svg]:hidden"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <ShowButton />
+              {!record.deletionPending && <EditButton />}
+              <UserDeleteButton
+                label={translate("ra.action.delete")}
+                redirectTo={false}
+              />
+            </div>
+          )}
+        />
+      </DataTable>
+      {selection.actions}
+    </>
   );
 }
 
