@@ -119,6 +119,9 @@ export function selectCodeqlLanguages(paths) {
     }
     if (
       path === "scripts/admin-test-durations.json" ||
+      path === "deployment/hosted-plugins.json" ||
+      path === "packages/db/postgres/manifest.json" ||
+      /^packages\/db\/(?:migrations|postgres)\/[\w.-]+\.sql$/.test(path) ||
       DOCUMENT_OR_IMAGE_EXTENSIONS.has(
         path.slice(path.lastIndexOf(".")).toLowerCase(),
       )

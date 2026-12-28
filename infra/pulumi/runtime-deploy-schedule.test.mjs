@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runStandardDeploy } from "./runtime-deploy-schedule.mjs";
+import {
+  runStandardDeploy,
+  runWorkerBatches,
+} from "./runtime-deploy-schedule.mjs";
 import { standardReleaseCommands } from "./runtime-publisher-standard.mjs";
 
 const plan = () =>
@@ -26,7 +29,7 @@ const plan = () =>
 const id = (step) =>
   step.worker ?? (step.kind === "node" ? "auth-init" : "editor-verify");
 
-test("Preview publishes independent Workers with at most two in flight and dependency barriers", async () => {
+test("Preview publishes independent Workers with at most four in flight and dependency barriers", async () => {
   let active = 0,
     maximum = 0;
   const completed = new Set();
@@ -56,7 +59,10 @@ test("Preview publishes independent Workers with at most two in flight and depen
     },
     "preview",
   );
-  assert.equal(maximum, 2);
+  assert.ok(
+    maximum >= 3 && maximum <= 4,
+    `Expected 3-4 in flight, got ${maximum}`,
+  );
   assert.equal(completed.size, plan().length);
 });
 
@@ -105,10 +111,44 @@ test("failure waits for in-flight publications before rejecting and starts no de
   const rejected = assert.rejects(publishing, (error) => error === failure);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(returned, false);
-  assert.deepEqual(started, ["auth", "auth-init", "mcp", "hookExecutor"]);
+  assert.deepEqual(started, [
+    "auth",
+    "auth-init",
+    "mcp",
+    "hookExecutor",
+    "pluginEditor",
+  ]);
   settleHook();
   await rejected;
-  assert.deepEqual(started, ["auth", "auth-init", "mcp", "hookExecutor"]);
+  assert.deepEqual(started, [
+    "auth",
+    "auth-init",
+    "mcp",
+    "hookExecutor",
+    "pluginEditor",
+  ]);
+});
+
+test("Preview batches up to five secret uploads in parallel while production stays serial", async () => {
+  const steps = Array.from({ length: 6 }, (_, index) => `worker-${index}`);
+  for (const [environment, expectedPeak] of [
+    ["preview", 5],
+    ["production", 1],
+  ]) {
+    let active = 0;
+    let peak = 0;
+    await runWorkerBatches(
+      steps,
+      async () => {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setImmediate(resolve));
+        active--;
+      },
+      environment,
+    );
+    assert.equal(peak, expectedPeak);
+  }
 });
 
 test("Production and unrecognized commands preserve the existing serial order", async () => {

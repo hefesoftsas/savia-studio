@@ -74,7 +74,7 @@ test("Preview inventory takes dependencies from serving versions without setting
     includeDependencies: true,
     observeFlowsPolicy: false,
   });
-  assert.equal(clientOptions.readConcurrency, 4);
+  assert.equal(clientOptions.readConcurrency, 8);
   assert.deepEqual(worker.dependencies, ["savia-request-preview"]);
   assert.equal(worker.hasOpaqueSecrets, true);
   assert.equal(JSON.stringify(rows).includes("SECRET_CANARY"), false);

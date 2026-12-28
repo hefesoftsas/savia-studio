@@ -38,18 +38,35 @@ async function fetchWarmFrontend() {
         })
       ).stdout,
     );
-  const { workflow_runs: runs } = await api(
-    `workflows/preview-frontend-warmup.yml/runs?head_sha=${sha}&event=push&branch=main&per_page=5`,
-  );
-  const candidate = runs.find(
-    (entry) =>
-      entry.event === "push" &&
-      entry.path === workflow &&
-      entry.head_branch === "main" &&
-      entry.head_sha === sha &&
-      entry.repository?.full_name === repository &&
-      entry.head_repository?.full_name === repository,
-  );
+  const findCandidate = async () => {
+    const { workflow_runs: runs } = await api(
+      `workflows/preview-frontend-warmup.yml/runs?head_sha=${sha}&event=push&branch=main&per_page=5`,
+    );
+    return runs.find(
+      (entry) =>
+        entry.event === "push" &&
+        entry.path === workflow &&
+        entry.head_branch === "main" &&
+        entry.head_sha === sha &&
+        entry.repository?.full_name === repository &&
+        entry.head_repository?.full_name === repository,
+    );
+  };
+  let candidate = await findCandidate();
+  const waitDeadline = Date.now() + 35_000;
+  while (
+    candidate &&
+    (candidate.status === "queued" || candidate.status === "in_progress") &&
+    Date.now() < waitDeadline
+  ) {
+    await new Promise((resolve) =>
+      setTimeout(
+        resolve,
+        Math.min(5_000, Math.max(0, waitDeadline - Date.now())),
+      ),
+    );
+    candidate = await findCandidate();
+  }
   if (
     candidate?.status !== "completed" ||
     candidate.conclusion !== "success" ||

@@ -27,7 +27,7 @@ const workers = new Set(
 );
 
 export async function runWorkerBatches(steps, execute, environment) {
-  const concurrency = environment === "preview" ? 2 : 1;
+  const concurrency = environment === "preview" ? 5 : 1;
   for (let offset = 0; offset < steps.length; offset += concurrency) {
     // Settle the whole batch before stopping on a failure.
     const results = await Promise.allSettled(
@@ -75,7 +75,7 @@ export async function runStandardDeploy(steps, execute, environment) {
 
   while (pending.size || running.size) {
     for (const id of pending) {
-      if (failure || running.size === 2) break;
+      if (failure || running.size === 4) break;
       if (
         dependencies[id].some(
           (parent) => byId.has(parent) && !complete.has(parent),

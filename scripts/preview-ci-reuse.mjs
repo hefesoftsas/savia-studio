@@ -13,6 +13,9 @@ const localLauncherPath = /^scripts\/dev-local(?:\.sh|\.test\.mjs|-lock\.mjs)$/;
 const releasePlannerPath = /^scripts\/preview-release-plan(?:\.test)?\.mjs$/;
 const docsPath = /^(?:README|docs\/[\w./-]+)\.md$/;
 const hostedPinPath = "deployment/hosted-plugins.json";
+const dbMigrationPath = /^packages\/db\/(?:migrations|postgres)\/[\w.-]+\.sql$/;
+const dbManifestPath = "packages/db/postgres/manifest.json";
+const adminDurationsPath = "scripts/admin-test-durations.json";
 const reusablePaths = [
   appPath,
   pulumiScriptPath,
@@ -111,12 +114,20 @@ export async function canReusePreviewCi({
       !paths.every(
         (path) =>
           path === hostedPinPath ||
+          path === dbManifestPath ||
+          path === adminDurationsPath ||
+          dbMigrationPath.test(path) ||
           adminBuildPaths.has(path) ||
           reusablePaths.some((scope) => scope.test(path)),
       )
     )
       return false;
     const hostedPinChanged = paths.includes(hostedPinPath);
+    const dbSchemaChanged = paths.some(
+      (path) => path === dbManifestPath || dbMigrationPath.test(path),
+    );
+    const adminDurationsChanged = paths.includes(adminDurationsPath);
+    const requiresFullCi = hostedPinChanged || dbSchemaChanged;
     if (
       hostedPinChanged &&
       !(
@@ -168,10 +179,13 @@ export async function canReusePreviewCi({
       `${prefix}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
     );
     const requiredJobs = ["Contract suite", "Contract tests"];
-    if (hostedPinChanged) {
+    if (requiresFullCi) {
       requiredJobs.push(...hostedPinJobs);
       if (!flowsDisabled) requiredJobs.push(...flowsJobs);
-    } else if (paths.some((path) => adminBuildPaths.has(path))) {
+    } else if (
+      adminDurationsChanged ||
+      paths.some((path) => adminBuildPaths.has(path))
+    ) {
       requiredJobs.push(...adminBuildJobs);
     }
     for (const name of requiredJobs) {

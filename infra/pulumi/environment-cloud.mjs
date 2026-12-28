@@ -9,7 +9,7 @@ export async function listEnvironmentCloudResources({
 }) {
   assertAccountId(accountId);
   const preview = env.SAVIA_DEPLOY_ENVIRONMENT === "preview",
-    readConcurrency = preview ? 4 : 1;
+    readConcurrency = preview ? 8 : 1;
   const base = makeClient(
     { accountId, workers: [], environment: "inventory" },
     { env, readConcurrency },

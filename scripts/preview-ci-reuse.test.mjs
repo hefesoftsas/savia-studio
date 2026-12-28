@@ -337,6 +337,63 @@ test("hosted revision reuse requires the expected manifests on both regular file
   );
 });
 
+test("reuses CI for DB migrations, manifest, and shard timing changes only with required checks", async () => {
+  const dbPaths = [
+    "packages/db/migrations/0135_example.sql",
+    "packages/db/postgres/0135_example.sql",
+    "packages/db/postgres/manifest.json",
+  ].join("\0");
+  const flowsProof = classifier(`${proofName} (Flows skipped)`);
+  assert.equal(
+    await check({
+      paths: dbPaths,
+      jobs: [flowsProof, ...hostedPinJobs],
+      flowsDisabled: true,
+    }),
+    true,
+  );
+  assert.equal(
+    await check({
+      paths: dbPaths,
+      jobs: [flowsProof, ...hostedPinJobs.slice(1)],
+      flowsDisabled: true,
+    }),
+    false,
+  );
+  assert.equal(
+    await check({
+      paths: dbPaths,
+      jobs: [classifier(), ...hostedPinJobs],
+    }),
+    false,
+  );
+  assert.equal(
+    await check({
+      paths: dbPaths,
+      jobs: [classifier(), ...hostedPinJobs, ...flowsJobs],
+    }),
+    true,
+  );
+
+  const durationsPath = "scripts/admin-test-durations.json\0";
+  assert.equal(
+    await check({
+      paths: durationsPath,
+      jobs: [flowsProof, ...adminBuildJobs],
+      flowsDisabled: true,
+    }),
+    true,
+  );
+  assert.equal(
+    await check({
+      paths: durationsPath,
+      jobs: [flowsProof, ...adminBuildJobs.slice(1)],
+      flowsDisabled: true,
+    }),
+    false,
+  );
+});
+
 test("falls back when the push, PR, or tested tree cannot be proved", async () => {
   for (const scenario of [
     { parents: commit + " " + "e".repeat(40) },
