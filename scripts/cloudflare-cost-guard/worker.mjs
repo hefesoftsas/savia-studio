@@ -1011,7 +1011,12 @@ async function billing(env, fetcher) {
 
 export async function executeCheck(
   env,
-  { fetcher = fetch, now = Date.now(), manualStop = false } = {},
+  {
+    fetcher = fetch,
+    now = Date.now(),
+    manualStop = false,
+    rearmAt = null,
+  } = {},
 ) {
   let prior = await storedStatus(env.STATE);
   const checkedAt = new Date(
@@ -1062,6 +1067,21 @@ export async function executeCheck(
     } catch {
       measured = fail("billing_unavailable");
     }
+  }
+  if (rearmAt !== null) {
+    // Bind the operator's decision to one completed stop. Never restore traffic.
+    if (
+      manualStop ||
+      measured.tripped ||
+      !prior?.tripped ||
+      prior.phase !== "paused" ||
+      prior.actionErrors?.length !== 0 ||
+      prior.checkedAt !== rearmAt ||
+      timestamp(rearmAt) === null
+    )
+      return null;
+    await readSnapshot(env.STATE, `rearm:${rearmAt}`, prior);
+    prior = null;
   }
   const inventoryErrors = [];
   const discovered = await discoverAccountTargets(
@@ -1160,9 +1180,13 @@ async function handleRequest(request, env) {
     (request.method === "GET" &&
       ["/status", "/recovery"].includes(url.pathname)) ||
     (request.method === "POST" &&
-      ["/check", "/stop", "/resume-preview", "/resume-production"].includes(
-        url.pathname,
-      ))
+      [
+        "/check",
+        "/rearm",
+        "/stop",
+        "/resume-preview",
+        "/resume-production",
+      ].includes(url.pathname))
   ) {
     if (!authorized(request, env))
       return Response.json({ error: "unauthorized" }, { status: 401 });
@@ -1221,8 +1245,11 @@ async function handleRequest(request, env) {
         );
       }
     }
+    let rearmAt = null;
     if (
-      ["/stop", "/resume-preview", "/resume-production"].includes(url.pathname)
+      ["/rearm", "/stop", "/resume-preview", "/resume-production"].includes(
+        url.pathname,
+      )
     ) {
       const origin = request.headers.get("origin");
       if (origin && origin !== url.origin)
@@ -1237,14 +1264,24 @@ async function handleRequest(request, env) {
         );
       try {
         const text = await request.text();
-        if (
-          text.length > 128 ||
-          JSON.parse(text)?.confirm !==
-            (url.pathname === "/stop"
-              ? "PAUSE_ALL_ENVIRONMENTS"
-              : url.pathname === "/resume-preview"
-                ? "RESUME_SAVIA_PREVIEW_ONLY"
-                : "RESUME_SAVIA_PRODUCTION_ONLY")
+        const body = text.length <= 128 ? JSON.parse(text) : null;
+        if (url.pathname === "/rearm") {
+          if (
+            body?.confirm !== "REARM_BUDGET" ||
+            timestamp(body.checkedAt) === null
+          )
+            return Response.json(
+              { error: "confirmation_required" },
+              { status: 400 },
+            );
+          rearmAt = body.checkedAt;
+        } else if (
+          body?.confirm !==
+          (url.pathname === "/stop"
+            ? "PAUSE_ALL_ENVIRONMENTS"
+            : url.pathname === "/resume-preview"
+              ? "RESUME_SAVIA_PREVIEW_ONLY"
+              : "RESUME_SAVIA_PRODUCTION_ONLY")
         )
           return Response.json(
             { error: "confirmation_required" },
@@ -1295,9 +1332,13 @@ async function handleRequest(request, env) {
         const result = await executeCheck(env, { now: Date.parse(approvedAt) });
         return Response.json(result);
       }
-      return Response.json(
-        await executeCheck(env, { manualStop: url.pathname === "/stop" }),
-      );
+      const result = await executeCheck(env, {
+        manualStop: url.pathname === "/stop",
+        rearmAt,
+      });
+      if (!result)
+        return Response.json({ error: "rearm_refused" }, { status: 409 });
+      return Response.json(result);
     } catch {
       return Response.json({ error: "check_failed" }, { status: 503 });
     }

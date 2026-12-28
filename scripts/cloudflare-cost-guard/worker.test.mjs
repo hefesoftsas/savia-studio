@@ -2159,3 +2159,53 @@ test("Access session forwards only known browser API routes with server-side aut
     403,
   );
 });
+
+test("explicit rearm verifies the stop and current bill, clears exceptions and preserves recovery", async (t) => {
+  const { default: worker } = await import("./worker.mjs");
+  t.mock.method(Date, "now", () => base);
+  const charges = rows([10]);
+  const h = harness({ billing: charges });
+  t.mock.method(globalThis, "fetch", h.fetcher);
+  const checkedAt = new Date(base).toISOString();
+  const prior = {
+    checkedAt,
+    tripped: true,
+    phase: "paused",
+    actionErrors: [],
+    previewApproval: { approvedAt: checkedAt },
+    productionApproval: { approvedAt: checkedAt },
+  };
+  h.kv.set("status", JSON.stringify(prior));
+  const request = (date, token = "admin-secret") =>
+    worker.fetch(
+      new Request("https://guard/rearm", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer " + token,
+        },
+        body: JSON.stringify({ confirm: "REARM_BUDGET", checkedAt: date }),
+      }),
+      h.env,
+    );
+  assert.equal((await request(checkedAt, "wrong")).status, 401);
+  assert.equal((await request(checkedAt)).status, 409);
+  charges[0].ContractedCost = 0;
+  assert.equal(
+    (await request(new Date(base + 1000).toISOString())).status,
+    409,
+  );
+  assert.deepEqual(JSON.parse(h.kv.get("status")), prior);
+  const result = await (await request(checkedAt)).json();
+  assert.equal(result.phase, "monitoring");
+  assert.equal(result.previewApproved, false);
+  assert.equal(result.productionApproved, false);
+  assert.deepEqual(JSON.parse(h.kv.get("rearm:" + checkedAt)), prior);
+  assert.equal((await request(checkedAt)).status, 409);
+  assert.ok(h.calls.every((c) => c.method === "GET"));
+  charges[0].ContractedCost = 10;
+  const stopped = await executeCheck(h.env, { fetcher: h.fetcher });
+  assert.equal(stopped.reason, "threshold");
+  assert.equal(stopped.previewApproved, false);
+  assert.equal(stopped.productionApproved, false);
+});

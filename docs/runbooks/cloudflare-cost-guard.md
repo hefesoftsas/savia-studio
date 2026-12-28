@@ -1,16 +1,19 @@
 # Cloudflare spending circuit breaker
 
-As of November 5, 2026, the operator has disabled periodic cost checks for the
-event-only reactivation. The checked-in guard schedule is empty; historical
-five-minute verification below describes the previous operating mode. Manual
-controls remain available, but automatic cost monitoring is not active. See
-[the reactivation debt](event-only-reactivation.md) before restoring a schedule.
+On December 25, 2026, the operator disabled the five-minute budget check
+after a brief reactivation to avoid recurring requests. The live and checked-in
+schedules are empty. Manual controls remain available. A stored monitoring
+status reflects the last check and does not prove a schedule is active.
+The October manual stop was archived and both environment approvals were cleared.
+No application schedules, routes or queue deliveries were restored. The deployed
+guard retained the live account policy, including the additional SECOP and branch
+targets. Preserve those overrides when deploying from the repository baseline.
 
-Owner: Savia platform team. Reviewed: 2026-10-24.
+Owner: Savia platform team. Reviewed: 2026-12-25.
 
 ## Live policy
 
-`savia-cost-guard` runs on Cloudflare every five minutes. It reads the account's
+When invoked, `savia-cost-guard` reads the account's
 Billable Usage API and adds a USD 5 reserve for the known Workers Paid subscription.
 At **USD 15 total** (USD 10 metered usage plus that reserve), it latches a pause.
 This leaves USD 5 of nominal headroom before the requested USD 20 monthly ceiling.
@@ -20,6 +23,16 @@ The account's actual billing cycle starts on the 10th. The guard selects the mos
 recent billing period returned by Cloudflare and sums period costs, not cumulative
 cost columns. It does not treat a calendar-month boundary as a reset. A stopped
 guard **never resumes workloads automatically**, including at a new billing cycle.
+
+The USD 20 target cannot be guaranteed. Delayed billing, in-flight requests,
+storage, protected resources and subscriptions can continue to generate charges.
+
+To rearm after a completed pause, read authenticated `GET /status` first.
+Send an authenticated JSON `POST /rearm` with `confirm` set to `REARM_BUDGET`
+and `checkedAt` copied from that status. A stale confirmation, incomplete stop
+or unsafe bill leaves the latch intact. Success archives the old status and
+clears both approvals without restoring traffic. Verify `phase=monitoring`,
+an empty `actionErrors` array and the separately configured schedule.
 
 AI Gateway `default` has two shared, enabled sliding-window spend limits:
 **USD 1/day** and **USD 5/month**. These apply to requests passing through that
@@ -100,8 +113,7 @@ the scheduled trigger updated `checkedAt` to `2026-10-24T13:40:24.042Z` with
 `tripped=true` and `actionErrors=[]`. Independent API reads confirmed the
 maintenance flags, paused queues and AI Search, and retained guard schedule.
 
-In Cloudflare, open Workers & Pages > `savia-cost-guard` > Settings > Triggers:
-the schedule is `*/5 * * * *`. In Compute > Queues, all six currently discovered
+The historical schedule was `*/5 * * * *`. The current trigger list is empty. In Compute > Queues, all six currently discovered
 queues must be paused. In AI > AI Gateway > `default` > Settings, inspect Spend Limits.
 
 The authenticated recovery endpoint returns only saved `recovery:` records in
@@ -243,10 +255,19 @@ value fails closed. It neither imports state nor invokes a provider. Snapshots
 and plaintext are never logged or uploaded; temporary files are private and
 removed on exit.
 
-The Preview R2 credential `savia-preview-pulumi-state` is limited to Object Read
-& Write on `savia-pulumi-state-preview` and expires on 2026-11-23. Renew it with
-the same scope before future state maintenance; never restore application or
-AI inference permissions to repair backend access.
+### Renew Preview's Pulumi state credentials
+
+The `savia-preview-pulumi-state` token issued on 2026-12-24 expires on
+2027-01-23. Check the current expiry in Cloudflare R2 before maintenance.
+Keep **Object Read & Write** limited to `savia-pulumi-state-preview`.
+An expired token can cause `403 AccessDenied` on `.pulumi/meta.yaml`.
+
+Between Preview runs, rotate `R2_STATE_ACCESS_KEY_ID` and
+`R2_STATE_SECRET_ACCESS_KEY` together in the GitHub `preview` environment.
+Preserve the backend URL, passphrase and Cloudflare deployment token. Rerun
+Preview for the current `main` revision and verify that Pulumi loads the
+existing stack and the workflow records the complete release. Never grant
+application or AI inference permissions to repair state access.
 
 ## Manual emergency stop panel
 
