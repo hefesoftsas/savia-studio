@@ -34,6 +34,7 @@ export function createSaviaDataProvider(
     | "reactivate"
     | "revokeSessions"
     | "sendPasswordReset"
+    | "startImpersonation"
   > {
   type Providers = ReturnType<typeof createAdministrationProviders>;
   let providers: Providers | undefined;
@@ -185,6 +186,8 @@ export function createSaviaDataProvider(
       administration(({ users }) => users.revokeSessions(...args)),
     sendPasswordReset: (...args) =>
       administration(({ users }) => users.sendPasswordReset(...args)),
+    startImpersonation: (...args) =>
+      administration(({ users }) => users.startImpersonation(...args)),
   } as DataProvider &
     Pick<
       IdentityUserDataProvider,
@@ -194,6 +197,7 @@ export function createSaviaDataProvider(
       | "reactivate"
       | "revokeSessions"
       | "sendPasswordReset"
+      | "startImpersonation"
     >;
 }
 
