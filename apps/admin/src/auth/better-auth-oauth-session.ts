@@ -1,5 +1,4 @@
 import { initialOfficeRead, initialPagesRead } from "./initial-office";
-import type { UserIdentity } from "ra-core";
 import { isAllowedTenantOrigin } from "@savia/tenant-host";
 import {
   readAdminResume,
@@ -14,6 +13,8 @@ import type {
   AuthPermissions,
   AuthSession,
   CallbackResult,
+  ImpersonationState,
+  SaviaUserIdentity,
 } from "./auth-session";
 
 export type BrowserNavigation = {
@@ -59,6 +60,7 @@ type IdentityResponse = {
       displayName?: unknown;
       email?: unknown;
       globalRoles?: unknown;
+      impersonation?: unknown;
     };
     relationships?: {
       memberships?: unknown;
@@ -78,11 +80,45 @@ type SaviaIdentity = {
     displayName: string;
     email?: unknown;
     globalRoles?: unknown;
+    impersonation?: ImpersonationState;
   };
   relationships?: {
     memberships?: unknown;
   };
 };
+
+function readImpersonationState(raw: unknown): ImpersonationState | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const candidate = raw as {
+    sessionId?: unknown;
+    tenantId?: unknown;
+    expiresAt?: unknown;
+    actor?: { id?: unknown; email?: unknown; displayName?: unknown };
+  };
+  if (
+    typeof candidate.sessionId !== "string" ||
+    typeof candidate.tenantId !== "number" ||
+    !Number.isSafeInteger(candidate.tenantId) ||
+    candidate.tenantId < 1 ||
+    typeof candidate.expiresAt !== "string" ||
+    !candidate.actor ||
+    typeof candidate.actor.id !== "string" ||
+    typeof candidate.actor.email !== "string" ||
+    typeof candidate.actor.displayName !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    sessionId: candidate.sessionId,
+    tenantId: candidate.tenantId,
+    expiresAt: candidate.expiresAt,
+    actor: {
+      id: candidate.actor.id,
+      email: candidate.actor.email,
+      displayName: candidate.actor.displayName,
+    },
+  };
+}
 
 function requestUrl(baseUrl: string, path: string): string {
   return new URL(path, `${baseUrl.replace(/\/$/, "")}/`).toString();
@@ -412,18 +448,18 @@ export class BetterAuthOAuthSession implements AuthSession {
     return signal.aborted ? null : this.accessToken;
   }
 
-  async getIdentity({ waitForAvatar = true } = {}): Promise<UserIdentity> {
+  async getIdentity({ waitForAvatar = true } = {}): Promise<SaviaUserIdentity> {
     const accessToken = await this.requireAccessToken();
     const identityRequest = this.saviaIdentity(accessToken);
-    const avatarRequest =
-      this.principalId === undefined ? this.sessionAvatar() : null;
     const identity = await identityRequest;
     const identityGeneration = getSessionGeneration();
-    // Session verification and replica scoping only need the verified user.
-    // The profile menu can join the same optional photo request later.
-    const avatar = waitForAvatar
-      ? await (avatarRequest ?? this.sessionAvatar())
-      : this.cachedAvatar;
+    const impersonation = identity.attributes.impersonation;
+    // Never leak the administrator's avatar while impersonating another user.
+    const avatar = impersonation
+      ? undefined
+      : waitForAvatar
+        ? await this.sessionAvatar()
+        : this.cachedAvatar;
     if (identityGeneration !== getSessionGeneration())
       throw new StaleIdentityError();
     return {
@@ -433,6 +469,7 @@ export class BetterAuthOAuthSession implements AuthSession {
         ? { email: identity.attributes.email }
         : {}),
       ...(avatar ? { avatar } : {}),
+      ...(impersonation ? { impersonation } : {}),
     };
   }
 
@@ -812,12 +849,16 @@ export class BetterAuthOAuthSession implements AuthSession {
           }
           this.principalId = identity.id;
           this.identitySettled = true;
+          const impersonation = readImpersonationState(
+            identity.attributes.impersonation,
+          );
           return {
             id: identity.id,
             attributes: {
               displayName: identity.attributes.displayName,
               email: identity.attributes.email,
               globalRoles: identity.attributes.globalRoles,
+              ...(impersonation ? { impersonation } : {}),
             },
             relationships: identity.relationships,
           };

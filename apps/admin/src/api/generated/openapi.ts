@@ -11181,7 +11181,12 @@ export interface paths {
           scope: string;
           limit?: number;
           cursor?: string;
-          action?: "role.saved" | "role.deleted" | "assignments.saved";
+          action?:
+            | "role.saved"
+            | "role.deleted"
+            | "assignments.saved"
+            | "impersonation.started"
+            | "impersonation.stopped";
           actorId?: string;
           targetId?: string;
           from?: string;
@@ -12394,6 +12399,17 @@ export interface paths {
                   displayName: string;
                   isActive: boolean;
                   globalRoles: "platform_admin"[];
+                  impersonation?: {
+                    sessionId: string;
+                    tenantId: number;
+                    expiresAt: string;
+                    actor: {
+                      id: string;
+                      /** Format: email */
+                      email: string;
+                      displayName: string;
+                    };
+                  };
                 };
                 relationships: {
                   memberships: {
@@ -12433,6 +12449,182 @@ export interface paths {
     put?: never;
     post?: never;
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/identity/impersonation": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start an audited user impersonation session
+     * @description Starts a temporary, single-tenant impersonation session bound to the caller's session.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          "application/json": {
+            targetPrincipalId: string;
+            tenantId: number;
+            reason?: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Impersonated principal */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                id: string;
+                /** @enum {string} */
+                kind: "identity-principal";
+                attributes: {
+                  /** Format: email */
+                  email: string;
+                  displayName: string;
+                  isActive: boolean;
+                  globalRoles: "platform_admin"[];
+                  impersonation?: {
+                    sessionId: string;
+                    tenantId: number;
+                    expiresAt: string;
+                    actor: {
+                      id: string;
+                      /** Format: email */
+                      email: string;
+                      displayName: string;
+                    };
+                  };
+                };
+                relationships: {
+                  memberships: {
+                    id: string;
+                    /** @enum {string} */
+                    role:
+                      | "tenant_admin"
+                      | "agency_admin"
+                      | "operator"
+                      | "viewer";
+                    attributes: {
+                      isActive: boolean;
+                    };
+                    relationships: {
+                      tenant: {
+                        id: string;
+                      };
+                      agency: {
+                        id: string;
+                      };
+                    };
+                  }[];
+                };
+              };
+            };
+          };
+        };
+        /** @description Caller is not allowed to impersonate this user */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Target principal not found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    /**
+     * End the active user impersonation session
+     * @description Ends the caller's impersonation session and clears the impersonation cookie.
+     */
+    delete: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Restored caller principal */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              data: {
+                id: string;
+                /** @enum {string} */
+                kind: "identity-principal";
+                attributes: {
+                  /** Format: email */
+                  email: string;
+                  displayName: string;
+                  isActive: boolean;
+                  globalRoles: "platform_admin"[];
+                  impersonation?: {
+                    sessionId: string;
+                    tenantId: number;
+                    expiresAt: string;
+                    actor: {
+                      id: string;
+                      /** Format: email */
+                      email: string;
+                      displayName: string;
+                    };
+                  };
+                };
+                relationships: {
+                  memberships: {
+                    id: string;
+                    /** @enum {string} */
+                    role:
+                      | "tenant_admin"
+                      | "agency_admin"
+                      | "operator"
+                      | "viewer";
+                    attributes: {
+                      isActive: boolean;
+                    };
+                    relationships: {
+                      tenant: {
+                        id: string;
+                      };
+                      agency: {
+                        id: string;
+                      };
+                    };
+                  }[];
+                };
+              };
+            };
+          };
+        };
+      };
+    };
     options?: never;
     head?: never;
     patch?: never;
@@ -12532,6 +12724,17 @@ export interface paths {
                   displayName: string;
                   isActive: boolean;
                   globalRoles: "platform_admin"[];
+                  impersonation?: {
+                    sessionId: string;
+                    tenantId: number;
+                    expiresAt: string;
+                    actor: {
+                      id: string;
+                      /** Format: email */
+                      email: string;
+                      displayName: string;
+                    };
+                  };
                   /** @enum {boolean} */
                   deletionPending?: true;
                   account: {
@@ -12636,6 +12839,17 @@ export interface paths {
                   displayName: string;
                   isActive: boolean;
                   globalRoles: "platform_admin"[];
+                  impersonation?: {
+                    sessionId: string;
+                    tenantId: number;
+                    expiresAt: string;
+                    actor: {
+                      id: string;
+                      /** Format: email */
+                      email: string;
+                      displayName: string;
+                    };
+                  };
                   /** @enum {boolean} */
                   deletionPending?: true;
                   account: {
@@ -12772,6 +12986,17 @@ export interface paths {
                   displayName: string;
                   isActive: boolean;
                   globalRoles: "platform_admin"[];
+                  impersonation?: {
+                    sessionId: string;
+                    tenantId: number;
+                    expiresAt: string;
+                    actor: {
+                      id: string;
+                      /** Format: email */
+                      email: string;
+                      displayName: string;
+                    };
+                  };
                   /** @enum {boolean} */
                   deletionPending?: true;
                   account: {
@@ -12873,6 +13098,17 @@ export interface paths {
                   displayName: string;
                   isActive: boolean;
                   globalRoles: "platform_admin"[];
+                  impersonation?: {
+                    sessionId: string;
+                    tenantId: number;
+                    expiresAt: string;
+                    actor: {
+                      id: string;
+                      /** Format: email */
+                      email: string;
+                      displayName: string;
+                    };
+                  };
                   /** @enum {boolean} */
                   deletionPending?: true;
                   account: {
@@ -13025,6 +13261,17 @@ export interface paths {
                   displayName: string;
                   isActive: boolean;
                   globalRoles: "platform_admin"[];
+                  impersonation?: {
+                    sessionId: string;
+                    tenantId: number;
+                    expiresAt: string;
+                    actor: {
+                      id: string;
+                      /** Format: email */
+                      email: string;
+                      displayName: string;
+                    };
+                  };
                   /** @enum {boolean} */
                   deletionPending?: true;
                   account: {

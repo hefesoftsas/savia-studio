@@ -1790,3 +1790,77 @@ it.each(["reconnect", "explicit check", "deadline"])(
     }
   },
 );
+
+it("exposes impersonation state from /v1/identity/me and skips Better Auth avatar fetch", async () => {
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/auth/admin/refresh") {
+      return Response.json({
+        access_token: "token-imp",
+        expires_in: 3600,
+        scope: "savia.api.read savia.api.write",
+        token_type: "Bearer",
+      });
+    }
+    if (url.pathname === "/v1/identity/me") {
+      return Response.json({
+        data: {
+          id: "lawyer-1",
+          kind: "identity-principal",
+          attributes: {
+            email: "lawyer@example.test",
+            displayName: "Ana Abogada",
+            isActive: true,
+            globalRoles: [],
+            impersonation: {
+              sessionId: "sess-1",
+              tenantId: 101,
+              expiresAt: "2026-12-28T21:00:00.000Z",
+              actor: {
+                id: "admin-1",
+                email: "admin@example.test",
+                displayName: "Admin",
+              },
+            },
+          },
+          relationships: {
+            memberships: [
+              {
+                id: "m-1",
+                role: "viewer",
+                attributes: { isActive: true },
+                relationships: {
+                  tenant: { id: "101" },
+                  agency: { id: "101" },
+                },
+              },
+            ],
+          },
+        },
+      });
+    }
+    throw new Error(`Unexpected fetch to ${url.pathname}`);
+  });
+
+  const session = new BetterAuthOAuthSession({
+    apiUrl: "https://savia.test",
+    fetcher,
+  });
+  const identity = await session.getIdentity();
+  expect(identity).toMatchObject({
+    id: "lawyer-1",
+    fullName: "Ana Abogada",
+    email: "lawyer@example.test",
+    impersonation: {
+      sessionId: "sess-1",
+      tenantId: 101,
+      actor: { id: "admin-1", displayName: "Admin" },
+    },
+  });
+  expect(identity.avatar).toBeUndefined();
+  expect(
+    fetcher.mock.calls.some(([input]) =>
+      String(input).includes("/api/auth/get-session"),
+    ),
+  ).toBe(false);
+});

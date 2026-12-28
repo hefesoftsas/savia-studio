@@ -31,6 +31,17 @@ export type AgencyMembership = {
 export type TenantMembership = AgencyMembership & { tenantId: number };
 export type TenantRole = AgencyRole;
 
+export type ActorImpersonation = {
+  sessionId: string;
+  tenantId: number;
+  expiresAt: string;
+  actor: {
+    id: string;
+    email: string;
+    displayName: string;
+  };
+};
+
 export type AppActor = {
   credential?:
     | {
@@ -48,6 +59,7 @@ export type AppActor = {
   /** Active commercial workspace verified for this request's tenant host. */
   workspaceTenantId?: number;
   memberships: AgencyMembership[];
+  impersonation?: ActorImpersonation;
 };
 
 export type ExternalIdentity = {
@@ -65,6 +77,7 @@ export class AuthenticationError extends Error {
       | "PASSWORD_RESET_EMAIL_UNAVAILABLE"
       | "AUTHENTICATION_REQUIRED"
       | "AUTHENTICATION_UNAVAILABLE"
+      | "IMPERSONATION_EXPIRED"
       | "INSUFFICIENT_SCOPE"
       | "MFA_ENROLLMENT_REQUIRED"
       | "AUTHORIZATION_FORBIDDEN",

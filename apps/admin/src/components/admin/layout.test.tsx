@@ -27,6 +27,7 @@ vi.mock("ra-core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("ra-core")>();
   return {
     ...actual,
+    useGetIdentity: () => ({ data: undefined }),
     useTranslate: () => (key: string) => {
       const labels: Record<string, string> = {
         "savia.layout.back": "Volver",

@@ -214,6 +214,30 @@ export class IdentityClient {
     );
   }
 
+  async startImpersonation(input: {
+    targetPrincipalId: string;
+    tenantId: number;
+    reason?: string;
+  }): Promise<CurrentIdentityResponse["data"]> {
+    this.invalidateMe();
+    this.invalidateList();
+    const res = await this.client.post<CurrentIdentityResponse>(
+      "/v1/identity/impersonation",
+      input,
+    );
+    return res.data;
+  }
+
+  async stopImpersonation(): Promise<CurrentIdentityResponse["data"]> {
+    this.invalidateMe();
+    this.invalidateList();
+    const res = await this.client.request<CurrentIdentityResponse>(
+      "/v1/identity/impersonation",
+      { method: "DELETE" },
+    );
+    return res.data;
+  }
+
   remove(principalId: string): Promise<void> {
     return this.writeUser(() =>
       this.client.delete(

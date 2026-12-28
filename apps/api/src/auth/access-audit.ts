@@ -12,7 +12,13 @@ export const auditQuerySchema = z
     limit: z.coerce.number().int().min(1).max(100).default(25),
     cursor: z.string().min(1).max(16384).optional(),
     action: z
-      .enum(["role.saved", "role.deleted", "assignments.saved"])
+      .enum([
+        "role.saved",
+        "role.deleted",
+        "assignments.saved",
+        "impersonation.started",
+        "impersonation.stopped",
+      ])
       .optional(),
     actorId: identifier.optional(),
     targetId: identifier.optional(),

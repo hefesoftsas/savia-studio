@@ -3,11 +3,15 @@ import {
   getLogoutPending,
   resumeSessionReads,
 } from "./logout-progress";
-import { getSessionGeneration } from "./session-scope";
+import { getSessionGeneration, rotateSessionScope } from "./session-scope";
 import type { AuthProvider } from "ra-core";
 import { isSaviaFlowsDisabled } from "@/features/savia-flows/availability";
 import { ApiClientError } from "../api/api-client";
-import type { AuthPermissions, AuthSession } from "./auth-session";
+import {
+  broadcastImpersonationChange,
+  type AuthPermissions,
+  type AuthSession,
+} from "./auth-session";
 
 function hasAnyRole(
   permissions: AuthPermissions,
@@ -70,6 +74,16 @@ export function createReactAdminAuthProvider(
         resumeSessionReads();
     },
     checkError: async (error: unknown) => {
+      if (
+        error instanceof ApiClientError &&
+        error.status === 401 &&
+        error.code === "IMPERSONATION_EXPIRED"
+      ) {
+        broadcastImpersonationChange();
+        rotateSessionScope("principal-change");
+        if (typeof window !== "undefined") window.location.reload();
+        return;
+      }
       if (error instanceof ApiClientError && error.status === 401) {
         await session.clearSession();
         throw error;
