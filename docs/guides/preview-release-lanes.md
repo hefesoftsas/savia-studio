@@ -67,7 +67,7 @@ inactive versions through the normal management process when needed.
 
 Preview builds the Admin and plugin-editor assets concurrently. During that
 build it freezes one independent Worker at a time. Workers with assets wait
-for the frontend builds. Once the assets are ready, up to two Worker bundles
+for the frontend builds. Once the assets are ready, up to four Worker bundles
 can freeze at a time. Every build must succeed before the artifact is published.
 When `SAVIA_PREVIEW_PLUGIN_EDITOR_ORIGIN` is set, a read-only main-push workflow
 can compile both frontends while CI runs. After CI succeeds, Preview accepts
@@ -95,7 +95,7 @@ stage, while keeping subprocess output private.
 The complete lane preserves the established write pause, drain, Durable Object
 snapshot, coherent D1/R2 backup, encrypted archive, infrastructure, migration,
 Worker publication and recovery sequence. Production promotion remains separate.
-Preview stages secrets for up to two independent Workers at a time and waits
+Preview stages secrets for up to five independent Workers at a time and waits
 for all uploads to succeed before deploying the new versions.
 The existing production gate still requires the full **Deploy preview** job; a
 plugin-only Preview publication alone does not authorize production promotion.
@@ -359,7 +359,7 @@ never restores databases. Missing or inconsistent scope metadata fails closed;
 a partial artifact cannot be used as a full release. Entrypoint and schema
 changes still require the full lane, including Auth's `src/index.ts`.
 
-Full Preview publication overlaps at most two independent Worker deployments.
+Full Preview publication overlaps at most four independent Worker deployments.
 Auth publication and initialization finish first. Hook Executor precedes Request
 and Flows, Request precedes Connectors, and the API follows its providers.
 Each Worker can start as soon as its own prerequisites finish. For example,
@@ -516,7 +516,7 @@ This changes scheduling, not the required validation coverage.
 
 ## Bounded Preview infrastructure reads
 
-Preview snapshots read at most four independent Worker chains concurrently. Each
+Preview snapshots read at most eight independent Worker chains concurrently. Each
 chain still verifies the native identity, fully serving deployment, version
 bindings, execution policy and schedules in order. Results retain input order;
 a failure stops new reads and settles in-flight requests before returning an
@@ -532,7 +532,7 @@ names from those same serving-version bindings, avoiding a second script-setting
 request for every deployed Worker. It returns only validated dependency names;
 secrets and variable values stay inside the client. Every plan and apply still
 reads a fresh inventory and checkpoint catalog; nothing is cached across them.
-The Preview catalog exports up to four independent stacks at a time, retains
+The Preview catalog exports up to eight independent stacks at a time, retains
 catalog order, and completes each batch before returning an export failure.
 
 Preview release preparation batches its public managed configuration into one
@@ -564,7 +564,9 @@ and no weekly scan. The selector uses all changed PR paths, including the old
 path of a renamed file, to select Actions, JavaScript/TypeScript, Python and Rust.
 Admin browser stylesheets select JavaScript/TypeScript analysis.
 Each selected language still analyzes the complete repository. Changes limited
-to documentation, images, and `scripts/admin-test-durations.json` skip analysis.
+to documentation, images, `deployment/hosted-plugins.json`, database migration
+SQL/manifest files under `packages/db/`, and `scripts/admin-test-durations.json`
+skip analysis.
 The Admin timing data still runs through the regular test workflow. Unknown
 files and changes to scanner controls select all languages. A newer run cancels
 the superseded run for that PR.

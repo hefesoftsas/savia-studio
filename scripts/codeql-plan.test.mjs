@@ -98,6 +98,34 @@ test("ignores the Admin shard timing data while keeping scans for changed code a
   );
 });
 
+test("ignores hosted plugin pins and DB migration SQL/manifest files without masking unknown paths", () => {
+  assert.deepEqual(
+    selectCodeqlLanguages(["deployment/hosted-plugins.json"]),
+    [],
+  );
+  assert.deepEqual(
+    selectCodeqlLanguages([
+      "deployment/hosted-plugins.json",
+      "apps/admin/src/api/savia-data-provider.ts",
+    ]),
+    ["javascript-typescript"],
+  );
+  assert.deepEqual(
+    selectCodeqlLanguages([
+      "packages/db/migrations/0134_identity_impersonation.sql",
+      "packages/db/postgres/0134_identity_impersonation.sql",
+      "packages/db/postgres/manifest.json",
+      "apps/api/src/auth/impersonation.ts",
+    ]),
+    ["javascript-typescript"],
+  );
+  assert.deepEqual(selectCodeqlLanguages(["infra/unknown.sql"]), allLanguages);
+  assert.deepEqual(
+    selectCodeqlLanguages(["deployment/other.json"]),
+    allLanguages,
+  );
+});
+
 test("detects source files under docs and treats unknown docs files conservatively", () => {
   assert.deepEqual(
     selectCodeqlLanguages(["docs/examples/app.ts", "docs/examples/tool.py"]),
