@@ -346,10 +346,11 @@ rejects the deletion before disabling the user. Switching workspaces or
 signing out stops the remaining requests.
 
 Deleting a user first disables their Savia identity. The API then removes
-the Auth account and disconnects personal integrations. It keeps grants
-used by other accounts or workspaces. A final database transaction removes
-the user's preferences, personal connection records, private credentials
-and related history, memberships and identity. If removal cannot be confirmed,
+the Auth account and disconnects personal integrations, including Zoom grants
+retained after switching accounts. It keeps grants used by other accounts or
+workspaces. A final database transaction removes the user's preferences,
+personal connection records, private credentials and related history,
+memberships and identity. If removal cannot be confirmed,
 the user stays disabled in **Inactive users**. Choose **Retry deletion** to
 resume. Successful deletions stay in effect if another user fails. The results
 list explains each failure, and affected users still on the page remain selected.

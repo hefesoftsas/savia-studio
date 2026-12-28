@@ -275,7 +275,8 @@ export async function deletePrincipal(
       )
       .bind(principalId),
     // Private rows with restrictive foreign keys must go before their owner.
-    // Leave live connections in place so a concurrent grant cannot be orphaned.
+    // Leave new grants in place so a race rolls back the batch. Account
+    // rotation can leave a Zoom grant on an already disconnected row.
     ...[
       "DELETE FROM user_appearance_preferences WHERE principal_id=?",
       "DELETE FROM user_navigation_preferences WHERE principal_id=?",
@@ -285,7 +286,8 @@ export async function deletePrincipal(
       "DELETE FROM user_provider_credentials WHERE owner_principal_id=?",
       "DELETE FROM zoom_personal_meetings WHERE principal_id=?",
       "DELETE FROM personal_integration_audit_events WHERE principal_id=?",
-      "DELETE FROM personal_integration_connections WHERE principal_id=? AND disconnected_at IS NOT NULL",
+      `DELETE FROM personal_integration_connections WHERE principal_id=? AND disconnected_at IS NOT NULL
+         AND (provider<>'zoom' OR nango_connection_id='')`,
     ].map((sql) => d1.prepare(sql).bind(principalId)),
     d1.prepare("DELETE FROM identity_principal WHERE id=?").bind(principalId),
   ];

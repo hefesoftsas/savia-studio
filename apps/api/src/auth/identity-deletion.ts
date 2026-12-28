@@ -32,8 +32,9 @@ export async function hasSharedIdentityReferences(
   );
 }
 
-// Disconnect only this principal's live personal grants. A retry resumes at
-// the first unconfirmed operation. A missing Nango connection is idempotent.
+// Switching Zoom accounts retires the old row without revoking its grant.
+// Keep each grant ID until revocation is confirmed or another owner needs it.
+// A missing Nango connection is already considered successfully revoked.
 export async function disconnectUserIntegrations(
   db: D1Database,
   principalId: string,
@@ -44,7 +45,8 @@ export async function disconnectUserIntegrations(
       `SELECT c.id, c.nango_connection_id, c.nango_integration_id,
           j.generation,
           (EXISTS (SELECT 1 FROM personal_integration_connections other
-            WHERE other.principal_id<>c.principal_id AND other.disconnected_at IS NULL
+            WHERE other.principal_id<>c.principal_id
+              AND (other.disconnected_at IS NULL OR other.provider='zoom')
               AND other.nango_integration_id=c.nango_integration_id
               AND other.nango_connection_id=c.nango_connection_id)
            OR EXISTS (SELECT 1 FROM tenant_crm_connections crm
@@ -62,7 +64,8 @@ export async function disconnectUserIntegrations(
           AND j.principal_id=c.principal_id AND j.connection_id=c.id
           AND j.integration_id=c.nango_integration_id
           AND j.nango_connection_id=c.nango_connection_id
-        WHERE c.principal_id=? AND c.disconnected_at IS NULL
+        WHERE c.principal_id=? AND (c.disconnected_at IS NULL
+          OR (c.provider='zoom' AND c.nango_connection_id<>''))
         ORDER BY c.id`,
     )
     .bind(principalId)
@@ -74,15 +77,18 @@ export async function disconnectUserIntegrations(
       shared: number | boolean;
     }>();
 
+  const revoked = new Set<string>();
   for (const connection of results) {
     const {
       nango_connection_id: connectionId,
       nango_integration_id: integrationId,
       generation,
     } = connection;
-    if (!connection.shared) {
+    const grant = JSON.stringify([integrationId, connectionId]);
+    if (!connection.shared && !revoked.has(grant)) {
       if (!nango) throw new Error("Personal connection cleanup unavailable");
       await nango.deleteConnection(connectionId, integrationId);
+      revoked.add(grant);
     }
     const now = new Date().toISOString();
     if (generation) {
@@ -94,9 +100,10 @@ export async function disconnectUserIntegrations(
     await db
       .prepare(
         `UPDATE personal_integration_connections
-        SET status='disconnected', disconnected_at=?, updated_at=?
+        SET status='disconnected', disconnected_at=COALESCE(disconnected_at, ?), updated_at=?,
+          nango_connection_id=CASE WHEN provider='zoom' THEN '' ELSE nango_connection_id END
         WHERE principal_id=? AND id=? AND nango_connection_id=? AND nango_integration_id=?
-          AND disconnected_at IS NULL`,
+          AND (disconnected_at IS NULL OR provider='zoom')`,
       )
       .bind(now, now, principalId, connection.id, connectionId, integrationId)
       .run();

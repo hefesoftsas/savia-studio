@@ -19,6 +19,7 @@ import {
 } from "../src/auth/identity-repository";
 import { AuthenticationError } from "../src/auth/types";
 import { beginPrincipalDeletion } from "../src/auth/tenant-membership-invariants";
+import { createPersonalIntegrationRepository } from "../src/personal-integrations/repository";
 import {
   createOAuthResourceAuthenticator,
   serviceBoundOAuthAccessTokenVerifier,
@@ -3264,6 +3265,119 @@ describe("Identity and access", () => {
           ),
         );
       }
+    }
+  });
+
+  it("retries retained Zoom grants without revoking grants used by another user", async () => {
+    const create = (subject: string) =>
+      upsertPrincipal(env.DB, {
+        issuer: "savia:better-auth",
+        subject,
+        email: `${subject}@example.test`,
+        displayName: subject,
+      });
+    const target = await create("zoom-target");
+    const other = await create("zoom-other");
+    const repository = createPersonalIntegrationRepository(env.DB);
+    const zoom = (principalId: string, grant: string) =>
+      repository.saveConnection({
+        principalId,
+        provider: "zoom",
+        nangoConnectionId: grant,
+        nangoIntegrationId: "zoom-savia",
+        status: "connected",
+      });
+    try {
+      const retained = await zoom(target.id, "retained-zoom");
+      await zoom(target.id, "shared-zoom");
+      // Rotating back can leave two retired rows for the same remote grant.
+      await zoom(target.id, "retained-zoom");
+      const current = await zoom(target.id, "current-zoom");
+      const shared = await zoom(other.id, "shared-zoom");
+      await repository.saveConnection({
+        principalId: target.id,
+        provider: "gmail",
+        nangoConnectionId: "disconnected-gmail",
+        nangoIntegrationId: "gmail-savia",
+        status: "connected",
+      });
+      await repository.markDisconnected(target.id, "gmail");
+      const retainedRow = () =>
+        env.DB.prepare(
+          "SELECT * FROM personal_integration_connections WHERE id=?",
+        )
+          .bind(retained.id)
+          .first();
+      expect(await retainedRow()).toMatchObject({
+        status: "disconnected",
+        disconnected_at: expect.any(String),
+      });
+      let failRetained = true;
+      const deleteConnection = vi.fn(async (grant: string) => {
+        if (grant === "retained-zoom" && failRetained) {
+          failRetained = false;
+          throw new Error("Zoom unavailable");
+        }
+      });
+      const app = new OpenAPIHono();
+      app.use(
+        "*",
+        authenticationMiddleware(env.DB, platformAdministratorAuthenticator()),
+      );
+      registerIdentityRoutes(
+        app,
+        env.DB,
+        identityUserAdministrator(),
+        undefined,
+        undefined,
+        undefined,
+        { deleteConnection },
+      );
+      const attempt = () =>
+        app.request(`/v1/identity/users/${target.id}`, { method: "DELETE" });
+      const failed = await attempt();
+      expect(failed.status, await failed.clone().text()).toBe(503);
+      expect(await failed.json()).toMatchObject({
+        error: { stage: "personal-connections" },
+      });
+      expect(await retainedRow()).toMatchObject({
+        nango_connection_id: "retained-zoom",
+      });
+      expect(
+        await findPrincipalBySubject(
+          env.DB,
+          "savia:better-auth",
+          target.subject,
+        ),
+      ).toMatchObject({
+        isActive: false,
+        deletionStartedAt: expect.any(String),
+      });
+      const retried = await attempt();
+      expect(retried.status, await retried.clone().text()).toBe(204);
+      expect(
+        deleteConnection.mock.calls.map(([grant]) => grant).sort(),
+      ).toEqual(["current-zoom", "retained-zoom", "retained-zoom"]);
+      expect(
+        await env.DB.prepare(
+          "SELECT * FROM personal_integration_connections WHERE id=?",
+        )
+          .bind(shared.id)
+          .first(),
+      ).toMatchObject({ principal_id: other.id, disconnected_at: null });
+      expect(
+        await env.DB.prepare(
+          "SELECT 1 FROM personal_integration_connections WHERE id=?",
+        )
+          .bind(current.id)
+          .first(),
+      ).toBeNull();
+    } finally {
+      await env.DB.prepare(
+        "DELETE FROM personal_integration_connections WHERE principal_id IN (?,?)",
+      )
+        .bind(target.id, other.id)
+        .run();
     }
   });
 
