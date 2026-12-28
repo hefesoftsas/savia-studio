@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildPluginIdeBundles } from "../../../apps/admin/build/plugin-ide-runtime";
 import {
@@ -89,6 +90,88 @@ describe("shared browser and native authoring compiler", () => {
     );
     expect(native.entryJs).toContain("data:image/png;base64,aGVsbG8=");
     expect(native.entryJs).toContain("packages/test/src/name.ts");
+  });
+  it("rebuilds a plugin using the shared step wizard and its styles in both editors", async () => {
+    const files = createPluginProject();
+    const shared = [
+      "plugin-ui/src/wizard.tsx",
+      "plugin-ui/src/wizard.css",
+      "studio-shared/src/plugin-locale-react.ts",
+      "studio-shared/src/plugin-localization.ts",
+    ];
+    files["original-source.json"] = JSON.stringify({
+      "packages/example/entry.tsx": `
+        import { Wizard } from "@savia/plugin-ui/wizard";
+        import { createRoot } from "react-dom/client";
+        export function render(element) {
+          const root = createRoot(element);
+          root.render(
+            <Wizard steps={[{ id: "review", title: "Review" }]} activeIndex={0}
+              onStepChange={() => {}} finish={<button>Confirm</button>}>
+              Project details
+            </Wizard>
+          );
+          return () => root.unmount();
+        }`,
+      ...Object.fromEntries(
+        shared.map((path) => [
+          `packages/${path}`,
+          readFileSync(new URL(`../../${path}`, import.meta.url), "utf8"),
+        ]),
+      ),
+    });
+    const fallback = vi.fn(
+      async () => bundles.vendorBundles["@savia/plugin-ui/wizard"],
+    );
+    const native = await packageAuthoringProject(files, {
+      ...bundles,
+      vendorBundles: {
+        ...bundles.vendorBundles,
+        "@savia/plugin-ui/wizard": fallback,
+      },
+    });
+    expect(fallback).not.toHaveBeenCalled();
+    expect((await packagePluginProject(files)).entryJs).toBe(native.entryJs);
+    expect(native.entryJs).toContain("packages/plugin-ui/src/wizard.tsx");
+    expect(native.entryJs).toContain(".savia-wizard-nav");
+  });
+  it("loads the built-in wizard only for new and archived projects that need it", async () => {
+    const wizard = vi.fn(
+      async () => bundles.vendorBundles["@savia/plugin-ui/wizard"],
+    );
+    const lazyBundles = {
+      ...bundles,
+      vendorBundles: {
+        ...bundles.vendorBundles,
+        "@savia/plugin-ui/wizard": wizard,
+      },
+    };
+    const files = createPluginProject();
+    await compileAuthoringProject(files, lazyBundles);
+    files["entry.tsx"] = `// SaviaPluginUI.Wizard
+      export function render(el) { el.textContent = "SaviaPluginUI"; }`;
+    await compileAuthoringProject(files, lazyBundles);
+    expect(wizard).not.toHaveBeenCalled();
+    const entry = `export function render(element) {
+      const root = createRoot(element);
+      root.render(<SaviaPluginUI.WizardSteps label="Setup" steps={[{id:"name", title:"Name"}]}
+        activeIndex={0} onStepChange={() => {}} />);
+      return () => root.unmount();
+    }`;
+    files["entry.tsx"] = entry;
+    const single = await compileAuthoringProject(files, lazyBundles);
+    expect(wizard).toHaveBeenCalledOnce();
+    expect(single.entryJs).toContain(".savia-wizard-nav");
+    expect((await packagePluginProject(files)).entryJs).toBe(single.entryJs);
+    files["original-source.json"] = JSON.stringify({
+      "entry.tsx": `import * as SaviaPluginUI from "@savia/plugin-ui/wizard";
+        import { createRoot } from "react-dom/client";
+        ${entry}`,
+    });
+    const archive = await compileAuthoringProject(files, lazyBundles);
+    expect(wizard).toHaveBeenCalledTimes(2);
+    expect(archive.entryJs).toContain(".savia-wizard-nav");
+    expect((await packagePluginProject(files)).entryJs).toBe(archive.entryJs);
   });
   it("rejects arbitrary npm resolution, missing assets and unsafe fixtures", async () => {
     const files = createPluginProject();

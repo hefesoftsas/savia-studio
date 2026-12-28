@@ -96,6 +96,8 @@ version requires the normal explicit rollback flow.
   `onSelectRecord` when the plugin needs the selected row. By default typing
   only searches. Enable `allowManualLookup` on a workbench field that accepts
   free text to clear its old reference when the user edits the label.
+- Use [Savia's step wizard](#step-wizards-in-react-plugins) from
+  `@savia/plugin-ui/wizard` to guide people through a form.
 - Import `PluginButton` from `@savia/plugin-ui/button` for labeled actions. Use
   `action` for a standard icon and set `type="button"` inside forms unless the
   action submits the form.
@@ -562,7 +564,8 @@ take precedence; new starter projects inherit the preview font.
 The project contains:
 
 - `entry.tsx`: a single TypeScript/JSX module exporting `render(element, savia)`.
-  `React` and `createRoot` are available without imports. Return an unmount function
+  `React`, `createRoot` and the [step wizard](#step-wizards-in-react-plugins)
+  in `SaviaPluginUI` are available without imports. Return an unmount function
   from `render`. The IDE bundles React into the final self-contained ESM artifact.
 - `savia-extension.json`: identity, label, dependencies and semantic release version.
 - `store.json`: the normal collections, screens, settings and action declarations.
@@ -884,6 +887,89 @@ Use the [native VS Code extension](vscode-plugin-development.md) to check out pu
 ### Workbench metric accessibility
 
 Keep the metric label in a definition term and its value and supporting text together in the following definition description. This preserves the association in the accessibility tree. Provide a written status alongside the badge color and check contrast on both host themes.
+
+## Step wizards in React plugins
+
+The wizard includes its styles and uses the same progress indicator as
+Studio's step forms. Each step has a unique, stable `id`, a localized `title`
+and an optional `description`.
+
+- In workspace plugins and multi-file projects, import `Wizard` from
+  `@savia/plugin-ui/wizard`. The buttons and progress announcement follow the
+  plugin locale supplied by `defineReactPlugin`. Both editors prefer the
+  version saved with the project and can supply the module for older archives
+  that lack it.
+- In a single-file editor project, use `SaviaPluginUI.Wizard` and
+  `React.useState` without imports. For the example below, replace the two
+  import lines with `const { Wizard } = SaviaPluginUI;` and
+  `const { useState } = React;`. To follow the host language, wrap the form
+  with `<SaviaPluginUI.PluginLocaleProvider locale={savia.i18n?.locale ?? "es"}>`.
+  The editor includes the UI bundle when the entry references `SaviaPluginUI`.
+
+Keep the zero-based `activeIndex` and draft in the parent. Render only the
+current fields so hidden inputs cannot block validation. The plugin decides
+whether to accept a requested step change. For example, a project form can
+require a name before showing the review.
+
+```tsx
+import { useState } from "react";
+import { Wizard } from "@savia/plugin-ui/wizard";
+
+const steps = [
+  { id: "details", title: "Details" },
+  { id: "review", title: "Review" },
+];
+
+function ProjectWizard({
+  save,
+  busy,
+}: {
+  save: (name: string) => void;
+  busy: boolean;
+}) {
+  const [index, setIndex] = useState(0);
+  const [name, setName] = useState("");
+  return (
+    <Wizard
+      steps={steps}
+      activeIndex={index}
+      onStepChange={setIndex}
+      nextDisabled={!name.trim()}
+      busy={busy}
+      finish={
+        <button type="button" onClick={() => save(name.trim())}>
+          Create project
+        </button>
+      }
+    >
+      {index === 0 ? (
+        <label>
+          Project name
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+      ) : (
+        <p>{name.trim()}</p>
+      )}
+    </Wizard>
+  );
+}
+```
+
+Completed steps and **Previous** allow corrections. Future steps stay
+unavailable until the plugin advances. For field-level feedback, validate
+forward moves in `onStepChange`, focus the invalid field and keep the current
+index on failure. Pass `nextButtonRef` to move focus to **Next** from a
+virtual keyboard. Step changes move focus to the named panel.
+
+`Wizard` creates no form and performs no writes. Pass the final controls as
+`finish`. They only mount on the last step. During an asynchronous operation
+set `busy` to disable navigation and the final fieldset. The plugin controls
+which inputs remain editable and retains the draft on errors. Projects with
+their own footer or form engine can render `WizardSteps` alone with `steps`,
+`activeIndex`, `onStepChange`, `busy` and a translated navigation `label`.
 
 ## Chat in React plugins
 

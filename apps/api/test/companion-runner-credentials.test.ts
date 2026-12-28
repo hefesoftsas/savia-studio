@@ -11,6 +11,7 @@ import {
 import baseline from "../../../packages/db/migrations/0001_initial.sql?raw";
 import runnerCredentials from "../../../packages/db/migrations/0121_companion_runner_credentials.sql?raw";
 import linuxRunnerCredentials from "../../../packages/db/migrations/0123_companion_runner_linux_credentials.sql?raw";
+import renewal from "../../../packages/db/migrations/0138_companion_runner_renewal.sql?raw";
 
 const db = env.DB;
 
@@ -32,6 +33,13 @@ async function setupPrincipal(id: string, active = true) {
         statement.replace(/^CREATE TABLE /i, "CREATE TABLE IF NOT EXISTS "),
       )
       .run();
+  }
+  const { results } = await db
+    .prepare("PRAGMA table_info(companion_runner_credentials)")
+    .all<{ name: string }>();
+  if (!results.some(({ name }) => name === "renewal_token_hash")) {
+    for (const statement of renewal.split("--> statement-breakpoint"))
+      await db.prepare(statement.trim()).run();
   }
   await db
     .prepare(

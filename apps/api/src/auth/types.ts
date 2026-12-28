@@ -50,7 +50,11 @@ export type AppActor = {
         tenantId: number;
         scopes: import("./personal-api-keys").ApiKeyScope[];
       }
-    | { kind: "companion-runner"; expiresAt?: string }
+    | {
+        kind: "companion-runner";
+        expiresAt?: string;
+        renewal?: import("../companion-runner/credential-renewal").RunnerRenewal;
+      }
     | { kind: "oauth"; scopes: string[] }
     | { kind: "interactive" };
   principal: IdentityPrincipal;

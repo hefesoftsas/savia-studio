@@ -13,6 +13,7 @@ mod companion_inference;
 mod credential;
 #[cfg(target_os = "macos")]
 mod desktop_agents;
+mod desktop_window;
 mod diagnostics;
 mod hosted_runner_downloads;
 mod legacy_office_conversion;
@@ -1362,6 +1363,13 @@ pub fn run() {
         .manage(chat_providers::ChatProviders::default())
         .manage(companion_inference::ChatRegistry::default())
         .setup(|app| {
+            desktop_window::fit_initial_window(app.handle());
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Regular);
+                app.set_dock_visibility(true);
+                desktop_window::install_menu_bar_icon(app.handle());
+            }
             if let Ok(directory) = app.path().app_log_dir() {
                 let _ = diagnostics::init(directory);
             }
@@ -1421,6 +1429,7 @@ pub fn run() {
             runner_credentials::runner_credential_load,
             runner_credentials::runner_credential_save,
             runner_credentials::runner_credential_clear,
+            runner_credentials::runner_credential_renewal,
             runner_login::runner_login,
             preferences::upload_permission_load,
             preferences::upload_permission_save,
@@ -1474,6 +1483,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Savia Companion")
         .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => desktop_window::restore_main_window(app),
             RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::CloseRequested { api, .. },

@@ -44,6 +44,20 @@ it records that source and shows which audio is available. Capture fails when
 neither source can start. Stop or pause/resume explicitly; recordings never
 resume automatically after restart.
 
+The desktop window opens at 820 × 680 logical pixels when the screen has
+enough space. On smaller displays it fits the available work area while
+retaining the minimum window size of 320 × 460. You can resize it normally.
+Companion appears in the macOS Dock and Windows taskbar while open. On macOS,
+click the Companion menu bar icon or the Dock icon to restore and focus a
+minimized or hidden window. Closing the window and quitting still run the
+existing capture and agent cleanup.
+
+For a development build with separate forwarded API and web ports, set
+`VITE_SAVIA_RUNNER_ORIGIN` to the API origin and `VITE_SAVIA_RUNNER_WEB_ORIGIN`
+to the admin origin on the same host and protocol. The second value only
+changes the browser links for that API. Runner credentials and requests stay
+bound to the API origin.
+
 Each meeting has its own private native app-data directory. The meeting inbox
 survives closing the app, and a new recording preserves earlier meetings.
 Select a finished meeting to listen to its combined local preview. Use its
@@ -239,6 +253,15 @@ again shortly after completing work. A diagnostic returns the platform,
 architecture and Companion version. It never submits recordings or an AI
 request. **Stop Runner** stops new claims and lets any outstanding claim
 finish. Workspace links keep refreshing.
+
+Saved desktop keys support optional [automatic renewal](../../docs/companion/README.md#automatically-renewing-a-runner-key).
+The native client creates the next random key in the origin-bound keychain.
+The server stores its digest and requires a one-time owner approval from
+Connections. A running client activates the approved key during the final
+seven days of the current 30-day lifetime, between leases. It stages the
+following key before activation and verifies the resulting inventory before
+claiming work. An interrupted activation can be reconciled on the next
+inventory check or launch. Upcoming keys stay outside the webview.
 
 Choose **Agent** and **Transcription** in **Models**. Choices take effect
 on the next task. Opting into keychain storage also saves those choices

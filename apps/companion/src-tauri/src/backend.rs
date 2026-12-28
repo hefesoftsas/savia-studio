@@ -26,6 +26,11 @@ pub enum Operation {
     Runnerrenew,
     Runnerprogress,
     Runnerfail,
+    // Native credential storage only; never accepted from companion_request.
+    #[serde(skip)]
+    Runnercredentialrequest,
+    #[serde(skip)]
+    Runnercredentialrenew,
 }
 
 impl Operation {
@@ -46,6 +51,8 @@ impl Operation {
             Self::Runnerrenew => "backend_runner_renew",
             Self::Runnerprogress => "backend_runner_progress",
             Self::Runnerfail => "backend_runner_fail",
+            Self::Runnercredentialrequest => "backend_runner_credential_request",
+            Self::Runnercredentialrenew => "backend_runner_credential_renew",
         }
     }
 
@@ -64,6 +71,8 @@ impl Operation {
             | Self::Runnerprogress
             | Self::Runnerfail => "runner/jobs",
             Self::Runnerclaim => "runner/claim",
+            Self::Runnercredentialrequest => "runner/credential/renewal/request",
+            Self::Runnercredentialrenew => "runner/credential/renew",
         }
     }
 
@@ -81,7 +90,9 @@ impl Operation {
             | Self::Runnercomplete
             | Self::Runnerrenew
             | Self::Runnerprogress
-            | Self::Runnerfail => Method::POST,
+            | Self::Runnerfail
+            | Self::Runnercredentialrequest
+            | Self::Runnercredentialrenew => Method::POST,
         }
     }
 }
@@ -319,6 +330,14 @@ pub async fn request(request: CompanionRequest) -> Result<Value, String> {
     if matches!(request.operation, Operation::Runnercomplete) && matches!(status, 408 | 502..=504) {
         return Err("RUNNER_COMPLETION_TRANSIENT".into());
     }
+    if matches!(
+        request.operation,
+        Operation::Runnercredentialrequest | Operation::Runnercredentialrenew
+    ) && status != 200
+    {
+        // Do not relay server response text for credential mutations.
+        return Err("Runner credential renewal failed.".into());
+    }
     if !response.status().is_success() {
         let fallback = format!("Savia request failed (HTTP {status}).");
         let mut error_bytes = Vec::new();
@@ -524,6 +543,31 @@ mod tests {
                 .as_str(),
             "https://savia.example/v1/companion/transcribe"
         );
+    }
+
+    #[test]
+    fn credential_mutations_are_native_only_and_use_fixed_routes() {
+        for (operation, path, name) in [
+            (
+                Operation::Runnercredentialrequest,
+                "/v1/companion/runner/credential/renewal/request",
+                "runnercredentialrequest",
+            ),
+            (
+                Operation::Runnercredentialrenew,
+                "/v1/companion/runner/credential/renew",
+                "runnercredentialrenew",
+            ),
+        ] {
+            assert_eq!(operation.method(), Method::POST);
+            assert_eq!(
+                build_url("https://savia.example", operation)
+                    .unwrap()
+                    .path(),
+                path
+            );
+            assert!(serde_json::from_value::<Operation>(serde_json::json!(name)).is_err());
+        }
     }
 
     #[test]

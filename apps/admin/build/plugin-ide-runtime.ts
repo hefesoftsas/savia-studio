@@ -1,4 +1,4 @@
-import { build } from "esbuild";
+import { build, type Plugin as BuildPlugin } from "esbuild";
 import type { Plugin } from "vite";
 import { fileURLToPath } from "node:url";
 
@@ -26,27 +26,56 @@ export async function buildPluginIdeRuntime(): Promise<string> {
 const vendorBundles = [
   { name: "zod", globalName: "SaviaPluginZod" },
   { name: "pdf-lib", globalName: "SaviaPluginPdf" },
+  { name: "@savia/plugin-ui/wizard", globalName: "SaviaPluginUI" },
 ] as const;
+
+// UI hooks must run on the React instance that owns the plugin's root.
+const sharePluginReact: BuildPlugin = {
+  name: "share-plugin-react",
+  setup(builder) {
+    builder.onResolve({ filter: /^react$/ }, () => ({
+      path: "react",
+      namespace: "plugin-runtime",
+    }));
+    builder.onLoad({ filter: /.*/, namespace: "plugin-runtime" }, () => ({
+      contents: "module.exports = SaviaPluginReact.React;",
+    }));
+  },
+};
 
 async function buildPluginIdeVendorBundle({
   name,
   globalName,
 }: (typeof vendorBundles)[number]): Promise<string> {
+  const wizard = name === "@savia/plugin-ui/wizard";
   const result = await build({
     stdin: {
-      contents: `export * from "${name}";`,
+      contents: wizard
+        ? `export * from "${name}";
+           export { PluginLocaleProvider } from "@savia/studio-shared/plugin-locale-react";`
+        : `export * from "${name}";`,
       resolveDir: fileURLToPath(new URL("../", import.meta.url)),
       sourcefile: "plugin-vendor.js",
     },
     bundle: true,
     write: false,
+    outfile: "vendor.js",
+    plugins: wizard ? [sharePluginReact] : [],
     format: "iife",
     globalName,
     platform: "browser",
     minify: true,
     define: { "process.env.NODE_ENV": '"production"' },
   });
-  return result.outputFiles[0].text;
+  const script = result.outputFiles.find((file) => file.path.endsWith(".js"))!;
+  const css = result.outputFiles.find((file) => file.path.endsWith(".css"));
+  if (!css) return script.text;
+  return `${script.text}
+    {
+      const style = document.createElement("style");
+      style.textContent = ${JSON.stringify(css.text)};
+      document.head.appendChild(style);
+    }`;
 }
 
 async function buildPluginIdeVendorBundles(): Promise<Record<string, string>> {

@@ -12,7 +12,14 @@ import {
   listLinuxRunnerCredentials,
   revokeLinuxRunnerCredential,
   revokeRunnerCredential,
+  runnerBearerHash,
 } from "./credentials";
+import {
+  changeRenewal,
+  ownerRenewal,
+  renewRunnerCredential,
+  requestRenewal,
+} from "./credential-renewal";
 import {
   companionInferenceCompletionSchema,
   companionInferenceImages,
@@ -277,6 +284,67 @@ const sectionSchema = z.enum([
   "bookings",
   "companion-recordings",
 ]);
+const codeSchema = z.string().regex(/^[a-f0-9]{16}$/);
+const renewalSchema = z.object({
+  state: z.enum(["available", "pending", "enabled"]),
+  expiresAt: z.iso.datetime(),
+  code: codeSchema.optional(),
+  due: z.boolean().optional(),
+});
+const successorBody = z
+  .object({ tokenHash: z.string().regex(/^[a-f0-9]{64}$/) })
+  .strict();
+const renewalRequest = <T extends z.ZodType>(schema: T) => ({
+  body: { required: true, content: { "application/json": { schema } } },
+});
+const renewalErrors = {
+  ...authResponses,
+  400: { description: "Invalid renewal request" },
+  409: {
+    description:
+      "The credential or its renewal state changed, or renewal is not due",
+  },
+};
+const enrollmentResponse = response(
+  z.object({ credentialRenewal: renewalSchema }),
+  "Current device approval state",
+);
+const proposeRenewal = createRoute({
+  method: "post",
+  path: root + "/credential/renewal/request",
+  tags: ["Companion Runner"],
+  summary: "Propose the next desktop key for approval by the signed-in owner",
+  security: [{ runnerCredential: [] }],
+  request: renewalRequest(successorBody),
+  responses: { 200: enrollmentResponse, ...renewalErrors },
+});
+const configureRenewal = createRoute({
+  method: "post",
+  path: root + "/credential/renewal",
+  tags: ["Companion Runner"],
+  summary: "Approve or disable automatic renewal of the owner's desktop key",
+  security: [{ sessionAuth: [] }],
+  request: renewalRequest(
+    z.object({ enabled: z.boolean(), code: codeSchema }).strict(),
+  ),
+  responses: { 200: enrollmentResponse, ...renewalErrors },
+});
+const rotateCredential = createRoute({
+  method: "post",
+  path: root + "/credential/renew",
+  tags: ["Companion Runner"],
+  summary:
+    "Activate a preapproved desktop key during the current key's last seven days",
+  security: [{ runnerCredential: [] }],
+  request: renewalRequest(successorBody),
+  responses: {
+    200: response(
+      z.object({ expiresAt: z.iso.datetime() }),
+      "New key expiration",
+    ),
+    ...renewalErrors,
+  },
+});
 const list = createRoute({
   method: "get",
   path: root + "/jobs",
@@ -290,6 +358,7 @@ const list = createRoute({
         data: z.array(jobSchema),
         sections: z.array(sectionSchema).optional(),
         credentialExpiresAt: z.iso.datetime().optional(),
+        credentialRenewal: renewalSchema.optional(),
       }),
       "Recent jobs",
     ),
@@ -308,6 +377,7 @@ const status = createRoute({
         connected: z.boolean(),
         lastSeenAt: z.iso.datetime().nullable(),
         capabilities: z.array(z.string()),
+        credentialRenewal: renewalSchema.optional(),
       }),
       "Runner presence",
     ),
@@ -889,6 +959,23 @@ function ownerFor(
   return actor.principal.id;
 }
 
+function renewalOwner(
+  context: Parameters<typeof actorFromContext>[0],
+  required: "interactive" | "companion-runner",
+) {
+  const owner = ownerFor(context, SAVIA_WRITE_SCOPE, true);
+  const actor = actorFromContext(context);
+  if (
+    (actor.credential?.kind ?? "interactive") !== required ||
+    actor.impersonation
+  )
+    throw new AuthenticationError(
+      "INSUFFICIENT_SCOPE",
+      "This credential cannot manage automatic renewal",
+    );
+  return owner;
+}
+
 async function hashLease(lease: string) {
   return digestBytes(new TextEncoder().encode(lease).buffer);
 }
@@ -973,6 +1060,12 @@ export function registerCompanionRunnerRoutes(
     ) => Promise<number | undefined> | undefined;
   },
 ) {
+  app.openAPIRegistry.registerComponent("securitySchemes", "runnerCredential", {
+    type: "http",
+    scheme: "bearer",
+    description:
+      "Desktop Runner key. Activation requires the approved successor key.",
+  });
   const registry = makeRegistry(options);
   const registeredCapabilities = new Set(
     Object.values(registry).map(({ capability }) => capability),
@@ -1032,6 +1125,12 @@ export function registerCompanionRunnerRoutes(
 
   app.openapi(status, async (context) => {
     const owner = ownerFor(context, SAVIA_READ_SCOPE);
+    const actor = actorFromContext(context);
+    const credentialRenewal =
+      (actor.credential?.kind ?? "interactive") === "interactive" &&
+      !actor.impersonation
+        ? await ownerRenewal(db, owner)
+        : undefined;
     const cutoff = new Date(Date.now() - runnerPresenceTtlMs).toISOString();
     const { results } = await db
       .prepare(
@@ -1052,7 +1151,44 @@ export function registerCompanionRunnerRoutes(
         connected: capabilities.length > 0,
         lastSeenAt: results[0]?.last_seen_at ?? null,
         capabilities,
+        credentialRenewal,
       },
+      200,
+    );
+  });
+
+  app.openapi(proposeRenewal, async (context) => {
+    const owner = renewalOwner(context, "companion-runner");
+    const { tokenHash } = context.req.valid("json");
+    const currentHash = await runnerBearerHash(context.req.raw);
+    return context.json(
+      {
+        credentialRenewal: await requestRenewal(
+          db,
+          owner,
+          currentHash,
+          tokenHash,
+        ),
+      },
+      200,
+    );
+  });
+
+  app.openapi(configureRenewal, async (context) => {
+    const owner = renewalOwner(context, "interactive");
+    const { enabled, code } = context.req.valid("json");
+    return context.json(
+      { credentialRenewal: await changeRenewal(db, owner, enabled, code) },
+      200,
+    );
+  });
+
+  app.openapi(rotateCredential, async (context) => {
+    const owner = renewalOwner(context, "companion-runner");
+    const { tokenHash } = context.req.valid("json");
+    const approvedHash = await runnerBearerHash(context.req.raw);
+    return context.json(
+      await renewRunnerCredential(db, owner, approvedHash, tokenHash),
       200,
     );
   });
@@ -1156,7 +1292,10 @@ export function registerCompanionRunnerRoutes(
         sections,
         ...(actor.credential?.kind === "companion-runner" &&
         actor.credential.expiresAt
-          ? { credentialExpiresAt: actor.credential.expiresAt }
+          ? {
+              credentialExpiresAt: actor.credential.expiresAt,
+              credentialRenewal: actor.credential.renewal,
+            }
           : {}),
       },
       200,

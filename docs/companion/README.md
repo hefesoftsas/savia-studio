@@ -30,9 +30,12 @@ connection. Personal **Connections** shows the last authenticated heartbeat
 and the active AI capabilities for your account. The separate recording
 connection uses its own credentials.
 
-On macOS, the Runner keeps polling while the Companion window is hidden or
-minimized. Keep the Mac awake and connected. Quitting Companion or putting
-the Mac to sleep interrupts polling.
+Companion opens at 820 × 680 logical pixels when space permits. You can
+resize the window or minimize it to the Windows taskbar or macOS Dock.
+On macOS, select the Savia icon in the menu bar or the Dock to bring
+Companion back. Runner keeps polling while the window is hidden or minimized.
+Keep the Mac awake and connected. Quitting Companion or putting the Mac to
+sleep interrupts polling.
 
 ### Models and agent activity
 
@@ -83,8 +86,8 @@ and connection** to enable **Start processing on launch** for that key. The sett
 stays with the keychain entry. Manually looking up a key never starts processing. **Stop
 Runner** stops new claims and allows work already requested to finish.
 Clear the checkbox to stay stopped on the next launch. Replacing the saved
-key resets the checkbox. If the server reports the expiration date, a warning
-appears in the final seven days.
+key resets the checkbox. Companion warns during the final seven days if
+automatic renewal is unavailable, paused or having trouble.
 
 On macOS, **Open at macOS login** independently controls a per-user LaunchAgent
 for this application identifier. It takes effect on the next sign-in. It stores
@@ -98,6 +101,31 @@ changes on the next successful refresh without restarting Companion. A refresh
 never resubmits a diagnostic. Check recent jobs before
 retrying a submission whose response was lost. An expired or rejected key
 requires a new connection.
+
+### Automatically renewing a Runner key
+
+1. Save your desktop Runner key in the keychain. In **Runner → Startup and
+   connection**, choose **Request automatic renewal**.
+2. Open **Connections** in Savia while signed in to the same account. Compare
+   the 16-character code with the one displayed in Companion. Approve only
+   an exact match within 15 minutes. If the request expires, request it again.
+3. Select **Start Runner**. Enable **Start processing on launch** if you want
+   it to resume after closing Companion. Check for **Automatic renewal enabled**
+   under **Startup and connection**.
+
+Each key lasts 30 days. When seven days remain, the server marks the key due.
+The running desktop switches keys between jobs, verifies its connection and
+keeps the saved models and launch settings. It retries temporary failures.
+The Mac must run Companion with a connection to that server at least once
+during this window. If the key expires first, generate a new one and pair again.
+
+For a lost device, revoke the key in **Connections**. **Disable renewal**
+stops future changes and leaves the current key valid until its expiration.
+Replacing or revoking the key also cancels the pairing. Forgetting a key on
+the device clears local storage only. OAuth access tokens and separately
+managed Linux device keys do not participate in desktop renewal.
+
+### Connection history
 
 The Runner keeps the last eight connection, outage, recovery, credential and
 job-delivery health changes in memory. It shows categories and timestamps only;

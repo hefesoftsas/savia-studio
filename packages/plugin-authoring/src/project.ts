@@ -161,6 +161,23 @@ function rejectSourceImports(source: string): void {
     );
 }
 
+async function usesPluginUI(code: string) {
+  if (!code.includes("SaviaPluginUI")) return false;
+  // Mentions in help text, comments or examples do not require a UI bundle.
+  const { tokenizer } = await import("acorn");
+  for (const token of tokenizer(code, {
+    ecmaVersion: "latest",
+    sourceType: "module",
+  })) {
+    if (
+      token.type.label === "name" &&
+      code.slice(token.start, token.end) === "SaviaPluginUI"
+    )
+      return true;
+  }
+  return false;
+}
+
 export async function compileAuthoringProject(
   filesInput: IdeFiles,
   bundles: AuthoringBundleSources,
@@ -198,10 +215,17 @@ export async function compileAuthoringProject(
     jsxRuntime: "classic",
     production: true,
   });
+  const extras: string[] = [];
+  if (await usesPluginUI(transformed.code)) {
+    const wizard = bundles.vendorBundles["@savia/plugin-ui/wizard"];
+    if (!wizard) throw new Error("This editor does not include SaviaPluginUI.");
+    extras.push(await resolveAuthoringBundle(wizard));
+  }
   const entryJs = [
     runtimeBundle,
     "const React = SaviaPluginReact.React;",
     "const createRoot = SaviaPluginReact.createRoot;",
+    ...extras,
     transformed.code,
   ].join("\n");
   validatePluginEntrySource(entryJs);

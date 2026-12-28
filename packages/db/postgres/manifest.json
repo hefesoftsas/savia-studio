@@ -427,6 +427,10 @@
       "sha256": "b8ccf120dc65b0f290ec9191db05b43ea8ecafefa695ce304e8afb8e6368eb98"
     },
     {
+      "filename": "0138_companion_runner_renewal.sql",
+      "sha256": "997e9334104b2a869f6df99334514ae14c56b604fee065c5688f79f2145b072f"
+    },
+    {
       "filename": "0139_request_monitoring.sql",
       "sha256": "6b69efd0bb6feaac327c7cc1a7a307483b1986289d5a9f891cdb7ca19bbc9547"
     }
@@ -2493,6 +2497,11 @@
       "type": "index",
       "name": "identity_impersonation_sessions_target_active",
       "table": "identity_impersonation_sessions"
+    },
+    {
+      "type": "index",
+      "name": "companion_runner_renewal_token",
+      "table": "companion_runner_credentials"
     },
     {
       "type": "table",
@@ -19309,6 +19318,30 @@
           "notnull": 1,
           "dflt_value": null,
           "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "renewal_token_hash",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "renewal_requested_at",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "renewal_approved_at",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
         }
       ],
       "foreignKeys": [
@@ -19323,6 +19356,10 @@
       ],
       "seedRows": 0,
       "uniqueKeys": [
+        {
+          "columns": ["renewal_token_hash"],
+          "origin": "c"
+        },
         {
           "columns": ["token_hash"],
           "origin": "u"

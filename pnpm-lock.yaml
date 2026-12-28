@@ -194,6 +194,9 @@ importers:
       '@savia/plugin-authoring':
         specifier: workspace:*
         version: link:../../packages/plugin-authoring
+      '@savia/plugin-ui':
+        specifier: workspace:*
+        version: link:../../packages/plugin-ui
       '@savia/release-catalog':
         specifier: workspace:*
         version: link:../../packages/release-catalog
