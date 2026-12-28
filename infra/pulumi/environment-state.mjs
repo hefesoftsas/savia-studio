@@ -136,8 +136,9 @@ export async function readStateCatalog({ accountId, backends, env, run, cwd }) {
     throw new Error("Exact known account backend URLs are required");
   const checkpoints = [],
     seen = new Set();
-  const concurrency = env?.SAVIA_DEPLOY_ENVIRONMENT === "preview" ? 4 : 1;
-  for (const backendUrl of backends) {
+  const isPreview = env?.SAVIA_DEPLOY_ENVIRONMENT === "preview";
+  const concurrency = isPreview ? 8 : 1;
+  const readBackend = async (backendUrl) => {
     const options = { cwd, env: { ...env, PULUMI_BACKEND_URL: backendUrl } };
     const summaries = JSON.parse(
       (
@@ -150,6 +151,16 @@ export async function readStateCatalog({ accountId, backends, env, run, cwd }) {
     );
     if (!Array.isArray(summaries))
       throw new Error("Backend stack inventory is unreadable");
+    return { backendUrl, options, summaries };
+  };
+  const backendResults = isPreview
+    ? await Promise.all(backends.map(readBackend))
+    : [];
+  if (!isPreview) {
+    for (const backendUrl of backends)
+      backendResults.push(await readBackend(backendUrl));
+  }
+  for (const { backendUrl, options, summaries } of backendResults) {
     for (const summary of summaries) {
       if (seen.has(summary.name))
         throw new Error("Duplicate stack locations across known backends");

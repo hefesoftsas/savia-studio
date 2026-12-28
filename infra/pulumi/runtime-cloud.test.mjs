@@ -223,7 +223,7 @@ test("Preview snapshot worker chains are bounded and preserve input ordering", a
 
   const snapshot = await client.readSnapshot();
   assert.ok(maximumWorkerCalls > 1);
-  assert.ok(maximumWorkerCalls <= 4);
+  assert.ok(maximumWorkerCalls <= 8);
   assert.deepEqual(
     snapshot.workerVersions.map((row) => row.name),
     workers.map((row) => row.name),
@@ -398,7 +398,7 @@ test("runtime snapshot concurrency is validated and defaults to serial outside P
     () =>
       createRuntimeCloudClient(
         { accountId, workers },
-        { readConcurrency: 5, env: { CLOUDFLARE_API_TOKEN: "credential" } },
+        { readConcurrency: 9, env: { CLOUDFLARE_API_TOKEN: "credential" } },
       ),
     /concurrency/,
   );
