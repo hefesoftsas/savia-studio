@@ -190,6 +190,10 @@ export default defineConfig({
               // Module manifests carry integrity hashes. Revalidate their
               // fixed script and stylesheet URLs with the same deployment.
               !url.pathname.startsWith("/workspace-modules/") &&
+              // Never CacheFirst unhashed Vite dev modules (/src/*.css, /@vite/*, /node_modules/*).
+              !url.pathname.startsWith("/src/") &&
+              !url.pathname.startsWith("/@") &&
+              !url.pathname.startsWith("/node_modules/") &&
               (url.pathname.startsWith("/assets/") ||
                 /\.(js|css|woff2?|ttf|eot)$/.test(url.pathname)),
             handler: "CacheFirst",
