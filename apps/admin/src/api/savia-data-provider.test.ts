@@ -153,3 +153,20 @@ it("binds administration methods to the requesting API client after concurrent i
     );
   }
 });
+
+it("forwards startImpersonation to the identity user provider", async () => {
+  const api = {
+    post: vi.fn().mockResolvedValue({ data: { id: "lawyer-1" } }),
+  };
+  await createSaviaDataProvider(
+    api as unknown as ApiClient,
+  ).startImpersonation("lawyer-1", 7, "Support review");
+  expect(api.post).toHaveBeenCalledExactlyOnceWith(
+    "/v1/identity/impersonation",
+    {
+      targetPrincipalId: "lawyer-1",
+      tenantId: 7,
+      reason: "Support review",
+    },
+  );
+});
