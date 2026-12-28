@@ -37,14 +37,16 @@ Every successful CI run for a push to `main` deploys the exact tested commit to
 preview. Preview has independent Workers, authentication and domain databases,
 and object storage. Pull requests never deploy.
 
-Use the [README deployment buttons](../guides/deploy-from-github.md) for
-manual releases. Cloudflare's `Deploy Savia production` action on `main`
-requires a successful preview and trusted push CI for the same commit,
-then waits for approval of the `production-app` environment. The separate
-variable import workflow remains disabled. See
+Cloudflare's `Deploy Savia production` action
+(`.github/workflows/deploy-cloudflare.yml`) on `main` promotes the managed
+stack: it requires a successful preview and trusted push CI for the same
+commit, then waits for approval of the `production-app` environment. The
+separate variable import workflow remains disabled. See
 [preview and production operations](../runbooks/preview-production.md).
-Amplify's default `verify` mode tests the package without cloud access.
-Its `deploy` mode uses an independent AWS role and `amplify-production`.
+For independent fork installations, use the
+[README deployment buttons](../guides/deploy-from-github.md); Amplify's
+default `verify` mode tests the package without cloud access, and its
+`deploy` mode uses an independent AWS role and `amplify-production`.
 
 ### GitHub Actions run retention
 
