@@ -2,7 +2,7 @@
 
 Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR #275) and now contains **all five** previously unmerged multi-agent workstreams from `savia` as separate verified commits.
 
-> **Important:** Local `main` is ahead of `origin/main` by **7 commits** (including this handoff update) and has **not** been pushed. All existing Codex worktrees and sibling repositories were left untouched.
+> **Important:** Local `main` is ahead of `origin/main` and published via Pull Request [#277](https://github.com/hefesoftsas/savia-studio/pull/277) (`feat/multi-agent-integration-20261228` → `main`). `main` is protected by required reviews and 15 CI checks, so nothing was pushed directly to `origin/main`. Local `main` continues to track `origin/main`.
 
 ## Integrated Commits on Local `main`
 
@@ -52,22 +52,39 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
 | `243bb4a8` | Recoverable web meetings, system audio & sound check | #260, #262, #266 | Merged |
 | `40663088` | Early Companion draft | — | 1 dirty file identical to `main`; superseded by `8fc71851` |
 
-## Remaining Items Outside `savia`
+## Open Pull Requests & Sibling Repository
+
+### `savia-studio` (this repo)
+
+- **PR #277**: [feat: integrate multi-agent Cost Guard, WebMCP, Companion, offline loading and Pages/SPA updates](https://github.com/hefesoftsas/savia-studio/pull/277)
+- **Branch**: `feat/multi-agent-integration-20261228` → `main`
+- **Next step**: Wait for the 15 required CI checks and review, then merge PR #277 and fast-forward local `main` from `origin/main`.
 
 ### Sibling Repository — `/Volumes/Extend/Development/savia-plugins`
 
-- **Branch**: `main` at `3b5daa7`, **behind `origin/main` by 3 commits** (`origin/main` at `eeb7bcd`, PR #31).
-- **Open PRs**:
-  - **PR #32**: `feat/preview-bid-workspaces-20261224` — simplify bid preparation and connect approved Runner/ChatGPT workflows.
-  - **PR #33**: `feat/responsive-store-20261224` — responsive plugin packages and personal screen snapshots.
-- **Uncommitted working tree**: contains edits across `solutions/laborapp/*`, `packages/insurance-quotes/*`, `packages/insurance-opportunities/*`, `store-ports/licitaciones/*`, `hosted/*`, `scripts/*`, and `docs/*`.
-- **Recommended next steps**: Review and merge PR #32 and PR #33, pull `origin/main`, then audit/split the remaining dirty edits (especially `solutions/laborapp/*` which pairs with the host improvements now in `savia` `main`) before pinning updated Store package versions.
+- **PR #34**: [feat: simplify LaborApp workflows on top of PRs #32 and #33](https://github.com/hefesoftsas/savia-plugins/pull/34)
+- **Branch**: `feat/laborapp-ux-simplification-20261228` → `main` (commit `53538f3`)
+- **Integrated on local `main`**:
+  - Fast-forwarded to `origin/main` (`eeb7bcd`, PR #31) and `origin/feat/responsive-store-20261224` (`16573a4`, which includes all commits of PR #32 and PR #33).
+  - Cleaned 131 already-merged / PR #33-superseded dirty files (including the older untracked `solutions/procurement-mcp/port/editor.css` so PR #33's full responsive version landed cleanly).
+  - Restored and committed the 78 unique LaborApp UX simplification files (`solutions/laborapp/**`, `scripts/compose-laborapp.mjs`, `scripts/pack-laborapp-mcp.mjs`). Resolved 5 single-hunk conflicts preserving PR #33 responsive CSS alongside large-print/camera CSS and bumping versions (`custom.laborapp-contact@1.0.77`, `custom.laborapp-cases@1.0.92`).
+  - Left `.impeccable/` untracked and unstaged.
+- **Note on PR #32/#33 CI**: `build` and `verify` succeeded on both PRs; `Verify Companion (macos-15/windows-2022)` failed on both PRs with no step entries/logs returned via the GitHub Actions API for run `51675739563`.
+- **Backup**: Copy of the original 78 LaborApp files retained in the conversation scratch directory.
 
-### Push & Optional Cleanup (After User Confirmation)
+## Worktree Cleanup Summary
 
-All 12 Codex worktrees for `savia` are now accounted for and integrated on local `main`.
-
-1. Review local `main` (`git log --oneline origin/main..main`) and push when ready.
-2. Optional cleanup once pushed and confirmed:
-   - `git worktree prune` (removes the 3 missing `/tmp` worktrees: `savia-nas-fork.gylyN8gW/fork`, `savia-ui-rollout-f6/full41`, `savia-ui-rollout-f6/ready-host`).
-   - All 12 Codex worktrees under `/Volumes/Extend/Codex/dot-codex/worktrees/*` (`f0457bf5`, `e5f0b4d3`, `8fc71851`, `07867850`, `83271b75`, `f6a276a7`, `d2b22e0f`, `7cdfa828`, `9de1062a`, `efd7b928`, `df610297`, `243bb4a8`, `40663088`), plus `.savia-journey.HyVeu6Xn/*`, `savia-meeting.nCUZ1L8n/studio`, `savia-preview-seguros.3Tu5L6qy/studio`, `savia-visual-v2.bio6Es9x/studio`, and `savia-deploy-buttons` can be retired after confirming nothing else is needed from them.
+- **`savia-plugins`**:
+  - Pruned 2 dead `/tmp` worktrees (`aligned-plugins`, `plugins1`).
+  - 3 worktrees remain (`main` + 2 detached/PR #32 preview worktrees under `.savia-bids-preview.VmfE977D`).
+- **`savia`**:
+  - Pruned 3 dead `/tmp` worktrees (`fork`, `full41`, `ready-host`).
+  - Safely removed 7 clean, already-merged worktrees:
+    - `/Volumes/Extend/Codex/dot-codex/worktrees/f6a276a7-2986-4dec-bf1e-fa211dec3634/savia`
+    - `/Volumes/Extend/Codex/dot-codex/worktrees/efd7b928-66b1-4b4e-a220-e63ef95688cc/savia-deploy-buttons`
+    - `/Volumes/Extend/Codex/worktree-recovery/savia-20261224/preview/budget-release`
+    - `/Volumes/Extend/Development/.savia-bids-preview.VmfE977D/host-src`
+    - `/Volumes/Extend/Development/savia-meeting.nCUZ1L8n/studio`
+    - `/Volumes/Extend/Development/savia-preview-seguros.3Tu5L6qy/studio`
+    - `/Volumes/Extend/Development/savia-visual-v2.bio6Es9x/studio`
+  - **Retained as backups (20 total including `main`)**: the dirty Codex worktrees (`f0457bf5`, `e5f0b4d3`, `8fc71851`, `07867850`, `83271b75`, `243bb4a8`, `40663088`, `7cdfa828`, `9de1062a`, `d2b22e0f`, `df610297`, `efd7b928`) and `.savia-journey.HyVeu6Xn/*` / `.savia-bids-preview.VmfE977D/studio`. These can be removed once PR #277 and PR #34 are merged and confirmed.
