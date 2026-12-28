@@ -1,4 +1,4 @@
-# Rebuilding the stopped production environment
+# Rebuilding the production environment
 
 Production was destroyed through Pulumi on October 18, 2026, including its
 application data, archives, Durable Object storage, and production state backend.
@@ -17,8 +17,8 @@ remains disabled by the checked-in policy.
 Production application deployment, backup, freshness checking, variable import,
 and production Pulumi dispatch require the repository variable
 `PRODUCTION_OPERATIONS_ENABLED` to equal `true`. Keep it unset or false while
-production is stopped. The previously disabled GitHub workflows also remain
-disabled; restoring source is not an instruction to enable them. Preview dispatch
+production is stopped. Check the current status of each GitHub workflow
+before use. Restoring source does not enable a workflow. Preview dispatch
 does not require this production flag. Production Pulumi dispatch additionally
 requires `main`; enabling the flag does not allow branch-controlled production
 infrastructure updates.

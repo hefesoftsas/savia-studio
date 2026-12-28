@@ -2,7 +2,7 @@
 
 Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR #275) and now contains **all five** previously unmerged multi-agent workstreams from `savia` as separate verified commits.
 
-> **Important:** Local `main` is ahead of `origin/main` and published via Pull Request [#277](https://github.com/hefesoftsas/savia-studio/pull/277) (`feat/multi-agent-integration-20261228` → `main`). `main` is protected by required reviews and 15 CI checks, so nothing was pushed directly to `origin/main`. Local `main` continues to track `origin/main`.
+> **Status:** All five multi-agent workstreams, hosted-plugin compatibility fixes, and the final Cloudflare promotion preview-link update are integrated onto `main` and deployed to Preview. See the sections below for exact commit SHAs and workflow runs.
 
 ## Integrated Commits on Local `main`
 
@@ -52,23 +52,27 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
 | `243bb4a8`  | Recoverable web meetings, system audio & sound check                     | #260, #262, #266                   | Merged                                                                                   |
 | `40663088`  | Early Companion draft                                                    | —                                  | 1 dirty file identical to `main`; superseded by `8fc71851`                               |
 
-## Open Pull Requests & Sibling Repository
+## Merged Pull Requests & Preview Deployment
 
 ### `savia-studio` (this repo)
 
-- **PR #277**: [feat: integrate multi-agent Cost Guard, WebMCP, Companion, offline loading and Pages/SPA updates](https://github.com/hefesoftsas/savia-studio/pull/277)
-- **Branch**: `feat/multi-agent-integration-20261228` → `main`
-- **CI remediation pushed**:
+- **PR #277** — **merged** (`80201859`): [feat: integrate multi-agent Cost Guard, WebMCP, Companion, offline loading and Pages/SPA updates](https://github.com/hefesoftsas/savia-studio/pull/277)
   - Fixed `Admin unit tests (shard 5/6)` (`apps/admin/src/features/access-control/access-tour.test.tsx`: awaited lazy `TourDialog`).
   - Fixed `Public source safety` (`.gitleaks.toml`: narrow exact-path/exact-secret allowlists for the synthetic RS256 test JWT in `apps/companion/src-tauri/src/chat_plan/oauth/jwt.rs` and the synthetic compatible provider ID fixture `compatible-0123456789abcdef0123456789abcdef` in `apps/companion/src/chat/catalog.test.ts`; removed the unneeded `portable-profiles.test.ts` allowlist).
   - Fixed all 9 `CodeQL` alerts: dynamic test nonces via `random_value(16)` in `apps/companion/src-tauri/src/chat_plan/oauth.rs` (6 critical), regex assertions replacing `.includes(...)` in `apps/companion/test/production-build.test.mjs` (2 high), and index-based `<script>...</script>` extraction replacing the HTML regex in `scripts/check-navigation-build.mjs` (1 high).
-- **Next step**: Wait for `Public source safety` CI check and review approval, then merge PR #277 and fast-forward local `main` from `origin/main`. `Deploy Savia preview` (`.github/workflows/deploy-preview.yml`) runs automatically on `main` after `Savia CI` succeeds.
+- **PR #278** — **merged** (`f6a7aceb`): updated `deployment/hosted-plugins.json` after refreshing `hosted/studio-compatibility.patch` (`fc06cb7`) in `savia-plugins`.
+- **PR #279** — **merged** (`1f188b2f`): updated `deployment/hosted-plugins.json` to `caee18a67f0cdc6e6f7ffcb12f3f81f8133a668d` after refreshing `hosted/procurement/preview/runtime.patch` and syncing `hosted/packages/release-catalog/src/assistant-api-client.ts`.
+- **Preview deployment**: [`Deploy Savia preview` #52318438124](https://github.com/hefesoftsas/savia-studio/actions/runs/52318438124) **succeeded** (`2026-12-28T14:53:43Z`) on `1f188b2f`.
+- **Follow-up (`efd7b928`)**: integrated the 5 remaining Cloudflare promotion preview-link files (`.github/workflows/deploy-cloudflare.yml`, `scripts/github-workflows.test.mjs`, `docs/onboarding/04-workflow.md`, `docs/runbooks/preview-production.md` with `#release-cloudflare-with-pulumi` anchor fix, and `docs/runbooks/production-rebuild.md`) via `[no hosted preview]` PR.
 
 ### Sibling Repository — `/Volumes/Extend/Development/savia-plugins`
 
-- **Status**: **Merged and synced** (`main...origin/main` at `a2597e3`).
+- **Status**: **Merged and synced** (`main...origin/main` at `caee18a67f0cdc6e6f7ffcb12f3f81f8133a668d`).
 - **PR #34**: [feat: simplify LaborApp workflows on top of PRs #32 and #33](https://github.com/hefesoftsas/savia-plugins/pull/34) — **squash-merged** (`a2597e3`), remote branch deleted.
 - **PR #32 & PR #33**: closed as superseded (all commits from both were included in PR #34).
+- **Follow-up commits on `main`**:
+  - `fc06cb7`: refreshed `hosted/studio-compatibility.patch` for `savia-studio` `80201859`.
+  - `caee18a`: refreshed `hosted/procurement/preview/runtime.patch` (`acceptsModel?: true;` context) and synced `hosted/packages/release-catalog/src/assistant-api-client.ts` (preserving the 5 WebMCP/agent methods and `SaviaApiResponseError` alongside the 5 hosted insurance differences).
 - **Note on `Verify Companion` check**: Failed on PRs #32, #33, and #34 due to GitHub Actions billing/spending limit on paid macOS/Windows runners (`build` and `verify` both passed on every PR).
 - **Left untouched**: `.impeccable/` remains untracked locally.
 - **Backup**: Copy of the original 78 LaborApp files retained in the conversation scratch directory.
@@ -88,4 +92,4 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
     - `/Volumes/Extend/Development/savia-meeting.nCUZ1L8n/studio`
     - `/Volumes/Extend/Development/savia-preview-seguros.3Tu5L6qy/studio`
     - `/Volumes/Extend/Development/savia-visual-v2.bio6Es9x/studio`
-  - **Retained as backups (20 total including `main`)**: the dirty Codex worktrees (`f0457bf5`, `e5f0b4d3`, `8fc71851`, `07867850`, `83271b75`, `243bb4a8`, `40663088`, `7cdfa828`, `9de1062a`, `d2b22e0f`, `df610297`, `efd7b928`) and `.savia-journey.HyVeu6Xn/*` / `.savia-bids-preview.VmfE977D/studio`. These can be removed once PR #277 and PR #34 are merged and confirmed.
+  - **Retained as backups (20 total including `main`)**: the dirty Codex worktrees (`f0457bf5`, `e5f0b4d3`, `8fc71851`, `07867850`, `83271b75`, `243bb4a8`, `40663088`, `7cdfa828`, `9de1062a`, `d2b22e0f`, `df610297`, `efd7b928`) and `.savia-journey.HyVeu6Xn/*` / `.savia-bids-preview.VmfE977D/studio`. Note: `.savia-journey.HyVeu6Xn/lan` is preserved as an unmerged Dec 10–15 NAS/LAN experiment (`*-nas.tsx`, `licitaciones-sidebar.*`, `runner:execute` scope, `view: "filters"` panel). All other worktrees are confirmed integrated.

@@ -626,6 +626,56 @@ test("production deployment is limited to main and has ordered Worker stages", a
   assert.doesNotMatch(deploy, /curl[^\n]*savia\.app\.hefesoft\.com\/health/);
 });
 
+test("a blocked Cloudflare promotion links to the matching preview without continuing", async (t) => {
+  const source = await workflow("deploy-cloudflare.yml");
+  const check = source
+    .split("Require successful preview deployment for this commit")[1]
+    .split("run: |\n")[1]
+    .split("          gh run download")[0];
+  const directory = await mkdtemp(join(tmpdir(), "savia-preview-link-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const [latest, link] of [
+    ["123", "actions/runs/123"],
+    ["", "actions/workflows/deploy-preview.yml"],
+  ]) {
+    const summary = join(directory, `summary-${latest}`);
+    const result = spawnSync(
+      "bash",
+      [
+        "-e",
+        "-c",
+        `gh() {
+           case "$2" in
+             *"head_sha=$GITHUB_SHA&status=success&per_page=100") return 0 ;;
+             *"head_sha=$GITHUB_SHA&per_page=1") echo "$LATEST" ;;
+             *) exit 2 ;;
+           esac
+         }
+         ${check}
+         echo "unexpected promotion"`,
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          GITHUB_SERVER_URL: "https://github.com",
+          GITHUB_REPOSITORY: "example/studio",
+          GITHUB_SHA: "a".repeat(40),
+          GITHUB_STEP_SUMMARY: summary,
+          LATEST: latest,
+        },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /requires a successful preview deployment/);
+    assert.doesNotMatch(result.stdout, /unexpected promotion/);
+    assert.equal(
+      (await readFile(summary, "utf8")).trim(),
+      `[Review Cloudflare preview](https://github.com/example/studio/${link})`,
+    );
+  }
+});
+
 test("QuickJS PR previews require an explicit label on same-repository main PRs", async () => {
   const preview = await workflow("preview-quickjs.yml");
   assert.match(preview, /pull_request_target:/);
