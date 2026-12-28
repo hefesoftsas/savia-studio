@@ -3,6 +3,18 @@ import { z } from "@hono/zod-openapi";
 import { companionImageBytes, companionVisionMaxImageBytes } from "./vision";
 
 export const companionRunnerModelId = "muse-ember-1.1";
+export const companionAgentModelSchema = z.enum([
+  companionRunnerModelId,
+  "gpt-6-luna",
+  "gpt-5.6-luna",
+]);
+export const companionTranscriptionModelSchema = z.enum([
+  companionRunnerModelId,
+  "gemini-4-argon",
+]);
+export type CompanionTranscriptionModel = z.infer<
+  typeof companionTranscriptionModelSchema
+>;
 
 const requestSchema = z.object({
   messages: z.array(z.record(z.string(), z.unknown())).min(1).max(128),
@@ -57,6 +69,7 @@ const evidence = z.object({
 export type LaborEvidence = z.infer<typeof evidence>;
 
 export const companionInferenceCompletionSchema = z.object({
+  model: companionAgentModelSchema.optional(),
   laborEvidence: evidence.optional(),
   id: z.string().optional(),
   created: z.number().optional(),
@@ -185,7 +198,7 @@ export function createCompanionRunnerModel(
       const metadata = {
         id: result.id,
         created: result.created,
-        model: companionRunnerModelId,
+        model: result.model ?? companionRunnerModelId,
       };
       if (body.stream !== true)
         return Response.json({ ...completion, ...metadata });

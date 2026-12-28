@@ -43,11 +43,21 @@ fn clear(item: &Entry) -> Result<(), String> {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerModels {
+    agent: String,
+    transcription: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RunnerKey {
     #[serde(flatten)]
     credential: SavedCredential,
     #[serde(default)]
     resume: bool,
+    // Older saved connections use the original native model for both tasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    models: Option<RunnerModels>,
 }
 
 fn bound_secret(origin: &str, secret: &str) -> Result<RunnerKey, String> {
@@ -55,7 +65,15 @@ fn bound_secret(origin: &str, secret: &str) -> Result<RunnerKey, String> {
     if saved.origin != origin {
         return Err(FAILURE.into());
     }
-    serde_json::from_str(secret).map_err(|_| FAILURE.into())
+    let key: RunnerKey = serde_json::from_str(secret).map_err(|_| FAILURE.to_string())?;
+    if let Some(models) = &key.models {
+        if !savia_runner_inference::is_runner_model(&models.agent)
+            || !savia_runner_inference::is_transcription_model(&models.transcription)
+        {
+            return Err(FAILURE.into());
+        }
+    }
+    Ok(key)
 }
 
 #[tauri::command]
@@ -87,12 +105,14 @@ pub async fn runner_credential_save(
     origin: String,
     token: String,
     resume: Option<bool>,
+    models: Option<RunnerModels>,
 ) -> Result<(), String> {
     let service = service(&app.config().identifier);
     let origin = canonical(&origin)?;
     let key = RunnerKey {
         credential: parse_envelope(&envelope(&origin, &token)?)?,
         resume: resume.unwrap_or(false),
+        models,
     };
     let secret = serde_json::to_string(&key).map_err(|_| FAILURE.to_string())?;
     bound_secret(&origin, &secret)?;
@@ -147,6 +167,7 @@ mod tests {
         let value = envelope(&origin, "test-only").unwrap();
         let mut key = bound_secret(&origin, &value).unwrap();
         assert!(!key.resume);
+        assert!(key.models.is_none());
         key.resume = true;
         assert!(
             bound_secret(&origin, &serde_json::to_string(&key).unwrap())
@@ -159,5 +180,22 @@ mod tests {
         assert!(canonical("https://user@example.org").is_err());
         assert!(canonical("https://example.org/path").is_err());
         assert!(canonical("http://127.0.0.1:15187").is_ok());
+    }
+
+    #[test]
+    fn model_choices_are_origin_bound_and_checked_by_task() {
+        let origin = "https://example.org";
+        let mut key = bound_secret(origin, &envelope(origin, "test-only").unwrap()).unwrap();
+        key.models = Some(RunnerModels {
+            agent: "gpt-6-luna".into(),
+            transcription: "gemini-4-argon".into(),
+        });
+        let value = serde_json::to_string(&key).unwrap();
+        let models = bound_secret(origin, &value).unwrap().models.unwrap();
+        assert_eq!(models.agent, "gpt-6-luna");
+        assert_eq!(models.transcription, "gemini-4-argon");
+        assert!(bound_secret("https://other.example", &value).is_err());
+        assert!(bound_secret(origin, &value.replace("gpt-6-luna", "unknown")).is_err());
+        assert!(bound_secret(origin, &value.replace("gemini-4-argon", "gpt-6-luna")).is_err());
     }
 }

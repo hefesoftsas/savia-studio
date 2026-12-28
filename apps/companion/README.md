@@ -2,8 +2,9 @@
 
 Owner: Savia platform maintainers. Reviewed: 2026-10-05.
 
-A Tauri desktop preview for manually recorded microphone/system audio,
-connected to Savia's opt-in OpenRouter processing adapter. Sessions are limited to
+A Tauri desktop app for direct chat, Savia Runner and manually recorded
+microphone/system audio. Recording review uses Savia's opt-in OpenRouter
+processing adapter. Sessions are limited to
 one hour, with 30-second segments bounded to 8 MiB temporary PCM and 512 KiB compressed audio each. This is an implementation increment, not a
 qualified meeting recorder for long or confidential meetings.
 
@@ -111,7 +112,8 @@ window and is not saved. See the [desktop language guide](../../docs/companion/d
 
    On macOS, if a remembered credential cannot be restored, open **Keychain
    Access**, select the login keychain, and look for the **Savia Companion**
-   password with account **savia-api-credential**. Unlock the login keychain if
+   password (**Savia Companion Personal** in the personal edition) with
+   account **savia-api-credential**. Unlock the login keychain if
    it is locked, and allow access when macOS asks for it. Launch the installed
    app from a stable location such as `/Applications`, rather than a mounted
    DMG. If the entry is absent, reconnect with Remember on this device checked
@@ -123,7 +125,7 @@ window and is not saved. See the [desktop language guide](../../docs/companion/d
    must have no path, credentials, query or fragment. Native forwarding rejects
    redirects to avoid disclosing the access token to another host.
 5. Enter the main Savia application origin in Connection settings (normally
-   `http://localhost:5173` locally). The compact 380 × 540 desktop window supports
+   `http://localhost:5173` locally). The compact 420 × 680 desktop window supports
    capture, local meeting inbox, combined preview, and explicit upload; transcription and summaries
    live in Savia.
 6. Stop capture, select a meeting in the local inbox, and use its single preview
@@ -153,24 +155,100 @@ Platform administrators can choose separate transcription and summary models in
 **Keys and services → Platform credentials → Meeting recordings**. See the
 [model configuration guide](../../docs/companion/model-configuration.md).
 
+## Use desktop Chat
+
+Open **Chat → model name → Providers** to use the existing OpenCode Go
+profile or connect OpenAI, Claude, OpenRouter or a compatible HTTPS API.
+API keys are session-only unless the user explicitly requests OS
+keychain storage. Search, filtering, comparisons, prompts and file review
+are described in the [desktop chat guide](../../docs/companion/desktop-chat.md).
+Chat works independently of the Runner key and recording permissions.
+
+The [agent library](../../docs/companion/desktop-chat.md#choose-agents-and-skills)
+lets users select agents with `@`, combine eight included skills with
+`/skill:` and configure local tools. The
+[local importer](../../docs/companion/desktop-chat.md#reuse-codex-and-opencode-instructions)
+reads individual Markdown skills, OpenCode Markdown agents and Codex TOML
+agents for review. Only selected text enters a chat. The importer never
+executes a source CLI or inherits permissions. Pi loads on demand for tool-enabled
+agents. Tool results go to the selected native provider without giving the
+WebView provider credentials. There is no automatic model fallback.
+
+On macOS, [Chat → Live agents](../../docs/companion/desktop-chat.md#run-codex-or-opencode-on-macos)
+launches the installed Codex app-server or OpenCode ACP process in a folder
+chosen by the user. The CLI owns its account, native tools and skills.
+Companion streams public activity and displays supported one-time reviews.
+OpenCode can retain its own history and saved permissions. The live view is
+separate from the Pi library and encrypted chat history.
+
+The Chat view loads on first use. Its native transport accepts a bounded
+set of generation parameters and inline user images. It emits public
+reply content, validated local tool calls and safe usage metadata. History stays in memory unless the
+user opts into native encrypted storage. There is no browser storage fallback.
+Native tests use loopback HTTP and temporary stores with test keys. The
+production UI harness exercises the built client with simulated IPC.
+No test requires a provider key or a real inference request.
+
+### Personal build with ChatGPT plan access
+
+Use this edition for a personal project running locally. The standard build
+omits the plan connector. The personal build has its own application ID,
+local data directory and app-scoped keychain entries. It can coexist with
+the standard desktop app. Each edition manages its own Savia recording
+credential, Runner connections and chat history. You can use Chat without
+connecting a Savia workspace. The external OpenCode profile remains shared.
+
+From the repository root, with the desktop prerequisites installed, run
+
+```sh
+pnpm --filter @savia/companion desktop:personal --bundles app -- --locked
+cargo test --locked --manifest-path apps/companion/src-tauri/Cargo.toml --features personal-chatgpt
+```
+
+The example creates a macOS app bundle. Use the platform's normal bundle
+target on Windows. The script pairs the `personal-chatgpt` Cargo feature
+with `src-tauri/tauri.personal.conf.json`. Follow the
+[account setup guide](../../docs/companion/desktop-chat.md#use-an-existing-subscription).
+Check [OpenAI's eligibility rules](https://developers.openai.com/siwc/token-sharing-open-source)
+before distributing a build. A paid or remotely hosted integration requires
+a separate [partner request](https://openai.com/form/sign-in-with-chatgpt-interest/).
+
+The native host runs the public-client authorization code flow with PKCE
+and a loopback callback. It verifies OpenID signatures and claims, requires
+the direct plan permission, and stores renewable sessions in an encrypted
+snapshot with a separate OS key. Each registration has an opaque local
+profile ID. Chat history contains no OAuth tokens. The HTTP transport uses
+the public model catalog and Responses API, with `store: false` and
+`stream: true`. Tests use synthetic sign-in, rotation and streaming fixtures.
+Never put OAuth tokens in environment variables, snapshots of conversations,
+logs, frontend state or exports.
+
 ## Use the desktop Runner
 
 Choose **Runner** in Companion to connect it independently from recording.
-Enter the Savia API origin and a Runner key from **Connections**. An OAuth
+Enter the Savia API origin. **Get a key** opens that server's **Connections**
+page, where you can generate a Runner key. An OAuth
 access token with `savia.api.read` and `savia.api.write` also works. The Runner
 keeps its credential in memory by default. To reconnect on launch, opt into
 [per-server keychain storage](../../docs/companion/README.md#remembering-a-runner-connection).
 Job processing is manual unless **Start processing on launch** is enabled for
 a saved Runner key. Opening at macOS login is a separate opt-in. Choose
-**Queue diagnostic** to
-request a device diagnostic, then **Start Runner** to check for jobs. While
-running, Companion polls about every ten seconds and reports native platform,
-architecture, and Companion version for claimed diagnostic jobs. **Stop Runner**
-stops new claims. An already claimed diagnostic can finish, and the workspace links keep refreshing. The
-Runner stays active while switching back to the recording view. Recent job
-states remain visible in its panel. The diagnostic does not access recordings
-or provider credentials, and the access token is never written to diagnostic
-logs.
+**Diagnostic** to request a device check, then **Start Runner** to check
+for jobs. Companion polls about every ten seconds while idle, then checks
+again shortly after completing work. A diagnostic returns the platform,
+architecture and Companion version. It never submits recordings or an AI
+request. **Stop Runner** stops new claims and lets any outstanding claim
+finish. Workspace links keep refreshing.
+
+Choose **Agent** and **Transcription** in **Models**. Choices take effect
+on the next task. Opting into keychain storage also saves those choices
+with the verified key for this server. See the [model guide](../../docs/companion/model-configuration.md#desktop-companion-runner)
+for the available models and audio limitations.
+
+The Runner stays active while you record or chat. **Agent activity**
+shows the current step, elapsed time, requested actions and delivery status.
+Up to ten local task histories remain in memory. The [Runner guide](../../docs/companion/README.md#models-and-agent-activity)
+explains how to read a delivery receipt and what the activity view excludes.
 
 Notes persist privately in backend R2 beside their source audio. Reloading the
 page reads saved notes without contacting the provider. A successful transcript

@@ -84,8 +84,9 @@ employee discovery and invocation tools.
 Platform administrators and administrators of the employee's organization can
 set or clear its AI provider in the **Model** tab. Choose **OpenRouter** to use
 the employee's configured model or the workspace default. Choose **Savia
-Companion Runner** to use Muse Spark 1.3 Contributor through the signed-in
-caller's connected Runner. Existing employees inherit OpenRouter until an
+Companion Runner** to use the [agent model selected on the signed-in caller's
+device](../companion/model-configuration.md#desktop-companion-runner) through
+OpenCode Go. Existing employees inherit OpenRouter until an
 administrator changes their provider.
 
 Chat's **Configured provider** option follows the employee's setting, including

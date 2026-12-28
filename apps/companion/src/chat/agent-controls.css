@@ -1,0 +1,312 @@
+.agent-controls {
+  position: relative;
+  min-width: 0;
+  padding: 0 0 5px;
+}
+.agent-control-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.chat-panel .agent-control-trigger,
+.chat-panel .agent-more,
+.chat-panel .agent-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 600;
+}
+.chat-panel .agent-control-trigger[aria-expanded="true"] {
+  background: var(--green-wash);
+  border-color: var(--green);
+}
+.agent-control-trigger .action-icon,
+.agent-skill-chip .action-icon,
+.agent-remove .action-icon {
+  width: 15px;
+  height: 15px;
+}
+.chat-panel .agent-remove,
+.agent-skill-chip button {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  min-height: 32px;
+  color: var(--green);
+}
+.agent-skill-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 9px;
+  background: var(--green-wash);
+  color: var(--green);
+  font-size: 12px;
+}
+.agent-skill-chip > span {
+  max-width: 130px;
+  padding-left: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-panel .agent-clear {
+  border-color: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+.agent-popover {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 4px);
+  left: 0;
+  width: min(100%, 420px);
+  max-height: clamp(136px, min(300px, 46vh), max(136px, 100dvh - 308px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: white;
+  box-shadow: 0 8px 28px #173d2726;
+  scrollbar-width: thin;
+}
+.agent-popover-caption {
+  padding: 5px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-panel .agent-popover button:not(.agent-picker-head button) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 42px;
+  padding: 7px 9px;
+  text-align: left;
+}
+.agent-popover button span {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.agent-popover button strong,
+.agent-activity strong {
+  font-weight: 620;
+}
+.agent-popover button small,
+.agent-activity small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-panel
+  .agent-popover
+  :is(button[aria-selected="true"], button[aria-pressed="true"]) {
+  color: var(--green);
+  background: var(--green-wash);
+}
+.agent-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 4px 5px;
+}
+.chat-panel .agent-picker-head button {
+  min-height: 36px;
+  padding: 4px 6px;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 600;
+}
+.agent-quick-picker input {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.agent-quick-list {
+  margin-top: 5px;
+}
+.agent-activity {
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--ink);
+  background: white;
+  font-size: 13px;
+}
+.agent-activity summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.agent-activity summary::-webkit-details-marker {
+  display: none;
+}
+.agent-activity summary > span:nth-child(2) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+.agent-activity-icon {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  flex: none;
+  color: var(--green);
+  background: var(--green-wash);
+  border-radius: 9px;
+}
+.agent-activity-icon.is-working {
+  animation: agent-pulse 1.4s ease-in-out infinite;
+}
+@keyframes agent-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-activity-icon.is-working {
+    animation: none;
+  }
+}
+.agent-activity-body {
+  padding: 8px 12px 12px;
+  border-top: 1px solid var(--line);
+}
+.agent-activity-body ol {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.agent-activity-body ol > li {
+  padding: 5px 0;
+}
+.agent-activity-body li > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.agent-tool-state {
+  color: var(--muted);
+  font-size: 11px;
+}
+.agent-tool-state.is-error {
+  color: #812928;
+}
+.agent-tool-state.is-working {
+  color: var(--green);
+}
+.agent-plan {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+@media (max-width: 360px) {
+  .agent-skill-chip > span {
+    max-width: 95px;
+  }
+  .chat-panel .agent-control-trigger {
+    padding-inline: 6px;
+  }
+}
+
+.agent-control-trigger > span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0;
+}
+.chat-panel .agent-control-trigger[data-picker="agents"] {
+  max-width: min(206px, 48%);
+}
+.chat-panel .agent-control-trigger > .action-icon:last-child {
+  width: 12px;
+  height: 12px;
+}
+.agent-clear .action-icon {
+  display: none;
+}
+.agent-activity-body time {
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.agent-activity-body .agent-plan-block {
+  display: block;
+  margin-block: 8px 2px;
+}
+.agent-plan {
+  padding-left: 0;
+  list-style: none;
+}
+.agent-plan label {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-block: 5px;
+}
+.agent-plan input {
+  accent-color: var(--green);
+}
+.agent-activity[open] summary > .action-icon {
+  transform: rotate(180deg);
+}
+@media (max-width: 590px), (max-height: 530px) {
+  .chat-panel .agent-clear {
+    display: grid;
+    place-items: center;
+    min-width: 32px;
+    margin-left: auto;
+    padding: 0;
+  }
+  .chat-panel .agent-remove,
+  .agent-skill-chip,
+  .chat-panel .agent-more,
+  .agent-clear span {
+    display: none;
+  }
+  .agent-clear .action-icon {
+    display: block;
+    width: 16px;
+    height: 16px;
+  }
+}
+
+@media (max-height: 540px) {
+  .agent-quick-picker button small,
+  .agent-command-menu .agent-popover-caption:first-child {
+    display: none;
+  }
+  .agent-quick-picker .agent-picker-head {
+    min-height: 30px;
+    padding-block: 0;
+  }
+  .chat-panel .agent-command-menu button[role="option"] {
+    min-height: 38px;
+    padding-block: 5px;
+  }
+}
+.agent-card-text .agent-tool-hint,
+.agent-quick-picker .agent-tool-hint {
+  color: var(--green);
+  font-size: 11.5px;
+  font-weight: 550;
+}

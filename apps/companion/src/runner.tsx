@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useEffectEvent,
   useRef,
   useState,
   type FormEvent,
@@ -13,20 +14,25 @@ import {
   listRunnerJobs,
   runnerWebOrigin,
   processNextRegisteredRunnerJob,
-  type RunnerJob,
   type RunnerWorkspace,
-  type RunnerResult,
 } from "./runner-api";
+import { desktopTasks } from "./runner-desktop";
 import {
-  documentAnalysisTask,
-  hostedRunnerTasks,
-  officeDocumentAnalysisTask,
-  transcriptionTask,
-  convertedTranscriptionTask,
-  chatTask,
-  visionTask,
-  whatsappPdfAnalysisTask,
-} from "./hosted-runner-tasks";
+  defaultModels,
+  readRunnerModels,
+  type RunnerModels,
+} from "./runner-models";
+import {
+  activityRows,
+  inventoryRows,
+  recordActivity,
+  type Activity,
+  type ActivityEvent,
+  type ActivityRow,
+} from "./runner-activity";
+import { ActionIcon } from "./action-icon";
+import { HelpTooltip } from "./help-tooltip";
+import { ActivityList, AgentStatus, ModelPicker } from "./runner-view";
 import { translate, type Locale, type MessageKey } from "./i18n";
 import {
   appendRunnerHealthEvent,
@@ -45,10 +51,12 @@ async function readRunnerKey(origin: string | null) {
   let timer: number | undefined;
   try {
     return await Promise.race([
-      native<{ origin: string; token: string; resume?: boolean } | null>(
-        "runner_credential_load",
-        { origin },
-      ),
+      native<{
+        origin: string;
+        token: string;
+        resume?: boolean;
+        models?: RunnerModels;
+      } | null>("runner_credential_load", { origin }),
       new Promise<never>((_, reject) => {
         timer = window.setTimeout(
           () => reject(new Error("Keychain read timed out")),
@@ -61,51 +69,27 @@ async function readRunnerKey(origin: string | null) {
   }
 }
 
-const diagnosticTask = {
-  capability: "diagnostic",
-  run: () => native<RunnerResult>("runner_metadata"),
-};
-const registeredTasks = { ...hostedRunnerTasks, diagnostic: diagnosticTask };
-function diagnosticDetails(result: unknown) {
-  if (!result || typeof result !== "object") return null;
-  if (
-    !("platform" in result) ||
-    typeof result.platform !== "string" ||
-    !("arch" in result) ||
-    typeof result.arch !== "string" ||
-    !("version" in result) ||
-    typeof result.version !== "string"
-  )
-    return null;
-  return [result.platform, result.arch, result.version].join(" · ");
-}
-
-const jobLabels: Readonly<Record<string, MessageKey>> = {
-  diagnostic: "Diagnostic job",
-  "savia.ai.chat": "Runner chat job",
-  "savia.ai.vision": "Runner vision job",
-  "savia.ai.document": "Runner document job",
-  "savia.ai.whatsapp-pdf": "Runner WhatsApp PDF job",
-  "savia.ai.office-document": "Runner document job",
-  "savia.ai.transcription": "Runner transcription job",
-  "savia.ai.transcription-converted": "Runner transcription job",
-};
-
 export function RunnerPanel({
   locale,
+  models,
+  setModels,
   hidden,
   workspace,
   onWorkspace,
+  onWorking,
 }: {
   locale: Locale;
+  models: RunnerModels;
+  setModels: (models: RunnerModels) => void;
   hidden: boolean;
   workspace: RunnerWorkspace | null;
   onWorkspace: (workspace: RunnerWorkspace | null) => void;
+  onWorking: (working: boolean) => void;
 }) {
   const t = (key: MessageKey) => translate(locale, key);
   const [origin, setOrigin] = useState(DEFAULT_RUNNER_ORIGIN);
   const [token, setToken] = useState("");
-  const [jobs, setJobs] = useState<RunnerJob[]>([]);
+  const [jobs, setJobs] = useState<ActivityRow[]>([]);
   const [connected, setConnected] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(true);
   const [running, setRunning] = useState(false);
@@ -116,9 +100,19 @@ export function RunnerPanel({
   const [offline, setOffline] = useState(false);
   const [expiresAt, setExpiresAt] = useState<string>();
   const [resume, setResume] = useState(false);
-  const [activity, setActivity] = useState<
-    "processing" | "delivering" | "retrying"
-  >();
+  const [modelSaving, setModelSaving] = useState(false);
+  const [modelSaveFailed, setModelSaveFailed] = useState(false);
+  const [history, setHistory] = useState<Activity[]>([]);
+  const [lastChecked, setLastChecked] = useState<number>();
+  const [aiReady, setAiReady] = useState<boolean>();
+  const [claimPending, setClaimPending] = useState(false);
+  const session = useRef(0);
+  const current = history.find((item) => item.endedAt === undefined);
+  const stopping = !running && claimPending;
+  const working = Boolean(current);
+  useEffect(() => {
+    onWorking(working);
+  }, [working, onWorking]);
   const [healthHistory, setHealthHistory] = useState<RunnerHealthEvent[]>([]);
   const [healthCopyState, setHealthCopyState] = useState<
     "idle" | "copying" | "copied" | "failed"
@@ -170,6 +164,30 @@ export function RunnerPanel({
       setLoginBusy(false);
     }
   };
+  const changeModels = async (next: RunnerModels) => {
+    if (busy || modelSaving) return;
+    setModelSaveFailed(false);
+    if (connected && savedOrigin === origin) {
+      setBusy(true);
+      setModelSaving(true);
+      try {
+        await native("runner_credential_save", {
+          origin,
+          token: token.trim(),
+          resume,
+          models: next,
+        });
+      } catch {
+        setModelSaveFailed(true);
+        return;
+      } finally {
+        setBusy(false);
+        setModelSaving(false);
+      }
+    }
+    setModels(next);
+  };
+
   const toggleResume = async () => {
     if (busy || offline || !connected || savedOrigin !== origin) return;
     setBusy(true);
@@ -178,6 +196,7 @@ export function RunnerPanel({
         origin,
         token: token.trim(),
         resume: !resume,
+        models,
       });
       setResume(!resume);
       setStorageError(false);
@@ -187,13 +206,19 @@ export function RunnerPanel({
       setBusy(false);
     }
   };
-  const [error, setError] = useState("");
-  const timer = useRef<number | null>(null);
+  const [error, setError] = useState<MessageKey | null>(null);
   const cycleInFlight = useRef(false);
 
   const revision = useRef(0);
-  const resetConnection = () => {
+  const resetConnection = (resetModels = true) => {
     revision.current++;
+    session.current++;
+    setHistory([]);
+    setLastChecked(undefined);
+    setAiReady(undefined);
+    setClaimPending(false);
+    setModelSaveFailed(false);
+    if (resetModels) setModels(defaultModels);
     setExpiresAt(undefined);
     setResume(false);
     reachable.current = false;
@@ -218,7 +243,7 @@ export function RunnerPanel({
       else if (previousStatus === "unknown") noteHealth("connected");
       reachable.current = true;
       setOffline(false);
-      setJobs(result.data);
+      setJobs(inventoryRows(result.data));
       setExpiresAt(result.credentialExpiresAt);
       onWorkspace(
         result.sections === undefined
@@ -235,7 +260,7 @@ export function RunnerPanel({
           setRunning(false);
           setConnectionOpen(true);
           setToken("");
-          setError(t("Runner key rejected"));
+          setError("Runner key rejected");
           return false;
         }
         if (healthStatus.current !== "offline") noteHealth("offline");
@@ -258,7 +283,7 @@ export function RunnerPanel({
       const saved = await readRunnerKey(requested);
       if (!active()) return;
       if (!saved) {
-        if (requested) setError(t("No saved Runner key"));
+        if (requested) setError("No saved Runner key");
         return;
       }
       const server = apiOrigin(saved.origin);
@@ -268,6 +293,7 @@ export function RunnerPanel({
         !saved.token
       )
         throw new Error("Invalid stored Runner connection");
+      setModels(readRunnerModels(saved.models));
       setOrigin(server);
       setSavedOrigin(server);
       setRemember(true);
@@ -278,7 +304,7 @@ export function RunnerPanel({
       setConnected(true);
       setOffline(true);
       setConnectionOpen(false);
-      setError("");
+      setError(null);
       // A temporary outage must not discard the key. The inventory poll
       // retries only the read, never a diagnostic submission.
       await loadJobs(server, saved.token, active).catch(() => {});
@@ -297,18 +323,22 @@ export function RunnerPanel({
     };
   }, []);
 
+  const disconnect = () => {
+    setToken("");
+    setSavedOrigin("");
+    setRemember(false);
+    setConnectionOpen(true);
+    setStorageError(false);
+    setError(null);
+    resetConnection();
+  };
+
   const forget = async () => {
     if (busy || running || !savedOrigin) return;
     setBusy(true);
     try {
       await native("runner_credential_clear", { origin: savedOrigin });
-      setToken("");
-      setSavedOrigin("");
-      setRemember(false);
-      setConnectionOpen(true);
-      setStorageError(false);
-      setError("");
-      resetConnection();
+      disconnect();
     } catch {
       setStorageError(true);
     } finally {
@@ -327,9 +357,9 @@ export function RunnerPanel({
       pending = true;
       try {
         const loaded = await loadJobs(origin, token, () => active);
-        if (loaded && active && !running) setError("");
+        if (loaded && active && !running) setError(null);
       } catch {
-        if (active) setError(t("Runner polling failed"));
+        if (active) setError("Runner polling failed");
       } finally {
         pending = false;
       }
@@ -343,13 +373,13 @@ export function RunnerPanel({
       window.removeEventListener("focus", refresh);
       window.removeEventListener("online", refresh);
     };
-  }, [connected, busy, origin, token, running, locale]);
+  }, [connected, busy, origin, token, running]);
 
   const connect = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy || running) return;
     setBusy(true);
-    setError("");
+    setError(null);
     setJobs([]);
     try {
       const safeOrigin = apiOrigin(origin);
@@ -363,6 +393,7 @@ export function RunnerPanel({
             origin: safeOrigin,
             token: token.trim(),
             resume: false,
+            models,
           });
           setSavedOrigin(safeOrigin);
         } catch {
@@ -373,8 +404,8 @@ export function RunnerPanel({
       setConnected(true);
       setConnectionOpen(false);
     } catch {
-      resetConnection();
-      setError(t("Runner connection failed"));
+      resetConnection(false);
+      setError("Runner connection failed");
     } finally {
       setBusy(false);
     }
@@ -383,156 +414,199 @@ export function RunnerPanel({
   const queueDiagnostic = async (resumeId?: string) => {
     if (!connected || busy || !isTauri()) return;
     setBusy(true);
-    setError("");
+    setError(null);
     try {
-      if (resumeId) await resumeRunnerDiagnostic(origin, token, resumeId);
-      else await createRunnerDiagnostic(origin, token);
+      if (resumeId) {
+        await resumeRunnerDiagnostic(origin, token, resumeId);
+        setHistory((previous) =>
+          previous.filter((item) => item.id !== resumeId),
+        );
+      } else await createRunnerDiagnostic(origin, token);
       await loadJobs();
     } catch {
       noteHealth("request_failed");
-      setError(t("Runner request failed"));
+      setError("Runner request failed");
     } finally {
       setBusy(false);
     }
   };
 
+  // Check the local profile without claiming work. The provider key never
+  // crosses the native boundary, even when the connection is restored.
   useEffect(() => {
-    if (!running || !connected) return;
+    if (
+      !isTauri() ||
+      !connected ||
+      running ||
+      hidden ||
+      connectionOpen ||
+      offline
+    )
+      return;
+    let active = true;
+    const refreshProfile = async () => {
+      const ready = await native<boolean>("runner_ai_ready").catch(() => false);
+      if (active) setAiReady(ready === true);
+    };
+    void refreshProfile();
+    window.addEventListener("focus", refreshProfile);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refreshProfile);
+    };
+  }, [connected, running, hidden, connectionOpen, offline]);
+
+  const getModels = useEffectEvent(() => models);
+  const savingModels = useEffectEvent(() => modelSaving);
+  useEffect(() => {
+    if (!running || !connected || offline) return;
     let cancelled = false;
-    let aiReady = false;
-    let readinessPending = false;
-    const onMac = navigator.platform.startsWith("Mac");
-    const refreshReadiness = () => {
-      if (readinessPending) return;
-      readinessPending = true;
-      void native<boolean>("runner_ai_ready")
-        .catch(() => false)
-        .then((ready) => {
-          aiReady = ready;
-        })
-        .finally(() => {
-          readinessPending = false;
-        });
+    let timer: number | undefined;
+    const owner = session.current;
+    const report = (event: ActivityEvent) => {
+      if (session.current !== owner) return;
+      const at = Date.now();
+      setHistory((previous) => recordActivity(previous, event, at));
     };
     const cycle = async () => {
       if (cancelled) return;
-      if (!reachable.current) {
-        timer.current = window.setTimeout(() => void cycle(), POLL_INTERVAL_MS);
-        return;
-      }
-      if (cycleInFlight.current) {
-        timer.current = window.setTimeout(() => void cycle(), 250);
+      if (cycleInFlight.current || !reachable.current || savingModels()) {
+        timer = window.setTimeout(
+          cycle,
+          !reachable.current ? POLL_INTERVAL_MS : 250,
+        );
         return;
       }
       cycleInFlight.current = true;
+      let claimed = false;
       try {
-        refreshReadiness();
-        await processNextRegisteredRunnerJob(
+        const ready = await native<boolean>("runner_ai_ready").catch(
+          () => false,
+        );
+        if (cancelled || !reachable.current || savingModels()) return;
+        setAiReady(ready === true);
+        setClaimPending(true);
+        claimed = await processNextRegisteredRunnerJob(
           origin,
           token,
-          aiReady
-            ? {
-                ...registeredTasks,
-                "savia.ai.chat": chatTask,
-                "savia.ai.vision": visionTask,
-                "savia.ai.document": documentAnalysisTask,
-                "savia.ai.whatsapp-pdf": whatsappPdfAnalysisTask,
-                "savia.ai.office-document": officeDocumentAnalysisTask,
-                "savia.ai.transcription": transcriptionTask,
-                ...(onMac
-                  ? {
-                      "savia.ai.transcription-converted":
-                        convertedTranscriptionTask,
-                    }
-                  : {}),
-              }
-            : registeredTasks,
+          desktopTasks(
+            ready === true,
+            mac,
+            () => {
+              if (session.current !== owner)
+                throw new Error("Runner connection changed");
+              return getModels();
+            },
+            report,
+          ),
           undefined,
           (state) => {
-            if (!cancelled) {
-              setActivity(state);
-              noteHealth(state);
-            }
+            if (session.current === owner) noteHealth(state);
           },
+          report,
         );
-
-        if (!cancelled) setError("");
+        if (session.current === owner) {
+          setError(null);
+          setLastChecked(Date.now());
+        }
       } catch {
-        if (!cancelled) {
+        if (session.current === owner) {
           noteHealth("request_failed");
-          setError(t("Runner polling failed"));
+          setError("Runner polling failed");
         }
       } finally {
         cycleInFlight.current = false;
-        if (!cancelled) setActivity(undefined);
+        if (session.current === owner) setClaimPending(false);
+        // A follow-up tool call can be queued as soon as a response arrives.
         if (!cancelled)
-          timer.current = window.setTimeout(
-            () => void cycle(),
-            POLL_INTERVAL_MS,
-          );
+          timer = window.setTimeout(cycle, claimed ? 1000 : POLL_INTERVAL_MS);
       }
     };
     void cycle();
     return () => {
+      // Stop new claims, but keep observing an already leased task through
+      // delivery. Changing credentials invalidates that session's callbacks.
       cancelled = true;
-      setActivity(undefined);
-      if (timer.current !== null) window.clearTimeout(timer.current);
-      timer.current = null;
+      window.clearTimeout(timer);
     };
-  }, [running, connected, origin, token, locale]);
+  }, [running, connected, offline, origin, token, mac]);
 
+  const saved = Boolean(savedOrigin && origin === savedOrigin);
+  const summary = connected && !connectionOpen;
+  const rows = activityRows(history, jobs);
+  const canQueue =
+    isTauri() &&
+    !busy &&
+    !stopping &&
+    !offline &&
+    !current &&
+    !rows.some((item) => item.state === "running" || item.state === "queued");
+  const showOptions = summary || saved || (mac && login !== undefined);
+  const modelPicker = (
+    <ModelPicker
+      locale={locale}
+      models={models}
+      saved={saved && connected}
+      saving={modelSaving}
+      working={Boolean(current)}
+      disabled={busy || stopping || (connected && connectionOpen)}
+      onChange={(next) => void changeModels(next)}
+    />
+  );
   return (
-    <section className="runner-panel" hidden={hidden} aria-label={t("Runner")}>
-      <header className="runner-panel__heading">
-        <h2>{t("Runner")}</h2>
-        <span
-          className={`runner-state${running ? " is-running" : ""}`}
-          role="status"
-        >
-          <i aria-hidden="true" />{" "}
-          {!running
-            ? t("Runner stopped")
-            : offline
-              ? t("Runner reconnecting")
-              : activity
-                ? t(activity)
-                : t("Runner active")}
-        </span>
-      </header>
-      {connected && !connectionOpen ? (
+    <main className="runner-panel" hidden={hidden} aria-label={t("Runner")}>
+      {summary && (
         <div className="runner-connection-summary">
-          <div className="runner-connection-copy">
-            <strong>{t(offline ? "Runner reconnecting" : "Connected")}</strong>
-            <span>{new URL(origin).host}</span>
-          </div>
+          <span
+            className={`connection-state${!offline ? " is-connected" : ""}`}
+          >
+            <i aria-hidden="true" />
+            <span>{t(offline ? "Runner offline" : "Connected")}</span>
+          </span>
+          <span className="runner-host" title={origin}>
+            {new URL(origin).host}
+          </span>
           <button
             className="runner-change"
             type="button"
-            disabled={running || busy}
+            disabled={running || stopping || busy}
             aria-label={t("Change runner connection")}
+            title={t(
+              running || stopping
+                ? "Runner change hint"
+                : "Change runner connection",
+            )}
             onClick={() => setConnectionOpen(true)}
           >
             {t("Runner change")}
           </button>
         </div>
-      ) : (
+      )}
+      <AgentStatus
+        locale={locale}
+        current={current}
+        connected={summary}
+        running={running}
+        offline={offline}
+        stopping={stopping}
+        lastChecked={lastChecked}
+      />
+      {!summary ? (
         <form
           className="runner-connection"
           onSubmit={(event) => void connect(event)}
         >
-          <p className="runner-credential-note">
-            {t("Runner credentials separate")}
-          </p>
           <label>
             {t("Runner API address")}
             <input
               type="url"
               value={origin}
+              required
               disabled={busy || running}
               onChange={(event) => {
                 setToken("");
                 setRemember(false);
-                setError("");
+                setError(null);
                 setStorageError(false);
                 setOrigin(event.target.value);
                 resetConnection();
@@ -542,102 +616,149 @@ export function RunnerPanel({
               autoComplete="url"
             />
           </label>
-          <label>
-            {t("Runner access token")}
-            <input
-              type="password"
-              value={token}
-              disabled={busy || running}
-              onChange={(event) => {
-                setToken(event.target.value);
-                resetConnection();
-              }}
-              autoComplete="off"
-            />
-          </label>
-          {isTauri() && (
-            <>
-              <label className="runner-remember">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  disabled={
-                    busy || running || (remember && savedOrigin === origin)
-                  }
-                  onChange={(event) => setRemember(event.target.checked)}
-                />
-                {t("Remember Runner key")}
-              </label>
-              {!token && (
+          <div className="runner-key">
+            <div className="runner-section-title">
+              <label htmlFor="runner-token">{t("Runner access token")}</label>
+              {isTauri() && (
                 <button
                   type="button"
-                  className="runner-change runner-restore"
-                  disabled={busy || running || !origin}
+                  className="runner-get-key text-button"
+                  disabled={!origin || busy}
                   onClick={() => {
                     try {
-                      void restore(apiOrigin(origin), () => true);
+                      void native("open_savia", {
+                        origin: runnerWebOrigin(apiOrigin(origin)),
+                        section: "my-integrations",
+                      }).catch(() => setError("Runner link failed"));
                     } catch {
-                      setError(t("Runner connection failed"));
+                      setError("Runner link failed");
                     }
                   }}
                 >
-                  {t("Use saved Runner key")}
+                  {t("Runner open connections")}
+                  <ActionIcon kind="external" />
                 </button>
               )}
-            </>
+            </div>
+            <input
+              id="runner-token"
+              type="password"
+              value={token}
+              required
+              disabled={busy || running}
+              onChange={(event) => {
+                setToken(event.target.value);
+                setError(null);
+                resetConnection(connected);
+              }}
+              autoComplete="off"
+              placeholder={t("Runner key placeholder")}
+            />
+          </div>
+          {isTauri() && (
+            <label className="runner-remember">
+              <input
+                type="checkbox"
+                checked={remember}
+                disabled={busy || running || (remember && saved)}
+                onChange={(event) => setRemember(event.target.checked)}
+              />
+              {t("Remember Runner key")}
+            </label>
           )}
           <button
             className="runner-primary"
             type="submit"
             disabled={busy || running || !token.trim()}
           >
-            {connected ? t("Runner reconnect") : t("Runner connect")}
+            {t(
+              busy
+                ? "Runner connecting"
+                : connected
+                  ? "Runner reconnect"
+                  : "Runner connect",
+            )}
           </button>
+          {isTauri() && !token && (
+            <button
+              type="button"
+              className="runner-change runner-restore"
+              disabled={busy || running || !origin}
+              onClick={() => {
+                try {
+                  void restore(apiOrigin(origin), () => true);
+                } catch {
+                  setError("Runner connection failed");
+                }
+              }}
+            >
+              <ActionIcon kind="key" />
+              {t("Use saved Runner key")}
+            </button>
+          )}
+          {connected && (
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={() => setConnectionOpen(false)}
+            >
+              {t("Cancel editing")}
+            </button>
+          )}
         </form>
+      ) : (
+        <div className="runner-actions">
+          <button
+            className={running ? "runner-secondary" : "runner-primary"}
+            type="button"
+            disabled={!isTauri() || stopping || (!running && (busy || offline))}
+            onClick={() => {
+              if (!running) setLastChecked(undefined);
+              setRunning(!running);
+            }}
+          >
+            <ActionIcon kind={running ? "stop" : "play"} />
+            {t(
+              stopping
+                ? "Runner stopping"
+                : running
+                  ? "Stop Runner"
+                  : "Start Runner",
+            )}
+          </button>
+          <button
+            className="runner-test runner-secondary"
+            type="button"
+            title={t("Queue diagnostic")}
+            aria-label={t("Queue diagnostic")}
+            disabled={!canQueue}
+            onClick={() => void queueDiagnostic()}
+          >
+            <ActionIcon kind="activity" />
+            {t("Diagnostic job")}
+          </button>
+        </div>
       )}
-      {savedOrigin && origin === savedOrigin && (
-        <button
-          className="runner-change runner-forget"
-          type="button"
-          disabled={busy || running}
-          onClick={() => void forget()}
-        >
-          {t("Forget Runner key")}
-        </button>
+      {!isTauri() && <p className="runner-hint">{t("Runner desktop only")}</p>}
+      {summary && aiReady === false && (
+        <div className="runner-warning">
+          <span role="status">{t("Runner missing credentials")}</span>{" "}
+          <HelpTooltip label={t("More information")}>
+            {t("Runner profile guidance")}
+          </HelpTooltip>
+        </div>
       )}
-      {connected &&
-        !connectionOpen &&
+      {summary &&
         expiresAt &&
         Date.parse(expiresAt) - Date.now() <= 7 * 86400000 && (
-          <p role="status" className="runner-expiration">
+          <p role="status" className="runner-expiration runner-warning">
             {t("Runner key expires")}{" "}
             <time dateTime={expiresAt}>
               {new Date(expiresAt).toLocaleString(locale)}
             </time>
           </p>
         )}
-      {connected && !connectionOpen && savedOrigin === origin && (
-        <label className="runner-remember runner-option">
-          <input
-            type="checkbox"
-            checked={resume}
-            disabled={busy || offline}
-            onChange={() => void toggleResume()}
-          />
-          {t("Resume on launch")}
-        </label>
-      )}
-      {mac && login !== undefined && (
-        <label className="runner-remember runner-option">
-          <input
-            type="checkbox"
-            checked={login}
-            disabled={loginBusy}
-            onChange={() => void toggleLogin()}
-          />
-          {t("Open at login")}
-        </label>
-      )}
       {loginError && (
         <p role="alert" className="notice is-error">
           {t("Login item failed")}
@@ -647,6 +768,26 @@ export function RunnerPanel({
         <p className="notice is-error" role="alert">
           {t("Runner storage failed")}
         </p>
+      )}
+      {error && (
+        <p className="notice is-error" role="alert">
+          {t(error)}
+        </p>
+      )}
+      {modelPicker}
+      {modelSaveFailed && (
+        <p className="notice is-error" role="alert">
+          {t("Runner model save failed")}
+        </p>
+      )}
+      {summary && (
+        <ActivityList
+          locale={locale}
+          rows={rows}
+          offline={offline}
+          canResume={canQueue}
+          onResume={(id) => void queueDiagnostic(id)}
+        />
       )}
       {connected &&
         workspace &&
@@ -670,107 +811,89 @@ export function RunnerPanel({
                   void native<void>("open_savia", {
                     origin: runnerWebOrigin(origin),
                     section,
-                  }).catch(() => setError(t("Runner request failed")));
+                  }).catch(() => setError("Runner link failed"));
                 }}
               >
-                {t(section)} <span aria-hidden="true">↗</span>
+                {t(section)} <ActionIcon kind="external" />
               </a>
             ))}
           </nav>
         )}
-      {connected && (
-        <div className="runner-actions">
-          <button
-            className={running ? "runner-secondary" : "runner-primary"}
-            type="button"
-            disabled={!isTauri() || (!running && (busy || offline))}
-            onClick={() => setRunning(!running)}
-          >
-            {running ? t("Stop Runner") : t("Start Runner")}
-          </button>
-          <button
-            className="runner-secondary"
-            type="button"
-            disabled={busy || offline || !isTauri()}
-            onClick={() => void queueDiagnostic()}
-          >
-            {t("Queue diagnostic")}
-          </button>
-        </div>
-      )}
-      {!isTauri() && <p className="runner-hint">{t("Runner desktop only")}</p>}
-      {error && (
-        <p className="notice is-error" role="alert">
-          {error}
-        </p>
-      )}
-      {(connected || jobs.length > 0) && (
-        <div className="runner-jobs">
-          <h3>{t("Recent runner jobs")}</h3>
-          {offline ? (
-            <p className="runner-empty">{t("Runner reconnecting")}</p>
-          ) : jobs.length === 0 ? (
-            <p className="runner-empty">{t("No runner jobs")}</p>
-          ) : (
-            <ul>
-              {jobs.slice(0, 10).map((job) => (
-                <li key={job.id}>
-                  <span className="runner-job-name">
-                    {Object.hasOwn(jobLabels, job.kind)
-                      ? t(jobLabels[job.kind])
-                      : job.kind}
-                  </span>
-                  <span
-                    className={`runner-job-state runner-job-state--${job.state}`}
-                  >
-                    {t(`Runner job ${job.state}` as MessageKey)}
-                  </span>
-                  {job.kind === "diagnostic" &&
-                    job.state === "interrupted" &&
-                    job.canResume && (
-                      <button
-                        className="runner-change"
-                        type="button"
-                        disabled={
-                          !isTauri() ||
-                          busy ||
-                          offline ||
-                          jobs.some(
-                            (item) =>
-                              item.state === "running" ||
-                              item.state === "queued",
-                          )
-                        }
-                        onClick={() => void queueDiagnostic(job.id)}
-                      >
-                        {t("Resume diagnostic")}
-                      </button>
-                    )}
-                  <time dateTime={job.createdAt}>
-                    {new Date(job.createdAt).toLocaleString(locale, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    })}
-                  </time>
-                  {job.kind === "diagnostic" &&
-                    diagnosticDetails(job.result) && (
-                      <small>{diagnosticDetails(job.result)}</small>
-                    )}
-                </li>
-              ))}
-            </ul>
+      {showOptions && (
+        <details className="runner-disclosure runner-options">
+          <summary>
+            <ActionIcon kind="chevron" />
+            {t("Runner launch settings")}
+          </summary>
+          {summary && saved && (
+            <label className="runner-remember runner-option">
+              <input
+                type="checkbox"
+                checked={resume}
+                disabled={busy || offline}
+                onChange={() => void toggleResume()}
+              />
+              {t("Resume on launch")}
+            </label>
           )}
-        </div>
+          {mac && login !== undefined && (
+            <label className="runner-remember runner-option">
+              <input
+                type="checkbox"
+                checked={login}
+                disabled={loginBusy}
+                onChange={() => void toggleLogin()}
+              />
+              {t("Open at login")}
+            </label>
+          )}
+          {summary && !saved && (
+            <button
+              className="runner-change runner-disconnect"
+              type="button"
+              disabled={busy || running || stopping}
+              onClick={disconnect}
+            >
+              {t("Runner disconnect")}
+            </button>
+          )}
+          {saved && (
+            <button
+              className="runner-change runner-forget"
+              type="button"
+              disabled={busy || running || stopping}
+              onClick={() => void forget()}
+            >
+              {t("Forget Runner key")}
+            </button>
+          )}
+        </details>
       )}
       {healthHistory.length > 0 && (
-        <div className="runner-jobs runner-health">
-          <h3>{t("Runner health history")}</h3>
+        <details className="runner-disclosure runner-health">
+          <summary>
+            <ActionIcon kind="chevron" />
+            {t("Runner health history")}
+          </summary>
+          <ul>
+            {healthHistory.map((event, index) => (
+              <li key={`${event.kind}-${event.at}-${index}`}>
+                <span>{t(`Runner health ${event.kind}`)}</span>
+                <time dateTime={new Date(event.at).toISOString()}>
+                  {new Date(event.at).toLocaleString(locale, {
+                    timeStyle: "medium",
+                  })}
+                </time>
+              </li>
+            ))}
+          </ul>
           <button
             className="runner-change"
             type="button"
             disabled={healthCopyState === "copying"}
             onClick={() => void copyHealthHistory()}
           >
+            <ActionIcon kind="copy" />
             {t(
               healthCopyState === "copying"
                 ? "Copying Runner health history…"
@@ -778,7 +901,7 @@ export function RunnerPanel({
             )}
           </button>
           {healthCopyState === "copied" && (
-            <p role="status" className="runner-empty">
+            <p role="status" className="runner-hint">
               {t("Runner health history copied")}
             </p>
           )}
@@ -787,24 +910,9 @@ export function RunnerPanel({
               {t("Runner health history copy failed")}
             </p>
           )}
-          <ul>
-            {healthHistory.map((event, index) => (
-              <li key={`${event.kind}-${event.at}-${index}`}>
-                <span className="runner-job-name">
-                  {t(`Runner health ${event.kind}` as MessageKey)}
-                </span>
-                <time dateTime={new Date(event.at).toISOString()}>
-                  {new Date(event.at).toLocaleString(locale, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })}
-                </time>
-              </li>
-            ))}
-          </ul>
-        </div>
+        </details>
       )}
       <p className="attribution-line">{t("Attribution")}</p>
-    </section>
+    </main>
   );
 }

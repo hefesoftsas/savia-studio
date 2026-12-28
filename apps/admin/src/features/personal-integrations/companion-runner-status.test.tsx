@@ -32,7 +32,7 @@ describe("Companion Runner status", () => {
 
     expect(await screen.findByText("Conectado")).toBeVisible();
     expect(
-      screen.getByText(/Modelo de IA: Muse Ember 1\.1/),
+      screen.getByText("Los modelos se seleccionan en Savia Companion."),
     ).toBeVisible();
     expect(screen.getByText("Análisis de PDF disponible")).toBeVisible();
     expect(screen.getByText("Análisis de PDF de WhatsApp disponible")).toBeVisible();
@@ -56,7 +56,7 @@ describe("Companion Runner status", () => {
 
     expect(await screen.findByText("Conectado")).toBeVisible();
     expect(
-      screen.queryByText("Muse Ember 1.1"),
+      screen.queryByText("Los modelos se seleccionan en Savia Companion."),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByText("Análisis de PDF disponible"),
@@ -77,7 +77,7 @@ describe("Companion Runner status", () => {
     expect(await screen.findByText("Desconectado")).toBeVisible();
     expect(screen.getByText(/Última conexión/)).toBeVisible();
     expect(
-      screen.queryByText("Muse Ember 1.1"),
+      screen.queryByText("Los modelos se seleccionan en Savia Companion."),
     ).not.toBeInTheDocument();
   });
 

@@ -1495,6 +1495,8 @@ export interface paths {
                     capability: string;
                     /** Format: uuid */
                     lease: string;
+                    /** @enum {boolean} */
+                    acceptsModel?: true;
                   };
                 }
               | {

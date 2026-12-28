@@ -26,8 +26,7 @@ import { translationLabels, translationVariants } from "./translation-variants";
 import { translationEmployeeTemplate } from "../assistant/translation-employee-template";
 
 const companionModel = "muse-ember-1.1";
-const companionModelLabel =
-  "Muse Ember 1.1 · Savia Companion Runner";
+const companionModelLabel = "Savia Companion Runner";
 
 export function SelectionAIPanel({
   api,

@@ -137,7 +137,7 @@ the capture state and available action visible alongside it.
 
 ## Layout
 
-The native window opens at 380 × 540 px and has a 320 × 460 px minimum. The app
+The native window opens at 420 × 680 px and has a 320 × 460 px minimum. The app
 content is a centered, vertical column capped at 480 px, with 18 px horizontal
 padding (14 px at widths up to 360 px). Header, flexible recording stage, and
 capture dock form the main stack. At heights up to 500 px, the stage tightens
@@ -188,6 +188,43 @@ for keyboard focus.
 - Show separate captured-source details when a take is ready. Do not imply
   waveform analysis or audio quality.
 - The recording light may pulse gently; respect reduced-motion preferences.
+
+### Desktop chat
+
+- Keep the composer anchored while the transcript scrolls. Place the active
+  model above the conversation and show its name on each answer.
+- Use the Runner portrait for the welcome state and replies. Keep the
+  user's text on the right in a green wash, with assistant text on white.
+- Show history in a sheet in compact windows and a sidebar from 800 px.
+  At 1,000 px, compare two replies in columns. Use numbered jump controls
+  in smaller windows.
+- Keep active task indicators on the tabs. Keep the provider and local
+  history status available without exposing account details.
+- Keep search and model filters visible as long catalogs scroll. Show the
+  destination for each model, including models with identical names. Keep
+  the selected model stable across catalog refreshes and connection changes.
+- Show provider-specific controls and a review step for new destinations
+  or training disclosures. Keep API keys out of status and history.
+- Keep agent and skill selection next to the message field. Show the active
+  choices, offer keyboard selection and allow a return to standard chat.
+  Keep the library actions accessible above a scrolling list.
+- Place an expandable activity summary beneath each agent answer heading.
+  Distinguish in-progress, failed, stopped and complete responses. Include
+  timestamps and checklists without exposing reasoning or raw tool arguments.
+- In the personal edition, distinguish the ChatGPT plan from OpenAI API
+  billing. Show plan usage beside the composer, make usage settings the
+  main action at a limit and retain drafts until the user explicitly sends.
+  Keep saved account labels inside connection settings.
+
+### Recording and Runner views
+
+- Show the recording controls above the meeting list during capture and pause.
+  Keep the recording indicator visible when switching to Runner.
+- In Runner, put the connection, current step and main action above the model
+  selectors. Open the most recent local task to show its timestamped steps.
+- Use elapsed time and observed events for ongoing tasks. Keep the model
+  selected for future jobs distinct from the model shown in a task's history.
+- Use the leaf motif on the agent portrait and honor reduced motion.
 
 ### Local Meeting Inbox and Preview
 

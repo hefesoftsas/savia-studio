@@ -25,7 +25,6 @@ const statusPath = "/v1/companion/runner/status";
 const credentialPath = "/v1/companion/runner/credential";
 const linuxCredentialsPath = "/v1/companion/runner/linux-credentials";
 const pollIntervalMs = 15_000;
-const aiModel = "Muse Ember 1.1";
 
 type RunnerPresence = {
   connected: boolean;
@@ -279,7 +278,7 @@ export function CompanionRunnerStatus({ apiClient }: { apiClient: RunnerApi }) {
             ) : null}
             {hasAi ? (
               <p className="mt-1 text-sm text-muted-foreground">
-                {t("Modelo de IA: %{value}", { value: t(aiModel) })}
+                {t("Los modelos se seleccionan en Savia Companion.")}
               </p>
             ) : null}
             {canReadPdf ? (

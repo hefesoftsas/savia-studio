@@ -143,8 +143,9 @@ const technicalIdentifiers = new Set(["AES128", "SHA256"]);
 
 // This exact third-party Lottie build contains math terms that resemble private
 // identifiers and registration values. Any changed build is scanned as usual.
-// The exact generated native lockfile also contains a public numeric crate name
-// resembling a restricted identifier; changed lockfiles are scanned normally.
+// Both reviewed revisions of the native lockfile contain a public numeric
+// crate name resembling a restricted identifier. The scanner checks the
+// index and the checkout independently. Every other digest is scanned.
 const approvedVendorHashes = new Map([
   // Unmodified @hyzyla/pdfium 3.0.1 browser build. Emscripten HEAP views
   // and graphics transformation names match two unrelated identifier rules.
@@ -154,7 +155,10 @@ const approvedVendorHashes = new Map([
   ],
   [
     "apps/companion/src-tauri/Cargo.lock",
-    "8e4b8a19f318759ddde233669b497c362fac370dad8e6ec8201f7793e9219f8a",
+    [
+      "8e4b8a19f318759ddde233669b497c362fac370dad8e6ec8201f7793e9219f8a",
+      "a883ab6b1eb6ab3e1ad80a96d72245bb091fed4628a8d29c7e0a22bca1987ab1",
+    ],
   ],
   [
     "apps/admin/public/login/lottie-light.min.js",
@@ -248,12 +252,14 @@ const localConfigFiles = trackedFiles.filter((file) =>
 );
 
 function scanFile(file, bytes) {
-  const approvedHash = approvedVendorHashes.get(file);
-  if (
-    approvedHash &&
-    createHash("sha256").update(bytes).digest("hex") === approvedHash
-  )
-    return;
+  const approved = approvedVendorHashes.get(file);
+  if (approved) {
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    if (
+      Array.isArray(approved) ? approved.includes(digest) : approved === digest
+    )
+      return;
+  }
 
   const pathHasPrivateIdentifier = privateIdentifiers.some((value) =>
     file.toLowerCase().includes(value),

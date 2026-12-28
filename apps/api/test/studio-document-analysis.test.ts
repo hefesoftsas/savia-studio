@@ -65,7 +65,11 @@ describe("Studio extension document analysis", () => {
         size: bytes.byteLength,
         version: 1,
       };
-      const executeWithRunner = vi.fn(async () => "Resumen generado.");
+      const executeWithRunner = vi.fn(async () =>
+        filename.endsWith(".pdf")
+          ? "Resumen generado."
+          : { analysis: "Resumen generado.", model: "gpt-6-luna" as const },
+      );
       const fetchImpl = vi.fn();
       const response = await handleStudioDocumentAnalysis({
         request: new Request("https://savia.test/document-analysis", {
@@ -106,7 +110,7 @@ describe("Studio extension document analysis", () => {
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(await response.json()).toMatchObject({
         data: {
-          model: "muse-ember-1.1",
+          model: filename.endsWith(".pdf") ? "muse-ember-1.1" : "gpt-6-luna",
           analysis: "Resumen generado.",
         },
       });

@@ -14,9 +14,10 @@
       {
         "label": "main",
         "backgroundThrottling": "disabled",
+        "dragDropEnabled": false,
         "title": "Savia Companion",
-        "width": 380,
-        "height": 540,
+        "width": 420,
+        "height": 680,
         "minWidth": 320,
         "minHeight": 460
       }
@@ -29,6 +30,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": {
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -37,8 +41,8 @@
       "icons/icon.ico"
     ],
     "category": "Utility",
-    "shortDescription": "Manual microphone and system audio capture",
-    "longDescription": "Savia Companion creates short local audio captures when started by the user.",
+    "shortDescription": "Desktop chat, Savia Runner and meeting capture",
+    "longDescription": "Savia Companion supports direct chat through OpenCode Go and connected API providers, Savia Runner tasks and manually started meeting capture.",
     "macOS": {
       "minimumSystemVersion": "14.2",
       "entitlements": "entitlements.plist"

@@ -5,6 +5,7 @@ import {
   MAX_RECORDING_BYTES,
 } from "../companion/imported-audio";
 import type { CompanionRecordingTranscription } from "../companion/service";
+import { companionTranscriptionModelSchema } from "./model";
 import {
   companionInferenceAvailable,
   CompanionInferenceUnavailableError,
@@ -35,7 +36,12 @@ const inputSchema = z
       .optional(),
   })
   .strict();
-const resultSchema = z.object({ text: z.string().max(60_000) }).strict();
+const resultSchema = z
+  .object({
+    text: z.string().max(60_000),
+    model: companionTranscriptionModelSchema.optional(),
+  })
+  .strict();
 
 async function objectKey(
   principalId: string,
@@ -72,6 +78,7 @@ export function runnerTranscriptionOptions(
     convert: boolean,
   ): RunnerKindDefinition => ({
     capability,
+    acceptsModel: true,
     scope: SAVIA_WRITE_SCOPE,
     inputSchema: inputSchema.refine(
       ({ format }) => (format === "m4a" || format === "mp3") === convert,
@@ -180,7 +187,8 @@ export function createRunnerTranscription(
         capability,
         AbortSignal.timeout(78_000),
       );
-      return resultSchema.parse(result).text;
+      const parsed = resultSchema.parse(result);
+      return parsed.model ? parsed : parsed.text;
     } finally {
       // The scheduled cleanup handles a Worker interruption or transient deletion failure.
       await files.delete(key).catch(() => undefined);

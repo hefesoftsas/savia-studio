@@ -17,6 +17,27 @@ afterEach(() => {
   request.mockReset();
 });
 
+it("labels the connected Runner without assuming its local model", async () => {
+  const api = {
+    get: vi.fn(async (path: string) =>
+      path === "/v1/companion/runner/status"
+        ? { connected: true, capabilities: ["savia-ai"] }
+        : { data: [] },
+    ),
+  } as unknown as ApiClient;
+  render(
+    <SelectionAIPanel
+      api={api}
+      text="Original selection"
+      onApply={vi.fn()}
+      onClose={vi.fn()}
+      onRestoreFocus={vi.fn()}
+    />,
+  );
+  const option = await screen.findByText("Savia Companion Runner");
+  expect(option).toHaveValue("muse-ember-1.1");
+});
+
 it("times out a stalled generation, preserves the selection, and lets the user retry", async () => {
   const onApply = vi.fn();
   let signal: AbortSignal | undefined;

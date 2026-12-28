@@ -1,11 +1,15 @@
 [package]
 name = "savia-companion"
 version = "0.1.0"
-description = "Native host for Savia Companion's manual audio capture"
+description = "Native host for Savia Companion desktop chat, Runner and meeting capture"
 authors = ["Savia contributors"]
 edition = "2021"
 license-file = "../../../LICENSE"
 build = "build.rs"
+
+[features]
+# Only for local, personal builds. This is not a hosted Savia OAuth client.
+personal-chatgpt = ["dep:time", "dep:tokio", "dep:uuid"]
 
 [lib]
 name = "savia_companion_lib"
@@ -22,21 +26,33 @@ tauri-build = { version = "=2.7.1", features = [] }
 base64 = "=0.22.1"
 cpal = "=0.16.0"
 reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls"] }
+ring = "=0.17.14"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 tauri = { version = "=2.12.1", features = [] }
+time = { version = "=0.3.55", optional = true, features = ["parsing"] }
+tokio = { version = "=1.54.1", optional = true, features = ["sync", "rt", "time", "net", "io-util", "macros"] }
+uuid = { version = "=1.26.1", optional = true, features = ["v4"] }
 tempfile = "=3.27.0"
 ruopus = "=0.1.2"
 rubato = "=5.0.1"
 url = "=2.5.8"
+zeroize = "=1.9.0"
 savia-runner-inference = { path = "../../runner/native" }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.5", features = ["fs", "process"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.4"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSApplication", "NSOpenPanel", "NSSavePanel", "NSWindow", "NSPanel", "NSResponder"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSURL", "NSString"] }
 # Without this feature keyring falls back to an in-memory mock and remembered
 # credentials would never survive a restart.
 keyring = { version = "=3.6.3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 wasapi = "=0.24.0"
 # Without this feature keyring falls back to an in-memory mock and remembered
 # credentials would never survive a restart.

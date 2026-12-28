@@ -20,9 +20,33 @@ timeline without an API connection or upload. Uploaded local copies remain until
 deleted. Capture always attempts both sources with three attempts per unavailable
 source and keeps any available source; it fails if neither can start.
 
+Desktop Chat supports the device's OpenCode Go profile and separate
+OpenAI, Claude, OpenRouter and compatible API connections. Users can choose
+a model, branch a conversation, compare responses, reuse settings and opt
+into a private local history. Users can build agents, combine skills and
+inspect the local tools used to answer each message. A send authorizes the
+selected agent to run a bounded loop with the chosen model and tools. File
+processing requires an explicit user action. Switching tabs preserves ongoing recordings, chat
+replies and Runner tasks. A personal local edition lets eligible users
+authorize ChatGPT plan usage. Claude users can open the official connector
+settings to work with Savia in Claude.
+
+On macOS, users can start a separate live Codex or OpenCode session in a
+trusted project or a temporary folder. They can choose native models and
+skills, request delegation, review tool permissions one at a time and follow
+public activity. The selected program owns its account and project access.
+Returning to the regular chat keeps the live session available.
+
 ## Constraints
 
-Provider keys belong to the backend. No automatic recording or business writes.
+Workspace provider keys stay on the server. The native desktop host owns
+personal Chat connections. Each key remains in memory unless the user opts
+into the OS keychain for that provider. Approving ChatGPT plan access saves
+a renewable session in a separate encrypted vault on this device. The user
+can switch accounts, sign out or forget an inactive registration.
+Chat credentials are never included
+in conversation data or used for Runner jobs. Cross-provider context sharing
+requires review before sending. No automatic recording or business writes.
 The Savia credential stays in memory; only an explicit “remember on this
 device” opt-in stores origin and token in the OS keychain and reconnects on
 launch, removable at any time from connection settings.

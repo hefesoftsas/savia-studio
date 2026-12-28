@@ -174,6 +174,8 @@ export interface RunnerKindDefinition {
   cancelRunning?: boolean;
   /** Only a trusted server service may enqueue this kind. */
   serverOnly?: boolean;
+  /** This kind accepts an optional allowlisted locally selected model in its result. */
+  acceptsModel?: true;
 }
 
 export interface RunnerAuthorizationContext {
@@ -433,9 +435,11 @@ const claim = createRoute({
     200: response(
       z
         .object({
-          data: jobSchema
-            .pick({ id: true, kind: true, input: true })
-            .extend({ capability: z.string(), lease: z.uuid() }),
+          data: jobSchema.pick({ id: true, kind: true, input: true }).extend({
+            capability: z.string(),
+            lease: z.uuid(),
+            acceptsModel: z.literal(true).optional(),
+          }),
         })
         .or(z.object({ data: z.null() })),
       "Job and lease, or no pending work",
@@ -1304,6 +1308,9 @@ export function registerCompanionRunnerRoutes(
               kind: row.kind,
               capability: row.capability,
               ...(row.input_json === null ? {} : { input: parsed.input }),
+              ...(definition.acceptsModel
+                ? { acceptsModel: true as const }
+                : {}),
               lease,
             },
           },
