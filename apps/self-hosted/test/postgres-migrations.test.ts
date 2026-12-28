@@ -734,6 +734,38 @@ it("pins every source migration checksum for both native baselines", () => {
   }
 });
 
+it("keeps the shared domain database compatible with every Savia Request table", async () => {
+  const core = JSON.parse(
+    readFileSync(join(coreDirectory, "manifest.json"), "utf8"),
+  );
+  const request = JSON.parse(
+    readFileSync(join(requestDirectory, "manifest.json"), "utf8"),
+  );
+  expect(core.tables).toEqual(expect.arrayContaining(request.tables));
+
+  const shared = new SqliteDatabase(":memory:");
+  const standalone = new SqliteDatabase(":memory:");
+  const columns = async (db: SqliteDatabase, name: string) =>
+    (await db.prepare("SELECT * FROM pragma_table_info(?)").bind(name).all())
+      .results;
+  try {
+    await shared.migrate(join(root, "packages/db/migrations"));
+    await standalone.migrate(join(root, "apps/savia-request/migrations"));
+    const tables = await standalone
+      .prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_savia_sqlite_migrations'",
+      )
+      .all<{ name: string }>();
+    for (const { name } of tables.results)
+      expect(await columns(shared, name), name).toEqual(
+        await columns(standalone, name),
+      );
+  } finally {
+    standalone.close();
+    shared.close();
+  }
+});
+
 it("includes MCP OAuth and record-monitor additions in the native core inventory", async () => {
   const sqlite = new SqliteDatabase(":memory:");
   try {

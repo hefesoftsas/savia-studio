@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import requestWorker from "../../savia-request/src/server";
 import { createTestApp } from "./test-app";
 import {
   platformAdministratorAuthenticator,
@@ -1018,14 +1019,22 @@ describe("explicit tenant cascade deletion", () => {
     ).not.toBeNull();
   });
 
-  it("keeps the core data retryable when external cleanup fails", async () => {
+  it("retries a failed cleanup through Savia Request on the shared domain database", async () => {
     const id = await tenant();
+    const otherId = await tenant();
+    for (const tenantId of [id, otherId])
+      await env.DB.prepare(
+        "INSERT INTO tenant_folders (tenant_id, path) VALUES (?, 'shared-db-test')",
+      )
+        .bind(`tenant:${tenantId}`)
+        .run();
+    const fetch = vi
+      .fn(async (request: Request) =>
+        requestWorker.fetch(request, { DB: env.DB, ENCRYPTION_KEY: "" }),
+      )
+      .mockResolvedValueOnce(new Response("Unavailable", { status: 503 }));
     const app = createCascadeApp({
-      auth: platformAdministratorAuthenticator(),
-      documents: env.DOCUMENTS,
-      saviaRequestService: {
-        fetch: async () => new Response("Unavailable", { status: 503 }),
-      },
+      saviaRequestService: { fetch },
     });
     const response = await app.request(cascadeUrl(id), { method: "DELETE" });
     expect(response.status).toBe(503);
@@ -1033,8 +1042,32 @@ describe("explicit tenant cascade deletion", () => {
       error: { code: "TENANT_REQUEST_CLEANUP_UNAVAILABLE" },
     });
     expect(
+      await env.DB.prepare(
+        "SELECT is_active,purge_token FROM tenants WHERE id=?",
+      )
+        .bind(id)
+        .first(),
+    ).toMatchObject({ is_active: 0, purge_token: expect.any(String) });
+
+    const retry = await app.request(cascadeUrl(id), { method: "DELETE" });
+    expect(retry.status, await retry.clone().text()).toBe(204);
+    expect(
       await env.DB.prepare("SELECT 1 FROM tenants WHERE id=?").bind(id).first(),
+    ).toBeNull();
+    expect(
+      await env.DB.prepare(
+        "SELECT 1 FROM savia_request_cache WHERE cache_key=?",
+      )
+        .bind(`purged:tenant:${id}`)
+        .first(),
     ).not.toBeNull();
+    expect(
+      (
+        await env.DB.prepare(
+          "SELECT tenant_id FROM tenant_folders WHERE path='shared-db-test'",
+        ).all()
+      ).results,
+    ).toEqual([{ tenant_id: `tenant:${otherId}` }]);
   });
 
   it.each(["HTML", "another tenant", "missing counters"] as const)(
