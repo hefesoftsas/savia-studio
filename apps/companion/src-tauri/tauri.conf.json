@@ -16,10 +16,11 @@
         "backgroundThrottling": "disabled",
         "dragDropEnabled": false,
         "title": "Savia Companion",
-        "width": 420,
+        "width": 820,
         "height": 680,
         "minWidth": 320,
-        "minHeight": 460
+        "minHeight": 460,
+        "skipTaskbar": false
       }
     ],
     "security": {

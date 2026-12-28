@@ -137,6 +137,46 @@ export const runnerMessages = {
     en: "Startup and connection",
     pt: "Inicialização e conexão",
   },
+  "Runner request renewal": {
+    es: "Solicitar renovación automática",
+    en: "Request automatic renewal",
+    pt: "Solicitar renovação automática",
+  },
+  "Runner renewal pending": {
+    es: "En Conexiones de Savia, comprueba que el código coincide y aprueba la renovación antes de que pasen 15 minutos.",
+    en: "In Savia Connections, check that the code matches and approve renewal within 15 minutes.",
+    pt: "Em Conexões do Savia, confira se o código coincide e aprove a renovação em até 15 minutos.",
+  },
+  "Runner renewal enabled": {
+    es: "Renovación automática activada",
+    en: "Automatic renewal enabled",
+    pt: "Renovação automática ativada",
+  },
+  "Runner renewal timing": {
+    es: "Con el Runner en marcha, la clave se renueva durante los 7 días previos al vencimiento.",
+    en: "While Runner is running, the key renews in the 7 days before it expires.",
+    pt: "Com o Runner em execução, a chave é renovada nos 7 dias anteriores ao vencimento.",
+  },
+  "Runner renewal mismatch": {
+    es: "La renovación está asociada a otro dispositivo. Revísala en Conexiones de Savia.",
+    en: "Renewal is linked to another device. Review it in Savia Connections.",
+    pt: "A renovação está associada a outro dispositivo. Confira em Conexões do Savia.",
+  },
+  "Runner renewal request failed": {
+    es: "No se pudo confirmar la solicitud. Comprueba la conexión y vuelve a intentarlo.",
+    en: "Could not confirm the request. Check your connection and try again.",
+    pt: "Não foi possível confirmar a solicitação. Verifique a conexão e tente novamente.",
+  },
+  "Runner renewal retry": {
+    es: "No se pudo confirmar la renovación. El Runner volverá a intentarlo cuando esté conectado.",
+    en: "Renewal could not be confirmed. Runner will retry while connected.",
+    pt: "Não foi possível confirmar a renovação. O Runner tentará novamente quando estiver conectado.",
+  },
+  "Runner manage renewal": {
+    es: "Abrir Conexiones",
+    en: "Open Connections",
+    pt: "Abrir Conexões",
+  },
   "Runner waiting": {
     es: "Esperando tareas",
     en: "Waiting for tasks",

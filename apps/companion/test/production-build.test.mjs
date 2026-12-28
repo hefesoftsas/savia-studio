@@ -977,6 +977,333 @@ function changeRunnerField(input, value) {
   input.dispatchEvent(new view.Event("input", { bubbles: true }));
 }
 
+const pairCode = "abcd1234abcd1234";
+const followUpCode = "dcba4321dcba4321";
+const oldKey = {
+  origin: runnerServer,
+  token: "test-current",
+  resume: true,
+  renewalCode: pairCode,
+};
+const promotedKey = {
+  ...oldKey,
+  token: "test-promoted",
+  renewalCode: followUpCode,
+};
+function renewalInventory(state, code, due = false) {
+  const expiresAt = new Date(
+    Date.now() + (due ? 1 : 30) * 86400000,
+  ).toISOString();
+  return {
+    data: [],
+    sections: [],
+    credentialExpiresAt: expiresAt,
+    credentialRenewal: { state, expiresAt, code, due },
+  };
+}
+
+test("Runner stages a renewal only on request and displays the local code for owner approval", async () => {
+  let approved = false;
+  const actions = [];
+  const dom = await runnerWindow(async (command, args) => {
+    if (command === "runner_credential_load")
+      return { origin: runnerServer, token: oldKey.token };
+    if (command === "runner_credential_renewal") {
+      actions.push(args.action);
+      return oldKey;
+    }
+    if (command === "companion_request" && args.operation === "runnerjobs")
+      return approved
+        ? renewalInventory("enabled", pairCode)
+        : renewalInventory("available");
+  });
+  try {
+    const { document, Event } = dom.window;
+    const request = () => document.querySelector(".runner-request-renewal");
+    const renewal = () => document.querySelector(".runner-renewal");
+    await until(request);
+    assert.deepEqual(actions, []);
+    request().click();
+    await until(
+      () => renewal()?.querySelector("code")?.textContent === pairCode,
+    );
+    assert.match(renewal().textContent, /15 minutes/);
+    assert.ok(!renewal().textContent.includes(oldKey.token));
+    approved = true;
+    dom.window.dispatchEvent(new Event("focus"));
+    await until(() =>
+      renewal()?.textContent.includes("Automatic renewal enabled"),
+    );
+    assert.equal(renewal().querySelector("code"), null);
+    assert.deepEqual(actions, ["request"]);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("Runner never activates early, pending or foreign successors", async () => {
+  for (const inventory of [
+    renewalInventory("pending", pairCode, true),
+    renewalInventory("enabled", pairCode, false),
+    renewalInventory("enabled", followUpCode, true),
+    renewalInventory("available"),
+  ]) {
+    const actions = [];
+    const dom = await runnerWindow(async (command, args) => {
+      if (command === "runner_credential_load") return oldKey;
+      if (command === "runner_ai_ready") return false;
+      if (command === "runner_credential_renewal") actions.push(args.action);
+      if (command === "companion_request") {
+        if (args.operation === "runnerjobs") return inventory;
+        actions.push(args.operation);
+        return { data: null };
+      }
+    });
+    try {
+      await until(() => actions.includes("runnerclaim"));
+      assert.deepEqual(actions, ["runnerclaim"]);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test("Runner verifies the promoted key before claiming, including a lost response and cold recovery", async () => {
+  for (const mode of ["normal", "lost", "restart"]) {
+    let committed = mode === "restart";
+    const events = [];
+    const dom = await runnerWindow(async (command, args) => {
+      if (command === "runner_credential_load")
+        return { ...oldKey, renewalPending: committed };
+      if (command === "runner_ai_ready") return false;
+      if (command === "runner_credential_renewal") {
+        events.push(args.action);
+        assert.equal(args.code, pairCode);
+        assert.equal(args.origin, runnerServer);
+        assert.equal(args.token, oldKey.token);
+        if (args.action === "rotate") {
+          committed = true;
+          if (mode === "lost") throw new Error("response lost");
+        }
+        return promotedKey;
+      }
+      if (command === "companion_request") {
+        events.push(
+          args.operation + (args.token === oldKey.token ? "-old" : "-new"),
+        );
+        if (args.operation === "runnerjobs") {
+          if (args.token === oldKey.token && committed)
+            throw "RUNNER_CREDENTIAL_REJECTED";
+          return committed
+            ? renewalInventory("enabled", followUpCode)
+            : renewalInventory("enabled", pairCode, true);
+        }
+        return { data: null };
+      }
+    });
+    try {
+      await until(() => events.includes("runnerclaim-new"));
+      assert.deepEqual(events, [
+        "runnerjobs-old",
+        ...(mode === "restart" ? [] : ["rotate"]),
+        ...(mode === "lost" ? ["runnerjobs-old"] : []),
+        ...(mode === "normal" ? [] : ["recover"]),
+        "runnerjobs-new",
+        "runnerclaim-new",
+      ]);
+      assert.equal(
+        dom.window.document.querySelector(".runner-expiration"),
+        null,
+      );
+      assert.equal(
+        dom.window.document.querySelector(".runner-option input").checked,
+        true,
+      );
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test("Runner finishes a leased diagnostic on its original key before a newly due rotation", async () => {
+  const events = [];
+  let finish;
+  let due = false;
+  const dom = await runnerWindow(
+    async (command, args) => {
+      if (command === "runner_credential_load") return oldKey;
+      if (command === "runner_ai_ready") return false;
+      if (command === "runner_metadata") {
+        await new Promise((resolve) => {
+          finish = resolve;
+        });
+        return { platform: "macos", arch: "aarch64", version: "0.1.0" };
+      }
+      if (command === "runner_credential_renewal") {
+        events.push(args.action);
+        return promotedKey;
+      }
+      if (command !== "companion_request") return;
+      const promoted = args.token === promotedKey.token;
+      if (args.operation === "runnerjobs") {
+        if (due && !promoted) events.push("due");
+        return renewalInventory(
+          "enabled",
+          promoted ? followUpCode : pairCode,
+          !promoted && due,
+        );
+      }
+      events.push(args.operation + (promoted ? "-new" : "-old"));
+      if (args.operation === "runnerclaim" && !promoted)
+        return {
+          data: {
+            id: "diagnostic-job",
+            kind: "diagnostic",
+            capability: "diagnostic",
+            lease: "private",
+          },
+        };
+      return { data: null };
+    },
+    false,
+    (win) => {
+      const schedule = win.setTimeout.bind(win);
+      win.setTimeout = (fn, ms, ...args) =>
+        schedule(fn, ms === 1000 ? 20 : ms, ...args);
+    },
+  );
+  try {
+    await until(() => finish);
+    due = true;
+    dom.window.dispatchEvent(new dom.window.Event("focus"));
+    await until(() => events.includes("due"));
+    assert.deepEqual(events, ["runnerclaim-old", "due"]);
+    finish();
+    await until(() => events.includes("runnerclaim-new"));
+    assert.deepEqual(events, [
+      "runnerclaim-old",
+      "due",
+      "runnercomplete-old",
+      "rotate",
+      "runnerclaim-new",
+    ]);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("Runner keeps an accepted current key after a transient rotation failure and retries with backoff", async () => {
+  let attempts = 0;
+  const claims = [];
+  let advance = 0;
+  const dom = await runnerWindow(
+    async (command, args) => {
+      if (command === "runner_credential_load") return oldKey;
+      if (command === "runner_ai_ready") return false;
+      if (command === "runner_credential_renewal") {
+        assert.equal(args.action, "rotate");
+        if (++attempts === 1) throw new Error("offline");
+        return promotedKey;
+      }
+      if (command !== "companion_request") return;
+      if (args.operation === "runnerjobs")
+        return args.token === oldKey.token
+          ? renewalInventory("enabled", pairCode, true)
+          : renewalInventory("enabled", followUpCode);
+      claims.push(args.token);
+      return { data: null };
+    },
+    false,
+    (win) => {
+      const schedule = win.setTimeout.bind(win);
+      win.setTimeout = (fn, ms, ...args) =>
+        schedule(fn, ms === 10000 ? 20 : ms, ...args);
+      const now = win.Date.now.bind(win.Date);
+      win.Date.now = () => now() + advance;
+    },
+  );
+  try {
+    await until(() => claims.length >= 2);
+    assert.equal(attempts, 1);
+    assert.ok(claims.every((value) => value === oldKey.token));
+    assert.ok(dom.window.document.querySelector(".runner-expiration"));
+    advance = 61_000;
+    await until(() => claims.includes(promotedKey.token));
+    assert.equal(attempts, 2);
+    assert.equal(dom.window.document.querySelector(".runner-expiration"), null);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("Runner retries a transient recovery failure without replaying work or discarding the saved key", async () => {
+  let recoveries = 0;
+  const claims = [];
+  const dom = await runnerWindow(async (command, args) => {
+    if (command === "runner_credential_load")
+      return { ...oldKey, renewalPending: true };
+    if (command === "runner_ai_ready") return false;
+    if (command === "runner_credential_renewal") {
+      assert.equal(args.action, "recover");
+      if (++recoveries === 1) throw new Error("offline");
+      return promotedKey;
+    }
+    if (command === "companion_request") {
+      if (args.operation === "runnerjobs") {
+        if (args.token === oldKey.token) throw "RUNNER_CREDENTIAL_REJECTED";
+        return renewalInventory("enabled", followUpCode);
+      }
+      claims.push(args.token);
+      return { data: null };
+    }
+  });
+  try {
+    await until(() =>
+      dom.window.document
+        .querySelector(".runner-panel")
+        ?.textContent.includes("will retry"),
+    );
+    assert.deepEqual(claims, []);
+    dom.window.dispatchEvent(new dom.window.Event("online"));
+    await until(() => claims.length);
+    assert.deepEqual(claims, [promotedKey.token]);
+    assert.equal(recoveries, 2);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("Runner stops when both the current key and staged successor have been rejected", async () => {
+  const events = [];
+  const dom = await runnerWindow(async (command, args) => {
+    if (command === "runner_credential_load")
+      return { ...oldKey, renewalPending: true };
+    if (command === "runner_credential_renewal") {
+      events.push(args.action);
+      return null;
+    }
+    if (command === "companion_request") {
+      events.push(args.operation);
+      throw "RUNNER_CREDENTIAL_REJECTED";
+    }
+  });
+  try {
+    await until(() =>
+      dom.window.document
+        .querySelector(".runner-panel")
+        ?.textContent.includes("rejected"),
+    );
+    dom.window.dispatchEvent(new dom.window.Event("online"));
+    assert.deepEqual(events, ["runnerjobs", "recover"]);
+    assert.equal(
+      dom.window.document.querySelector(".runner-panel [type=password]").value,
+      "",
+    );
+  } finally {
+    dom.window.close();
+  }
+});
+
 test("Runner restores only its own origin and retries inventory without replaying work", async () => {
   let online = false;
   let saved = { origin: runnerServer, token: "test-only" };

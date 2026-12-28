@@ -9,6 +9,7 @@
     "./chat": "./src/chat.tsx",
     "./chat-dom": "./src/chat-dom.mjs",
     "./chat.css": "./src/chat.css",
+    "./wizard": "./src/wizard.tsx",
     "./workbench": "./src/workbench.tsx",
     "./editor": "./src/editor.tsx",
     "./hosted-editor": "./src/hosted-record-editor.tsx",

@@ -536,6 +536,25 @@ details[open] > summary > .action-icon {
 .runner-disclosure .runner-option {
   padding: 7px 0;
 }
+.runner-renewal {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin: 6px 0;
+  line-height: 1.5;
+}
+.runner-renewal strong {
+  color: var(--green);
+}
+.runner-renewal code {
+  color: #203d31;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  user-select: text;
+}
+.runner-renewal .runner-change {
+  margin-left: -5px;
+}
 .runner-forget {
   margin-top: 4px;
 }
@@ -546,6 +565,34 @@ details[open] > summary > .action-icon {
   gap: 8px;
   margin-bottom: 7px;
 }
+@media (min-width: 660px) {
+  .runner-connection {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    column-gap: 16px;
+  }
+  .runner-connection .runner-key {
+    min-width: 0;
+    margin-top: 0;
+  }
+  .runner-connection .runner-remember {
+    align-self: center;
+  }
+  .runner-connection .runner-primary {
+    grid-column: 2;
+  }
+  .runner-connection .runner-restore,
+  .runner-connection > .text-button {
+    grid-column: 2;
+  }
+  .runner-panel .runner-empty {
+    max-width: 70ch;
+  }
+  .model-options {
+    gap: 16px;
+  }
+}
+
 @media (max-width: 360px) {
   .agent-status {
     gap: 9px;

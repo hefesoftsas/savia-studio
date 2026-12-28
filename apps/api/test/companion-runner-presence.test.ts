@@ -7,14 +7,17 @@ import { agencyMemberAuthenticator } from "./auth-fixtures";
 import baseline from "../../../packages/db/migrations/0001_initial.sql?raw";
 import jobs from "../../../packages/db/migrations/0081_companion_runner_jobs.sql?raw";
 import presence from "../../../packages/db/migrations/0120_companion_runner_presence.sql?raw";
+import credentials from "../../../packages/db/migrations/0121_companion_runner_credentials.sql?raw";
+import renewal from "../../../packages/db/migrations/0138_companion_runner_renewal.sql?raw";
 
 beforeAll(async () => {
   const db = env.DB;
   const principalTable = baseline.match(
     /CREATE TABLE (?:IF NOT EXISTS )?`identity_principal` \([\s\S]+?\);/i,
   )![0];
-  for (const statement of [principalTable, jobs, presence]
+  for (const statement of [principalTable, jobs, presence, credentials, renewal]
     .join("\n")
+    .replaceAll("--> statement-breakpoint", "")
     .split(";")
     .filter((sql) => sql.trim())) {
     await db.prepare(statement).run();

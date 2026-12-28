@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -40,6 +40,123 @@ describe("plugin IDE project", () => {
       manifest,
       fixtures: { collections: {}, settings: {} },
     });
+  });
+
+  it("shares the retained SDK locale with the fallback wizard in each mounted root", async () => {
+    const files = createPluginProject();
+    const shared = [
+      "plugin-sdk/src/index.ts",
+      "plugin-sdk/src/voice-recorder.ts",
+      "plugin-sdk/src/react.ts",
+      "studio-shared/src/plugin-locale-react.ts",
+      "studio-shared/src/plugin-localization.ts",
+    ];
+    files["original-source.json"] = JSON.stringify({
+      "packages/example/entry.tsx": `
+        import { defineReactPlugin } from "@savia/plugin-sdk/react";
+        import { usePluginLocale } from "@savia/studio-shared/plugin-locale-react";
+        import { Wizard } from "@savia/plugin-ui/wizard";
+        function Setup() {
+          return <Wizard steps={[{id:"name", title:"Name"}, {id:"save", title:"Save"}]}
+            activeIndex={0} onStepChange={() => {}} finish={null}>
+            <output>{usePluginLocale()}</output>
+          </Wizard>;
+        }
+        export const {render, renderPanel} = defineReactPlugin(Setup);`,
+      ...Object.fromEntries(
+        shared.map((path) => [
+          `packages/${path}`,
+          readFileSync(resolve("../../packages", path), "utf8"),
+        ]),
+      ),
+    });
+    const { entryJs } = await compilePluginProject(files);
+    const dom = new JSDOM("<main></main><aside></aside>", {
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    });
+    const { render, renderPanel } = new dom.window.Function(
+      entryJs.replace(/export const /g, "const ") +
+        ";return {render, renderPanel};",
+    )();
+    const document = dom.window.document;
+    const en = document.querySelector("main")!;
+    const pt = document.querySelector("aside")!;
+    const closeEn = render(en, { i18n: { locale: "en" } });
+    const closePt = renderPanel(pt, { i18n: { locale: "pt" } });
+    try {
+      await vi.waitFor(() =>
+        expect(document.querySelectorAll("output")).toHaveLength(2),
+      );
+      for (const [root, locale, next, progress] of [
+        [en, "en", "Next", "Step 1 of 2: Name"],
+        [pt, "pt", "Próximo", "Etapa 1 de 2: Name"],
+      ] as const) {
+        expect(root.querySelector("output")?.textContent).toBe(locale);
+        expect(root.querySelector("button")?.textContent?.trim()).toBe(next);
+        expect(
+          root.querySelector('[role="group"]')?.getAttribute("aria-label"),
+        ).toBe(progress);
+      }
+    } finally {
+      closeEn();
+      closePt();
+      dom.window.close();
+    }
+  });
+
+  it("runs the localized wizard on the editor's React root without imports", async () => {
+    const compiled = await compilePluginProject(
+      withEntry(`
+      export function render(element) {
+        const root = createRoot(element);
+        function Setup() {
+          const [step, move] = React.useState(0);
+          return (
+            <SaviaPluginUI.PluginLocaleProvider locale="en">
+              <SaviaPluginUI.Wizard activeIndex={step} onStepChange={move}
+                steps={[{id:"name", title:"Name"}, {id:"confirm", title:"Review"}]}
+                finish={<button>Save project</button>}>
+                {step ? "Confirm project" : "Project name"}
+              </SaviaPluginUI.Wizard>
+            </SaviaPluginUI.PluginLocaleProvider>
+          );
+        }
+        root.render(<Setup />);
+        return () => root.unmount();
+      }
+    `),
+    );
+    const dom = new JSDOM("<div id='root'></div>", {
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    });
+    const run = new dom.window.Function(
+      compiled.entryJs.replace("export function render", "function render") +
+        "; return render;",
+    )();
+    const document = dom.window.document;
+    const element = document.getElementById("root")!;
+    const dispose = run(element);
+    try {
+      await vi.waitFor(() =>
+        expect(element.textContent).toContain("Project name"),
+      );
+      expect(document.head.textContent).toContain(".savia-wizard-nav");
+      const next = element.querySelector("button")!;
+      expect(next.textContent).toBe("Next");
+      next.click();
+      await vi.waitFor(() =>
+        expect(element.textContent).toContain("Save project"),
+      );
+      expect(element.textContent).toContain("Confirm project");
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Step 2 of 2: Review",
+      );
+    } finally {
+      dispose();
+      dom.window.close();
+    }
   });
 
   it("opens and compiles a retained runtime bundle larger than the authoring limit", async () => {
@@ -88,7 +205,9 @@ export function render(element) { element.textContent = "Activities"; }`;
         "es",
       );
       expect(html).toContain(".iw-table-scroll:has(td[data-label])");
-      expect(html).toContain("@container installed-records (34rem <= width < 64rem)");
+      expect(html).toContain(
+        "@container installed-records (34rem <= width < 64rem)",
+      );
       const dom = new JSDOM(html, {
         runScripts: "outside-only",
         pretendToBeVisual: true,
