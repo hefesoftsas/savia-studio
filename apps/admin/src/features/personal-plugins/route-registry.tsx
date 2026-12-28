@@ -1,13 +1,7 @@
 import { useMessages } from "@/i18n/core";
 import { useOfficeAvailability } from "@/features/office-settings/office-availability";
 import { officeAccessMessages } from "@/features/office-suite/office-access-messages";
-import {
-  lazy,
-  Suspense,
-  useState,
-  type ComponentType,
-  type ReactNode,
-} from "react";
+import { Suspense, useState, type ComponentType, type ReactNode } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
 import { Button } from "@/components/ui/button";
@@ -15,6 +9,8 @@ import { Link, Navigate, Route, useLocation } from "react-router-dom";
 import { useCanAccess } from "ra-core";
 import type { AppServices } from "@/app-services";
 import { RouteLoading } from "@/components/admin/route-loading";
+import { preloadablePage } from "@/preloadable-page";
+import { StudioPage } from "@/route-pages";
 import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
 import { WorkspaceOptionLoadError } from "@/features/workspace-options/workspace-option-load-error";
 import { loadWorkspaceModule } from "./module-loader";
@@ -47,16 +43,20 @@ function WorkspaceSlot({
     window.location.hostname,
   );
   const { id } = catalog[screen];
-  const key = JSON.stringify([id, version, slot]);
+  const isRoute = "services" in props;
+  const key = JSON.stringify([id, version, slot, isRoute]);
   const [, retry] = useState(0);
   let Component = slots.get(key);
   if (!Component) {
-    Component = lazy(async () => {
+    const page = preloadablePage(async () => {
       const exported = (await loadWorkspaceModule({ id, version }))[slot];
       if (typeof exported !== "function")
         throw new Error("Missing workspace module export");
       return { default: exported as ComponentType<SlotProps> };
     });
+    // Commit the screen when the verified module resolves. Sidebar slots
+    // keep the menu item's own Suspense fallback and navigation affordance.
+    Component = isRoute ? page.withLoading(RouteLoading) : page;
     slots.set(key, Component);
   }
   return (
@@ -113,11 +113,7 @@ function OfficeSuiteAccess({ children }: { children: React.ReactNode }) {
   return children;
 }
 
-const TaskWorkspace = lazy(() =>
-  import("@/features/studio/studio-page").then(({ StudioPage }) => ({
-    default: StudioPage,
-  })),
-);
+const TaskWorkspace = StudioPage.withLoading(RouteLoading);
 
 function DayNavigation({
   services,
@@ -126,35 +122,42 @@ function DayNavigation({
   services: AppServices;
   children: ReactNode;
 }) {
-  const { canAccess } = useCanAccess({ resource: "studio", action: "list" });
+  const { canAccess, isPending } = useCanAccess({
+    resource: "studio",
+    action: "list",
+  });
   const { search } = useLocation();
   const t = useMessages(studioWorkspaceMessages);
   const params = new URLSearchParams(search);
   const tasks = params.get("view") === "day-tasks";
-  if (!canAccess) return children;
+  if (tasks && isPending) return <RouteLoading />;
   const target = new URLSearchParams({ view: "day-tasks" });
   if (params.has("tenantId")) target.set("tenantId", params.get("tenantId")!);
   return (
     <>
-      <nav
-        className="mx-1 mt-3 flex shrink-0 gap-1 max-md:rounded-xl max-md:bg-muted/60 max-md:p-1 max-md:[&>a]:flex-1 max-md:[&>a[aria-current]]:bg-background max-md:[&>a[aria-current]]:shadow-xs md:mx-0 md:px-4"
-        aria-label={t("Mi día")}
-      >
-        <Button size="sm" variant={!tasks ? "secondary" : "ghost"} asChild>
-          <Link aria-current={!tasks ? "page" : undefined} to="/my-day">
-            {t("Agenda")}
-          </Link>
-        </Button>
-        <Button size="sm" variant={tasks ? "secondary" : "ghost"} asChild>
-          <Link
-            aria-current={tasks ? "page" : undefined}
-            to={"/my-day?" + target}
-          >
-            {t("Tareas")}
-          </Link>
-        </Button>
-      </nav>
-      {tasks ? (
+      {/* Keep the agenda at the same position while permissions resolve.
+          Inserting a sibling before it would remount the board and its forms. */}
+      {canAccess && (
+        <nav
+          className="mx-1 mt-3 flex shrink-0 gap-1 max-md:rounded-xl max-md:bg-muted/60 max-md:p-1 max-md:[&>a]:flex-1 max-md:[&>a[aria-current]]:bg-background max-md:[&>a[aria-current]]:shadow-xs md:mx-0 md:px-4"
+          aria-label={t("Mi día")}
+        >
+          <Button size="sm" variant={!tasks ? "secondary" : "ghost"} asChild>
+            <Link aria-current={!tasks ? "page" : undefined} to="/my-day">
+              {t("Agenda")}
+            </Link>
+          </Button>
+          <Button size="sm" variant={tasks ? "secondary" : "ghost"} asChild>
+            <Link
+              aria-current={tasks ? "page" : undefined}
+              to={"/my-day?" + target}
+            >
+              {t("Tareas")}
+            </Link>
+          </Button>
+        </nav>
+      )}
+      {tasks && canAccess ? (
         <Suspense fallback={<RouteLoading />}>
           <TaskWorkspace services={services} />
         </Suspense>

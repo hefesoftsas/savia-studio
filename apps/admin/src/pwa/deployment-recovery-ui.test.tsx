@@ -54,11 +54,7 @@ it("offers explicit recovery for a failed lazy module and retains retry on faile
   ).toBeEnabled();
 });
 it("announces a replacement worker without reloading or discarding an open app", () => {
-  const worker = Object.assign(new EventTarget(), { controller: {} });
-  Object.defineProperty(navigator, "serviceWorker", {
-    configurable: true,
-    value: worker,
-  });
+  const worker = controlledWorker();
   render(
     <>
       <DeploymentUpdateNotice />
@@ -67,8 +63,7 @@ it("announces a replacement worker without reloading or discarding an open app",
       </form>
     </>,
   );
-  worker.controller = {};
-  act(() => worker.dispatchEvent(new Event("controllerchange")));
+  replaceController(worker);
   expect(
     screen.getByText("Hay una nueva versión disponible."),
   ).toBeInTheDocument();
@@ -126,7 +121,12 @@ it("shows a spinner while the update is being installed", async () => {
   expect(button).toHaveAttribute("aria-busy", "true");
 });
 
-function controlledWorker(controller: object | null = {}) {
+function serviceWorker(state: ServiceWorkerState = "activated") {
+  return Object.assign(new EventTarget(), { state });
+}
+function controlledWorker(
+  controller: ReturnType<typeof serviceWorker> | null = serviceWorker(),
+) {
   const worker = Object.assign(new EventTarget(), { controller });
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
@@ -136,10 +136,79 @@ function controlledWorker(controller: object | null = {}) {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   return worker;
 }
-function replaceController(worker: ReturnType<typeof controlledWorker>) {
-  worker.controller = {};
+function replaceController(
+  worker: ReturnType<typeof controlledWorker>,
+  next = serviceWorker(),
+) {
+  worker.controller = next;
   act(() => worker.dispatchEvent(new Event("controllerchange")));
 }
+function finishActivation(
+  worker: ReturnType<typeof serviceWorker>,
+  state: "activated" | "redundant" = "activated",
+) {
+  worker.state = state;
+  act(() => worker.dispatchEvent(new Event("statechange")));
+}
+it("waits for shell activation before reloading and rechecks open editors", async () => {
+  const worker = controlledWorker();
+  const next = serviceWorker("activating");
+  const reload = vi.fn();
+  const view = (editing: boolean) => (
+    <>
+      <DeploymentUpdateNotice reload={reload} />
+      {editing && <textarea aria-label="Draft" />}
+    </>
+  );
+  const { rerender } = render(view(false));
+  replaceController(worker, next);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(reload).not.toHaveBeenCalled();
+  expect(screen.queryByRole("status")).toBeNull();
+  rerender(view(true));
+  finishActivation(next);
+  expect(screen.getByRole("status")).toBeVisible();
+  expect(reload).not.toHaveBeenCalled();
+  rerender(view(false));
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+});
+it("ignores superseded or redundant activations and releases listeners on unmount", () => {
+  const worker = controlledWorker();
+  const reload = vi.fn();
+  const { unmount } = render(<DeploymentUpdateNotice reload={reload} />);
+  const first = serviceWorker("activating");
+  const second = serviceWorker("activating");
+  const last = serviceWorker("activating");
+  const remove = vi.spyOn(first, "removeEventListener");
+  const cleanupLast = vi.spyOn(last, "removeEventListener");
+  replaceController(worker, first);
+  replaceController(worker, second);
+  expect(remove).toHaveBeenCalledWith("statechange", expect.any(Function));
+  finishActivation(first);
+  finishActivation(second, "redundant");
+  expect(screen.queryByRole("status")).toBeNull();
+  replaceController(worker, last);
+  unmount();
+  expect(cleanupLast).toHaveBeenCalledWith("statechange", expect.any(Function));
+  finishActivation(last);
+  expect(reload).not.toHaveBeenCalled();
+});
+it("does not apply an older pending update while a newer shell activates", () => {
+  const worker = controlledWorker();
+  const reload = vi.fn();
+  const next = serviceWorker("activating");
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  render(<DeploymentUpdateNotice reload={reload} />);
+  replaceController(worker);
+  expect(screen.getByRole("status")).toBeInTheDocument();
+  replaceController(worker, next);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  expect(reload).not.toHaveBeenCalled();
+  expect(screen.queryByRole("status")).toBeNull();
+  finishActivation(next);
+  expect(reload).toHaveBeenCalledOnce();
+});
 it("automatically reloads a clean view once after a replacement takes control", () => {
   const worker = controlledWorker();
   const reload = vi.fn();
@@ -269,7 +338,7 @@ it("observes a replacement even when activation happens during registration", ()
   const worker = controlledWorker();
   const reload = vi.fn();
   vi.mocked(registerPwaServiceWorker).mockImplementationOnce(() => {
-    worker.controller = {};
+    worker.controller = serviceWorker();
     worker.dispatchEvent(new Event("controllerchange"));
     return undefined;
   });

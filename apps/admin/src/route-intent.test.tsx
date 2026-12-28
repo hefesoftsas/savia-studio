@@ -1,6 +1,8 @@
-import { Suspense } from "react";
+import { lazy, Suspense } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { TenantListPage } from "./features/tenants";
+import { UserListPage } from "./features/users";
 import * as routeModules from "./route-modules";
 import { preloadablePage } from "./preloadable-page";
 import {
@@ -67,7 +69,26 @@ function Shell({ disabled = false }: { disabled?: boolean }) {
   );
 }
 
+it("skips agenda prefetch on a direct task link regardless of parameter order", () => {
+  const opens = (hash: string) =>
+    routeModules.opensMyDayAgenda({ pathname: "/", hash });
+  expect(opens("#/my-day?view=day-tasks")).toBe(false);
+  expect(opens("#/my-day?tenantId=42&view=day-tasks")).toBe(false);
+  expect(opens("#/my-day?view=calendar&tenantId=42")).toBe(true);
+  expect(opens("#/my-day?tenantId=42")).toBe(true);
+  expect(opens("#/my-day")).toBe(true);
+  expect(opens("#/")).toBe(true);
+  expect(routeLoader("/my-day?tenantId=42&view=day-tasks")).toBe(
+    StudioPage.preload,
+  );
+  expect(routeLoader("/my-day?view=calendar")).toBe(routeLoader("/my-day"));
+  expect(routeLoader("/users?view=day-tasks")).toBe(UserListPage.preload);
+});
+
 it("resolves page details but leaves unrelated routes and docs alone", () => {
+  expect(routeLoader("/users")).toBe(UserListPage.preload);
+  expect(routeLoader("/tenants")).toBe(TenantListPage.preload);
+  expect(routeLoader("/users/principal-one")).toBeUndefined();
   expect(routeLoader("/pages/42")).toBe(PagesPage.preload);
   expect(routeLoader("/savia-request/docs")).toBeUndefined();
   expect(routeLoader("/unknown")).toBeUndefined();
@@ -178,6 +199,37 @@ it("keeps a local placeholder during a shared panel import and commits the lates
   expect(importer).toHaveBeenCalledOnce();
 });
 
+it("keeps the current record's cancel action available while the detail code loads", async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const mounted = vi.fn();
+  const Page = preloadablePage(async () => {
+    await pending;
+    return {
+      default: ({ title }: { title: string; onClose: () => void }) => {
+        mounted(title);
+        return <h1>{title}</h1>;
+      },
+    };
+  });
+  const Detail = Page.withPlaceholder(({ title, onClose }) => (
+    <button onClick={onClose}>Cancel {title}</button>
+  ));
+  const stale = vi.fn();
+  const active = vi.fn();
+  const view = render(<Detail title="First" onClose={stale} />);
+  view.rerender(<Detail title="Second" onClose={active} />);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel Second" }));
+  expect(active).toHaveBeenCalledOnce();
+  expect(stale).not.toHaveBeenCalled();
+  view.unmount();
+  finish();
+  await Page.preload();
+  expect(mounted).not.toHaveBeenCalled();
+});
+
 it("does not mount a panel after leaving and retries a failed preload on the next visit", async () => {
   let reject!: (error: Error) => void;
   const first = new Promise<never>((_, fail) => {
@@ -196,4 +248,71 @@ it("does not mount a panel after leaving and retries a failed preload on the nex
   render(<Panel />);
   await screen.findByText("Ready");
   expect(importer).toHaveBeenCalledTimes(2);
+});
+
+it("retains the route fallback for a suspended child and forwards only current page props", async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const pageProps = vi.fn();
+  const Child = lazy(async () => {
+    await pending;
+    return { default: ({ id }: { id: string }) => <h1>{id}</h1> };
+  });
+  const page = preloadablePage(async () => ({
+    default: (props: { id: string }) => {
+      pageProps(props);
+      return <Child {...props} />;
+    },
+  }));
+  const view = render(
+    <page.Route
+      pageProps={{ id: "first" }}
+      fallback={<div role="status">Opening</div>}
+    />,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("Opening");
+  await vi.waitFor(() =>
+    expect(pageProps).toHaveBeenCalledWith({ id: "first" }),
+  );
+  view.rerender(
+    <page.Route
+      pageProps={{ id: "next" }}
+      fallback={<div role="status">Loading next</div>}
+    />,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("Loading next");
+  finish();
+  expect(await screen.findByRole("heading")).toHaveTextContent("next");
+  expect(pageProps).toHaveBeenLastCalledWith({ id: "next" });
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("never mounts an abandoned route or its data consumer when the import finishes", async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const read = vi.fn();
+  const page = preloadablePage(async () => {
+    await pending;
+    return {
+      default: ({ id }: { id: string }) => {
+        read(id);
+        return <h1>{id}</h1>;
+      },
+    };
+  });
+  const view = render(
+    <page.Route pageProps={{ id: "old" }} fallback="Pending" />,
+  );
+  const request = page.preload();
+  view.unmount();
+  finish();
+  await request;
+  expect(read).not.toHaveBeenCalled();
+  render(<page.Route pageProps={{ id: "new" }} fallback="Pending" />);
+  expect(screen.getByRole("heading")).toHaveTextContent("new");
+  expect(read).toHaveBeenCalledExactlyOnceWith("new");
 });

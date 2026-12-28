@@ -108,6 +108,7 @@ export function DeploymentUpdateNotice({
     if (!("serviceWorker" in navigator)) return;
     const workers = navigator.serviceWorker;
     let controller = workers.controller;
+    let activating: ServiceWorker | undefined;
     let pending = false;
     let reloading = false;
     let releaseConnectivity: (() => void) | undefined;
@@ -128,10 +129,18 @@ export function DeploymentUpdateNotice({
       trackedEdits.add(element);
       edited.add(new WeakRef(element));
     };
+    const clearPending = () => {
+      pending = false;
+      releaseConnectivity?.();
+      releaseConnectivity = undefined;
+      observer.disconnect();
+    };
     const apply = () => {
       if (
         !pending ||
         reloading ||
+        controller !== workers.controller ||
+        controller?.state !== "activated" ||
         document.visibilityState !== "visible" ||
         !getOnlineStatus()
       )
@@ -180,9 +189,7 @@ export function DeploymentUpdateNotice({
       const guard = new Event("beforeunload", { cancelable: true });
       if (!window.dispatchEvent(guard)) return;
       reloading = true;
-      releaseConnectivity?.();
-      releaseConnectivity = undefined;
-      observer.disconnect();
+      clearPending();
       // This worker has already installed its shell. No second update request,
       // unregister, cache clearing, or recovery round trip is necessary.
       reload();
@@ -195,12 +202,13 @@ export function DeploymentUpdateNotice({
       if (records.some((record) => record.type === "childList")) syncSlot();
       apply();
     });
-    const changed = () => {
-      const next = workers.controller;
-      if (!next || next === controller) return;
-      const replacement = !!controller;
-      controller = next;
-      if (!replacement || reloading) return;
+    const activated = () => {
+      activating = undefined;
+      if (
+        controller !== workers.controller ||
+        controller?.state !== "activated"
+      )
+        return;
       pending = true;
       releaseConnectivity ??= subscribeOnlineStatus(apply);
       syncSlot();
@@ -222,6 +230,25 @@ export function DeploymentUpdateNotice({
       });
       apply();
     };
+    const changed = () => {
+      const next = workers.controller;
+      if (next === controller || reloading) return;
+      const replacement = !!controller;
+      controller = next;
+      activating?.removeEventListener("statechange", activated);
+      activating = undefined;
+      if (pending) {
+        clearPending();
+        setAvailable(false);
+      }
+      if (!replacement || !next) return;
+      // controllerchange can fire during activation. Reloading at that point
+      // can leave WebKit's new document with a permanently activating worker.
+      if (next.state === "activating") {
+        activating = next;
+        next.addEventListener("statechange", activated, { once: true });
+      } else activated();
+    };
     workers.addEventListener("controllerchange", changed);
     document.addEventListener("input", rememberEdit, true);
     document.addEventListener("change", rememberEdit, true);
@@ -230,8 +257,8 @@ export function DeploymentUpdateNotice({
     const stopCheckingUpdates = registerPwaServiceWorker();
     return () => {
       stopCheckingUpdates?.();
-      releaseConnectivity?.();
-      observer.disconnect();
+      activating?.removeEventListener("statechange", activated);
+      clearPending();
       workers.removeEventListener("controllerchange", changed);
       document.removeEventListener("input", rememberEdit, true);
       document.removeEventListener("change", rememberEdit, true);

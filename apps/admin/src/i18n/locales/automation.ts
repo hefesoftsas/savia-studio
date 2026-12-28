@@ -1397,7 +1397,6 @@ export const automationMessages = {
     "Data / result",
     "Dados / resultado",
   ],
-  Importar: ["Importar", "Import", "Importar"],
   "filas válidas": ["filas válidas", "valid rows", "linhas válidas"],
   "Automatización guardada": [
     "Automatización guardada",
@@ -1546,11 +1545,6 @@ export const automationMessages = {
     "Coordina seguimientos, mueve datos y observa cómo avanza tu negocio.",
     "Coordinate follow-ups, move data, and see how your business progresses.",
     "Coordene acompanhamentos, movimente dados e veja como seu negócio avança.",
-  ],
-  "Importar y exportar": [
-    "Importar y exportar",
-    "Import and export",
-    "Importar e exportar",
   ],
   "Flujos de trabajo": ["Flujos de trabajo", "Workflows", "Fluxos de trabalho"],
   "Estilo del botón": ["Estilo del botón", "Button style", "Estilo do botão"],

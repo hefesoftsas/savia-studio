@@ -2355,8 +2355,13 @@ function ComposerSection({
   );
 }
 
+export type PanelDraft = {
+  value?: { tenantId: number | null; text: string };
+};
+
 export function AssistantConversation({
   threadId,
+  panelDraft,
   initialMessages,
   onSaveThread,
   onOpenHistory,
@@ -2366,6 +2371,7 @@ export function AssistantConversation({
   disabled = false,
 }: {
   threadId: string;
+  panelDraft?: PanelDraft;
   initialMessages: StoredUIMessage[];
   onSaveThread: (
     threadId: string,
@@ -2499,6 +2505,31 @@ export function AssistantConversation({
     },
   });
 
+  // The sheet unmounts its content after closing. Keep only unsent plain
+  // text in the parent panel and wait for the existing tenant verification
+  // before restoring it. Never replace input typed while that read was pending.
+  const [draftTenant, setDraftTenant] = useState<number | null>();
+  useLayoutEffect(() => {
+    if (!panelDraft || draftTenant === undefined) return;
+    const composer = runtime.thread.composer;
+    const saved = panelDraft.value;
+    panelDraft.value = undefined;
+    const current = composer.getState();
+    if (
+      saved?.tenantId === draftTenant &&
+      !current.text &&
+      !current.attachments.length
+    )
+      composer.setText(saved.text);
+    return () => {
+      const { text, attachments } = composer.getState();
+      panelDraft.value =
+        text && !attachments.length
+          ? { tenantId: draftTenant, text }
+          : undefined;
+    };
+  }, [runtime, panelDraft, draftTenant]);
+
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <RuntimeStatusSync onStatusChange={onRunningChange} />
@@ -2513,7 +2544,10 @@ export function AssistantConversation({
             </p>
           </div>
         ) : (
-          <ActiveTenantSelector client={assistantConfiguration} />
+          <ActiveTenantSelector
+            client={assistantConfiguration}
+            onScope={panelDraft ? setDraftTenant : undefined}
+          />
         )}
         {activeScreenContext?.summary && !recordingContext && (
           <div

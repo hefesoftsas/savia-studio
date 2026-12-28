@@ -114,6 +114,11 @@ export const recordsMessages = {
     "Fields restored. A new revision was saved.",
     "Campos restaurados. Uma nova edição foi salva.",
   ],
+  "Conéctate para consultar los archivos adjuntos.": [
+    "Conéctate para consultar los archivos adjuntos.",
+    "Connect to view attachments.",
+    "Conecte-se para consultar os anexos.",
+  ],
   "Cargando archivos…": [
     "Cargando archivos…",
     "Loading files…",

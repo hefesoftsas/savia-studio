@@ -423,6 +423,32 @@ describe("AppSidebar navigation preferences", () => {
     }
   }, 30000);
 
+  it("opens the default sidebar without remote preferences and recovers its links on reconnect", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const services = createServices();
+    render(<App services={services} />);
+    expect(
+      await screen.findByRole("link", { name: "Mi día" }, { timeout: 10000 }),
+    ).toBeVisible();
+    expect(
+      services.userPreferences.getSidebarNavigation,
+    ).not.toHaveBeenCalled();
+    expect(services.apiClient.get).not.toHaveBeenCalledWith(
+      "/v1/tenant-workspaces",
+    );
+    expect(screen.queryByText(/No pudimos cargar/)).toBeNull();
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    expect(
+      await screen.findByRole(
+        "link",
+        { name: /^Contactos/ },
+        { timeout: 10000 },
+      ),
+    ).toBeVisible();
+    expect(services.userPreferences.getSidebarNavigation).toHaveBeenCalled();
+  });
+
   it("connects keyboard drag handles only while organizing the sidebar", async () => {
     const user = userEvent.setup();
     const services = createServices();

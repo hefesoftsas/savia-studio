@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { CircleHelp, X, ArrowRight, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMessages, useAppLocale } from "@/i18n/core";
-import { screenSteps, type Step } from "./screen-guide";
+import type { Step } from "./screen-guide";
 
 const messages = {
   empty: [
@@ -41,11 +41,15 @@ export function ScreenGuide({
   return (
     <GuidedTour
       compact
-      resolve={(button) => {
+      resolve={async (button) => {
         const root = button
           .closest("main")
           ?.querySelector<HTMLElement>("[data-tour-content]");
-        return root ? screenSteps(root, pathname, search, locale) : [];
+        if (!root) return [];
+        const { screenSteps } = await import("./screen-guide");
+        return button.isConnected && root.isConnected
+          ? screenSteps(root, pathname, search, locale)
+          : [];
       }}
     />
   );

@@ -1,3 +1,5 @@
+import { RequestTimeoutError } from "../api/request-timeout";
+
 type ErrorLike = {
   code?: unknown;
   status?: unknown;
@@ -20,6 +22,13 @@ function asErrorLike(error: unknown): ErrorLike {
  */
 export function isOfflineError(error: unknown): boolean {
   const { code, status, message, name } = asErrorLike(error);
+  // An HTTP denial remains authoritative regardless of its message or code.
+  if (typeof status === "number" && status >= 400 && status < 500) return false;
+  if (
+    error instanceof RequestTimeoutError ||
+    (status === 0 && code === "REQUEST_TIMEOUT")
+  )
+    return true;
   if (code === "AUTHENTICATION_UNAVAILABLE") return true;
   if (typeof status === "number" && status >= 500) return true;
   const haystack = `${typeof name === "string" ? name : ""} ${

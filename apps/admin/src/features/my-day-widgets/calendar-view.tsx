@@ -19,7 +19,7 @@ import GoogleMeet from "@thesvg/react/google-meet";
 import MicrosoftTeams from "@thesvg/react/microsoft-teams";
 import Zoom from "@thesvg/react/zoom";
 import Jitsi from "@thesvg/react/jitsi";
-import { IconButtonWithTooltip } from "@/components/admin/icon-button-with-tooltip";
+import { LabeledIconButton } from "@/components/ui/labeled-icon-button";
 import {
   Tooltip,
   TooltipTrigger,
@@ -609,13 +609,13 @@ export function CalendarView({
           ))}
         </div>
         {showRefresh && (
-          <IconButtonWithTooltip
+          <LabeledIconButton
             label={t("Refresh agenda")}
             className="size-11"
             onClick={() => void agenda.refresh()}
           >
             <RefreshCw aria-hidden="true" className="size-4" />
-          </IconButtonWithTooltip>
+          </LabeledIconButton>
         )}
         <Button
           type="button"
@@ -644,7 +644,7 @@ export function CalendarView({
           {timeZone.replaceAll("_", " ")}
         </p>
         <div className="col-start-2 row-start-2 flex items-center gap-0.5 @max-[16rem]/calendar:col-span-2 @max-[16rem]/calendar:row-start-3 @max-[16rem]/calendar:justify-between @min-[28rem]/calendar:row-span-2 @min-[28rem]/calendar:row-start-1">
-          <IconButtonWithTooltip
+          <LabeledIconButton
             label={t("Previous period")}
             className="size-11"
             onClick={() =>
@@ -652,7 +652,7 @@ export function CalendarView({
             }
           >
             <ChevronLeft aria-hidden="true" className="size-4" />
-          </IconButtonWithTooltip>
+          </LabeledIconButton>
           <Button
             type="button"
             variant="ghost"
@@ -661,7 +661,7 @@ export function CalendarView({
           >
             {t("Today")}
           </Button>
-          <IconButtonWithTooltip
+          <LabeledIconButton
             label={t("Next period")}
             className="size-11"
             onClick={() =>
@@ -669,7 +669,7 @@ export function CalendarView({
             }
           >
             <ChevronRight aria-hidden="true" className="size-4" />
-          </IconButtonWithTooltip>
+          </LabeledIconButton>
         </div>
       </div>
       {Object.entries(sources.errors).map(([id, error]) => (

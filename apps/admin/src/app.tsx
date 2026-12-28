@@ -31,14 +31,7 @@ import {
   TenantBrandingProvider,
   useTenantBranding,
 } from "@/features/tenant-branding/tenant-branding-provider";
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Building2 } from "lucide-react";
 import {
   type CoreLayoutProps,
@@ -64,7 +57,7 @@ import { matchPath, Navigate, Route, useLocation } from "react-router-dom";
 import { getDefaultAppServices, type AppServices } from "@/app-services";
 import { MeetingHost } from "@/features/companion/meeting-host";
 import { canPreloadRoutes, preloadRouteModules } from "@/route-preload";
-import { loadMyDayPage, opensMyDay } from "@/route-modules";
+import { loadMyDayPage, opensMyDayAgenda } from "@/route-modules";
 import { tenants } from "@/features/tenants";
 import { users } from "@/features/users";
 import { preloadablePage } from "./preloadable-page";
@@ -116,7 +109,7 @@ function usePendingPageModule(preload?: () => Promise<unknown>) {
 // The availability check may finish before the last route script. Render
 // as soon as both are ready without waiting for a Suspense retry.
 const adminStore = memoryStore({ locale: resolveInitialAppLocale() });
-const SharedRequestConnector = lazy(async () => ({
+const SharedRequestConnector = preloadablePage(async () => ({
   default: (await import("@/features/savia-request/integration-connectors"))
     .SharedRequestConnector,
 }));
@@ -140,7 +133,8 @@ function SaviaRequestRoute({
     }
   }, [canAccess, docs, readsPaused]);
   return (
-    <Suspense
+    <SaviaRequestPage.Route
+      pageProps={{ docs, services }}
       fallback={
         <RouteLoading
           label={translate("savia.routes.loadingSaviaRequest", {
@@ -148,9 +142,7 @@ function SaviaRequestRoute({
           })}
         />
       }
-    >
-      <SaviaRequestPage docs={docs} services={services} />
-    </Suspense>
+    />
   );
 }
 
@@ -169,24 +161,27 @@ function StudioRoute({ services }: { services: AppServices }) {
     }
   }, [canAccess, readsPaused, services.localData, search]);
   return (
-    <Suspense fallback={<RouteLoading variant="screens" />}>
-      <StudioPage services={services} />
-    </Suspense>
+    <StudioPage.Route
+      pageProps={{ services }}
+      fallback={<RouteLoading variant="screens" />}
+    />
   );
 }
 
 function PluginStudioRoute({ services }: { services: AppServices }) {
   return (
-    <Suspense fallback={<RouteLoading variant="screens" />}>
-      <PluginStudioPage services={services} />
-    </Suspense>
+    <PluginStudioPage.Route
+      pageProps={{ services }}
+      fallback={<RouteLoading variant="screens" />}
+    />
   );
 }
 
 function PersonalIntegrationsRoute({ services }: { services: AppServices }) {
   const translate = useTranslate();
   return (
-    <Suspense
+    <PersonalIntegrationsPage.Route
+      pageProps={{ services }}
       fallback={
         <RouteLoading
           variant="cards"
@@ -195,16 +190,15 @@ function PersonalIntegrationsRoute({ services }: { services: AppServices }) {
           })}
         />
       }
-    >
-      <PersonalIntegrationsPage services={services} />
-    </Suspense>
+    />
   );
 }
 
 function ServiceCredentialsRoute({ services }: { services: AppServices }) {
   const translate = useTranslate();
   return (
-    <Suspense
+    <ServiceCredentialsPage.Route
+      pageProps={{ services }}
       fallback={
         <RouteLoading
           variant="cards"
@@ -213,9 +207,7 @@ function ServiceCredentialsRoute({ services }: { services: AppServices }) {
           })}
         />
       }
-    >
-      <ServiceCredentialsPage services={services} />
-    </Suspense>
+    />
   );
 }
 
@@ -228,7 +220,8 @@ function AccountRoute({
 }) {
   const translate = useTranslate();
   return (
-    <Suspense
+    <AccountPage.Route
+      pageProps={{ apiUrl, api: services.apiClient }}
       fallback={
         <RouteLoading
           label={translate("savia.routes.loadingAccount", {
@@ -236,19 +229,17 @@ function AccountRoute({
           })}
         />
       }
-    >
-      <AccountPage apiUrl={apiUrl} api={services.apiClient} />
-    </Suspense>
+    />
   );
 }
 
 function WorkspaceRolesRoute({ services }: { services: AppServices }) {
   const workspace = useWorkspaceRoute();
   return (
-    <RolePages
+    <RolePages.Route
       key={workspace?.requestedTenantId}
-      services={services}
-      workspace={workspace}
+      pageProps={{ services, workspace }}
+      fallback={<RouteLoading />}
     />
   );
 }
@@ -259,15 +250,10 @@ function TenantBrandingRoute({ services }: { services: AppServices }) {
   const { search } = useLocation();
   const openMcp = new URLSearchParams(search).get("tab") === "mcp";
   return (
-    <Suspense
+    <TenantBrandingPage.Route
+      pageProps={{ services, openMcp, workspace }}
       fallback={<RouteLoading label={t("Cargando identidad del tenant…")} />}
-    >
-      <TenantBrandingPage
-        services={services}
-        openMcp={openMcp}
-        workspace={workspace}
-      />
-    </Suspense>
+    />
   );
 }
 
@@ -450,7 +436,7 @@ function AppContent({
   useEffect(() => {
     if (
       handlingCallback ||
-      !opensMyDay(window.location) ||
+      !opensMyDayAgenda(window.location) ||
       getSessionReadsPaused() ||
       navigator.onLine === false
     )
@@ -461,7 +447,7 @@ function AppContent({
       active &&
       getSessionGeneration() === generation &&
       !getSessionReadsPaused() &&
-      opensMyDay(window.location);
+      opensMyDayAgenda(window.location);
     void (async () => {
       const token = await appServices.authSession?.getAccessToken?.();
       if (!token || !isCurrentOpening()) return;
@@ -526,11 +512,7 @@ function AppContent({
           />
           <Route
             path="/roles"
-            element={
-              <Suspense fallback={<RouteLoading />}>
-                <WorkspaceRolesRoute services={appServices} />
-              </Suspense>
-            }
+            element={<WorkspaceRolesRoute services={appServices} />}
           />
           <Route path="/" element={<Navigate to="/my-day" replace />} />
           <Route
@@ -566,9 +548,10 @@ function AppContent({
           <Route
             path="/savia-request/shared"
             element={
-              <Suspense fallback={<RouteLoading />}>
-                <SharedRequestConnector client={appServices.apiClient} />
-              </Suspense>
+              <SharedRequestConnector.Route
+                pageProps={{ client: appServices.apiClient }}
+                fallback={<RouteLoading />}
+              />
             }
           />
           <Route
@@ -590,9 +573,10 @@ function AppContent({
           <Route
             path="/notifications"
             element={
-              <Suspense fallback={<RouteLoading />}>
-                <NotificationInboxPage />
-              </Suspense>
+              <NotificationInboxPage.Route
+                pageProps={{}}
+                fallback={<RouteLoading />}
+              />
             }
           />
           <Route

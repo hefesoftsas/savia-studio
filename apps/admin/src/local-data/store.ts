@@ -31,6 +31,15 @@ import type {
 
 const PULL_WRITE_SIZE = 50;
 
+function indexFields(metadata?: CollectionManifest) {
+  const fields = metadata?.object?.config?.fields ?? {};
+  const names = Object.keys(fields);
+  const relations = names.filter(
+    (name) => typeof fields[name]?.config?.relation === "string",
+  );
+  return { names, relations };
+}
+
 export class LocalDeleteConflict extends Error {}
 
 type BundleReceiptObserver = {
@@ -77,6 +86,9 @@ export class LocalStore {
     for (const listener of this.listeners) listener();
   }
   private listeners = new Set<() => void>();
+  get hasSyncError() {
+    return Boolean(this.syncError);
+  }
   setSyncError(message?: string) {
     if (this.syncError === message) return;
     this.syncError = message;
@@ -85,24 +97,29 @@ export class LocalStore {
   constructor(readonly scope: string) {
     this.db = new LocalDatabase(scope);
   }
-  async row(collection: string, document: StudioRecord) {
-    const metadata = await this.db.collections.get(collection);
-    return this.indexRow(
-      collection,
-      document,
-      Object.keys(metadata?.object?.config?.fields ?? {}),
-    );
+  async row(
+    collection: string,
+    document: StudioRecord,
+    manifest?: CollectionManifest,
+  ) {
+    const metadata = manifest ?? (await this.db.collections.get(collection));
+    return this.indexRow(collection, document, indexFields(metadata));
   }
   private indexRow(
     collection: string,
     document: StudioRecord,
-    fields: string[],
+    fields: ReturnType<typeof indexFields>,
   ) {
     return {
       collection,
       id: document.id,
       document,
-      sortKeys: createRecordSortKeys(collection, document, fields),
+      sortKeys: createRecordSortKeys(
+        collection,
+        document,
+        fields.names,
+        fields.relations,
+      ),
     };
   }
   /** Must be called within the same read-write transaction as the record change. */
@@ -268,17 +285,49 @@ export class LocalStore {
         };
         const document = overlay(current, mutation);
         await this.db.records.put(
-          this.indexRow(
-            collection,
-            document,
-            Object.keys(metadata.object?.config?.fields ?? {}),
-          ),
+          this.indexRow(collection, document, indexFields(metadata)),
         );
         await this.db.outbox.add(mutation);
         await this.touch(collection);
         return { data: document, mutationId: mutation.mutationId };
       },
     );
+  }
+  /** Check previously remote collections too, in case an older tab wrote
+   * after a downgrade. Only issue deletes for indexes that still have rows. */
+  private async hideInactiveCollections(names: string[]) {
+    const { records, linkSnapshots, syncState, outbox } = this.db;
+    const [withRows, withLinks, states, drafts] = await Promise.all([
+      records.where("collection").anyOf(names).uniqueKeys(),
+      linkSnapshots.where("collection").anyOf(names).uniqueKeys(),
+      syncState.where("collection").anyOf(names).primaryKeys(),
+      outbox.where("collection").anyOf(names).toArray(),
+    ]);
+    const error =
+      "Collection access revoked or moved to remote; local edits retained";
+    for (const mutation of drafts) {
+      // A bundle already carries every projected document. The bundle pass
+      // checks all member permissions and records a single consistent error.
+      if (mutation.bundle || mutation.quarantined) continue;
+      const localSnapshot = withRows.includes(mutation.collection)
+        ? await this.get(mutation.collection, mutation.id)
+        : undefined;
+      if (
+        localSnapshot ||
+        mutation.state !== "error" ||
+        mutation.error !== error
+      )
+        await outbox.update(mutation.mutationId, {
+          ...(localSnapshot ? { localSnapshot } : {}),
+          state: "error",
+          error,
+        });
+    }
+    for (const name of withRows)
+      await records.where("collection").equals(name).delete();
+    for (const name of withLinks)
+      await linkSnapshots.where("collection").equals(name).delete();
+    if (states.length) await syncState.bulkDelete(states);
   }
   async refreshManifest(collections: CollectionManifest[]) {
     await this.db.transaction(
@@ -302,30 +351,10 @@ export class LocalStore {
             .map((c) => c.name),
         );
         const incoming = new Map(collections.map((c) => [c.name, c]));
-        for (const old of priorCollections.values())
-          if (!names.has(old.name)) {
-            for (const mutation of await this.db.outbox
-              .where("collection")
-              .equals(old.name)
-              .toArray()) {
-              const localSnapshot = await this.get(old.name, mutation.id);
-              if (localSnapshot)
-                await this.db.outbox.update(mutation.mutationId, {
-                  localSnapshot,
-                });
-            }
-            await this.db.records.where("collection").equals(old.name).delete();
-            await this.db.linkSnapshots
-              .where("collection")
-              .equals(old.name)
-              .delete();
-            await this.db.outbox.where("collection").equals(old.name).modify({
-              state: "error",
-              error:
-                "Collection access revoked or moved to remote; local edits retained",
-            });
-            await this.db.syncState.delete(old.name);
-          }
+        const inactive = [...priorCollections.keys()].filter(
+          (name) => !names.has(name),
+        );
+        if (inactive.length) await this.hideInactiveCollections(inactive);
         // Keep the authorization and draft checks in this transaction even
         // when an unchanged server manifest needs no IndexedDB writes.
         const removed = [...priorCollections.keys()].filter(
@@ -349,6 +378,7 @@ export class LocalStore {
                 Object.keys(prior.object?.config?.fields ?? {}).sort(),
               ) !== JSON.stringify([...fields].sort()))
           ) {
+            const { relations } = indexFields(collection);
             const reindexed = await this.db.records
               .where("collection")
               .equals(collection.name)
@@ -357,55 +387,229 @@ export class LocalStore {
                   collection.name,
                   row.document,
                   fields,
+                  relations,
                 );
               });
             if (reindexed) changed.add(collection.name);
           }
         }
-        for (const mutation of await this.db.outbox.toArray()) {
-          if (mutation.bundle && !mutation.quarantined) {
-            for (const member of mutation.bundle.members) {
-              if (names.has(member.collection)) {
-                await this.db.records.put(
-                  await this.row(member.collection, member.document),
-                );
-                changed.add(member.collection);
-              }
-            }
-            if (names.has(mutation.collection))
-              await this.db.linkSnapshots.put({
-                collection: mutation.collection,
-                id: mutation.id,
-                groups: mutation.bundle.groups,
-              });
-            if (
-              mutation.bundle.members.some(
-                (member) =>
-                  incoming.get(member.collection)?.capability !== "read-write",
-              )
-            )
-              await this.db.outbox.update(mutation.mutationId, {
-                state: "error",
-                error: "Bundle collection access revoked; local edits retained",
-              });
-          }
-          if (
-            !mutation.quarantined &&
-            mutation.localSnapshot &&
-            names.has(mutation.collection)
-          ) {
-            await this.db.records.put(
-              await this.row(mutation.collection, mutation.localSnapshot),
-            );
-            changed.add(mutation.collection);
-            await this.db.outbox.update(mutation.mutationId, {
-              localSnapshot: undefined,
-            });
-          }
-        }
+        if (await this.db.outbox.count())
+          await this.restoreManifestDrafts(
+            priorCollections,
+            incoming,
+            names,
+            changed,
+          );
         for (const collection of changed) await this.touch(collection);
       },
     );
+  }
+  /** Shares the manifest transaction, including availability and policy checks. */
+  private async restoreManifestDrafts(
+    priorCollections: Map<string, CollectionManifest>,
+    incoming: Map<string, CollectionManifest>,
+    names: Set<string>,
+    changed: Set<string>,
+  ) {
+    // Ordinary snapshots are created only when a collection loses local
+    // access, or when authorization clears the entire catalog. Both changes
+    // and the matching restoration are atomic with the catalog update.
+    const restored = [...names].filter((name) => {
+      const prior = priorCollections.get(name);
+      return !prior || prior.capability === "remote";
+    });
+    const bundles = await this.db.outbox
+      .where("action")
+      .equals("bundle")
+      .toArray();
+    for (const mutation of bundles) {
+      if (!mutation.bundle || mutation.quarantined) continue;
+      const { members, groups } = mutation.bundle;
+      const visible = members.filter((member) => names.has(member.collection));
+      // An older client may have lost a projection. Repair it, but do
+      // not rewrite unchanged drafts or invalidate their cached queries.
+      for (let start = 0; start < visible.length; start += PULL_WRITE_SIZE) {
+        const batch = visible.slice(start, start + PULL_WRITE_SIZE);
+        const rows = await this.db.records.bulkGet(
+          batch.map((m) => [m.collection, m.id]),
+        );
+        const missing = batch.filter(
+          (m, i) =>
+            JSON.stringify(rows[i]?.document) !== JSON.stringify(m.document),
+        );
+        if (missing.length) {
+          await this.db.records.bulkPut(
+            missing.map((m) =>
+              this.indexRow(
+                m.collection,
+                m.document,
+                indexFields(incoming.get(m.collection)),
+              ),
+            ),
+          );
+          for (const member of missing) changed.add(member.collection);
+        }
+      }
+      if (names.has(mutation.collection)) {
+        const key: [string, string] = [mutation.collection, mutation.id];
+        const links = await this.db.linkSnapshots.get(key);
+        if (JSON.stringify(links?.groups) !== JSON.stringify(groups))
+          await this.db.linkSnapshots.put({
+            collection: mutation.collection,
+            id: mutation.id,
+            groups,
+          });
+      }
+      const error = "Bundle collection access revoked; local edits retained";
+      if (
+        (mutation.state !== "error" || mutation.error !== error) &&
+        members.some(
+          (member) =>
+            incoming.get(member.collection)?.capability !== "read-write",
+        )
+      )
+        await this.db.outbox.update(mutation.mutationId, {
+          state: "error",
+          error,
+        });
+    }
+    if (restored.length) {
+      const drafts = await this.db.outbox
+        .where("collection")
+        .anyOf(restored)
+        .toArray();
+      for (const mutation of drafts) {
+        if (mutation.quarantined || !mutation.localSnapshot) continue;
+        await this.db.records.put(
+          this.indexRow(
+            mutation.collection,
+            mutation.localSnapshot,
+            indexFields(incoming.get(mutation.collection)),
+          ),
+        );
+        changed.add(mutation.collection);
+        await this.db.outbox.update(mutation.mutationId, {
+          localSnapshot: undefined,
+        });
+      }
+    }
+  }
+  /** Run inside the pull transaction. A bundle can be owned by a different
+   * collection, so the parent index alone cannot protect its children. */
+  private async protectLocalEdits(
+    collection: string,
+    documents: StudioRecord[],
+    removed: Set<string>,
+  ) {
+    const { outbox, records, conflicts, linkSnapshots } = this.db;
+    const [direct, bundles] = await Promise.all([
+      outbox.where("collection").equals(collection).toArray(),
+      outbox.where("action").equals("bundle").toArray(),
+    ]);
+    const pending = [
+      ...direct,
+      ...bundles.filter((m) => m.collection !== collection),
+    ].filter((m) => !m.quarantined);
+    const idsFor = (entries: Mutation[]) => {
+      const ids = new Set<string>();
+      for (const entry of entries) {
+        if (entry.collection === collection) ids.add(entry.id);
+        for (const member of entry.bundle?.members ?? [])
+          if (member.collection === collection) ids.add(member.id);
+      }
+      return ids;
+    };
+    const protectedIds = idsFor(pending);
+    if (!protectedIds.size) return protectedIds;
+
+    // Compare all protected projections before rolling back any bundle.
+    const overlapping = documents.filter(
+      (row) => protectedIds.has(row.id) && !removed.has(row.id),
+    );
+    const revoked = new Set(removed);
+    if (overlapping.length) {
+      const previous = await records.bulkGet(
+        overlapping.map((row) => [collection, row.id]),
+      );
+      overlapping.forEach((row, index) => {
+        const prior = previous[index]?.document;
+        if (
+          prior &&
+          Object.keys(prior).some(
+            (field) =>
+              !["deleted_at", "created_by"].includes(field) &&
+              !Object.hasOwn(row, field),
+          )
+        )
+          revoked.add(row.id);
+      });
+    }
+    if (!revoked.size) return protectedIds;
+    if (!removed.size) await linkSnapshots.clear();
+
+    const held = new Set<Mutation>();
+    for (const mutation of pending) {
+      const id =
+        mutation.collection === collection && revoked.has(mutation.id)
+          ? mutation.id
+          : mutation.bundle?.members.find(
+              (member) =>
+                member.collection === collection && revoked.has(member.id),
+            )?.id;
+      if (id === undefined) continue;
+      held.add(mutation);
+      await outbox.update(mutation.mutationId, {
+        quarantined: true,
+        state: "error",
+        error: removed.has(id)
+          ? "Record access revoked"
+          : "Record fields revoked",
+      });
+      await conflicts.delete(mutation.mutationId);
+    }
+
+    const active = pending.filter((m) => !held.has(m));
+    const incoming = new Set(documents.map((row) => row.id));
+    for (const mutation of held) {
+      for (const member of mutation.bundle?.members ?? []) {
+        // Never restore a removal, overwrite the server's current projection
+        // or bring a previously revoked collection back into the replica.
+        if (
+          member.collection === collection &&
+          (removed.has(member.id) || incoming.has(member.id))
+        )
+          continue;
+        const metadata = await this.db.collections.get(member.collection);
+        if (!metadata || metadata.capability === "remote") continue;
+        const alsoQueued = await outbox
+          .where("[collection+id]")
+          .equals([member.collection, member.id])
+          .filter((entry) => !entry.quarantined)
+          .first();
+        if (
+          alsoQueued ||
+          active.some((entry) =>
+            entry.bundle?.members.some(
+              (other) =>
+                other.collection === member.collection &&
+                other.id === member.id,
+            ),
+          )
+        )
+          continue;
+        if (member.before) {
+          await records.put(
+            this.indexRow(
+              member.collection,
+              member.before,
+              indexFields(metadata),
+            ),
+          );
+        } else await records.delete([member.collection, member.id]);
+        await this.touch(member.collection);
+      }
+    }
+    return idsFor(active);
   }
   async applyPull(collection: string, batch: PullBatch) {
     await this.db.transaction(
@@ -419,89 +623,45 @@ export class LocalStore {
         this.db.linkSnapshots,
       ],
       async () => {
-        const allPending = await this.db.outbox.toArray();
-        const pending = allPending.filter((m) => m.collection === collection);
-        const protectedIds = new Set(
-          pending.filter((m) => !m.quarantined).map((m) => m.id),
-        );
-        for (const mutation of allPending)
-          if (!mutation.quarantined)
-            for (const member of mutation.bundle?.members ?? [])
-              if (member.collection === collection) protectedIds.add(member.id);
-        const quarantineMember = async (id: string, error: string) => {
-          for (const mutation of allPending) {
-            if (mutation.collection !== collection || mutation.id !== id) {
-              if (
-                !mutation.bundle?.members.some(
-                  (m) => m.collection === collection && m.id === id,
-                )
-              )
-                continue;
-            }
-            await this.db.outbox.update(mutation.mutationId, {
-              quarantined: true,
-              state: "error",
-              error,
-            });
-            await this.db.conflicts.delete(mutation.mutationId);
-            for (const member of mutation.bundle?.members ?? []) {
-              if (member.collection === collection)
-                protectedIds.delete(member.id);
-              if (member.before)
-                await this.db.records.put(
-                  await this.row(member.collection, member.before),
-                );
-              else await this.db.records.delete([member.collection, member.id]);
-              await this.touch(member.collection);
-            }
-          }
+        const removed = new Set(batch.removedIds ?? []);
+        const queued = await this.db.outbox.count();
+        const protectedIds = queued
+          ? await this.protectLocalEdits(collection, batch.documents, removed)
+          : new Set<string>();
+        let changed = removed.size > 0;
+        if (removed.size) {
           await this.db.linkSnapshots.clear();
-        };
-        let changed = false;
-        for (const id of batch.removedIds ?? []) {
-          await quarantineMember(id, "Record access revoked");
-          await this.db.records.delete([collection, id]);
-          await this.db.outbox
-            .where("[collection+id]")
-            .equals([collection, id])
-            .modify({
-              quarantined: true,
-              state: "error",
-              error: "Record access revoked",
-            });
-          for (const mutation of pending.filter((m) => m.id === id))
-            await this.db.conflicts.delete(mutation.mutationId);
-          changed = true;
+          await this.db.records.bulkDelete(
+            [...removed].map((id) => [collection, id]),
+          );
         }
-        if (batch.reset)
-          changed =
-            (await this.db.records
-              .where("collection")
-              .equals(collection)
-              .filter((r) => !protectedIds.has(r.id))
-              .delete()) > 0;
-        // Uncontested pulls need neither the old projection nor a metadata
-        // lookup per row. Keep cursor, indexes and documents in one transaction.
-        const simplePull = !allPending.length && !batch.removedIds?.length;
-        // An edit on another page or in another collection must not turn
-        // this page into hundreds of sequential reads and writes. Bundle
-        // members are included in protectedIds even for cross-collection edits.
-        const disjoint =
-          !batch.removedIds?.length &&
-          (!protectedIds.size ||
-            batch.documents.every((row) => !protectedIds.has(row.id)));
-        if (disjoint && batch.documents.length > 0) {
+        if (batch.reset) {
+          const deleted = await this.db.records
+            .where("collection")
+            .equals(collection)
+            .filter((r) => !protectedIds.has(r.id))
+            .delete();
+          changed ||= deleted > 0;
+        }
+        const simplePull = !queued && !removed.size;
+        // Preserve active local overlays and write all remaining server rows
+        // in bounded batches, even when this page contains protected rows.
+        const writable = batch.documents.filter(
+          (document) =>
+            !removed.has(document.id) && !protectedIds.has(document.id),
+        );
+        if (writable.length) {
           const metadata = await this.db.collections.get(collection);
-          const fields = Object.keys(metadata?.object?.config?.fields ?? {});
+          const fields = indexFields(metadata);
           // Yield between IndexedDB requests so preparing a full page of
           // compound keys and cloning it cannot monopolize one browser task.
           // Await only database work to keep the page and cursor atomic.
           for (
             let start = 0;
-            start < batch.documents.length;
+            start < writable.length;
             start += PULL_WRITE_SIZE
           ) {
-            const rows = batch.documents.slice(start, start + PULL_WRITE_SIZE);
+            const rows = writable.slice(start, start + PULL_WRITE_SIZE);
             await this.db.records.bulkPut(
               rows.map((document) =>
                 this.indexRow(collection, document, fields),
@@ -509,43 +669,6 @@ export class LocalStore {
             );
           }
           changed = true;
-        } else {
-          for (const document of batch.documents) {
-            const previous = await this.db.records.get([
-              collection,
-              document.id,
-            ]);
-            const removed =
-              previous &&
-              Object.keys(previous.document).some(
-                (field) =>
-                  !["deleted_at", "created_by"].includes(field) &&
-                  !Object.hasOwn(document, field),
-              );
-            if (removed && protectedIds.has(document.id)) {
-              await quarantineMember(document.id, "Record fields revoked");
-              await this.db.outbox
-                .where("[collection+id]")
-                .equals([collection, document.id])
-                .modify({
-                  quarantined: true,
-                  state: "error",
-                  error: "Record fields revoked",
-                });
-              for (const mutation of pending.filter(
-                (m) => m.id === document.id,
-              ))
-                await this.db.conflicts.delete(mutation.mutationId);
-              protectedIds.delete(document.id);
-            }
-            if (
-              !protectedIds.has(document.id) &&
-              !batch.removedIds?.includes(document.id)
-            ) {
-              await this.db.records.put(await this.row(collection, document));
-              changed = true;
-            }
-          }
         }
         // Empty heartbeats keep the prior revision. A partial initial page
         // cannot serve local queries yet, so avoid refetching the online list
@@ -577,31 +700,45 @@ export class LocalStore {
       [this.db.records, this.db.syncState, this.db.outbox, this.db.collections],
       async () => {
         const current = await this.db.outbox.get(mutation.mutationId);
-        if (!current || current.quarantined) return;
-        await this.db.outbox.delete(mutation.mutationId);
-        const later = (
-          await this.db.outbox
-            .where("[collection+id]")
-            .equals([mutation.collection, mutation.id])
-            .toArray()
-        )
-          .filter((m) => !m.quarantined)
-          .sort((a, b) => a.sequence - b.sequence);
-        let document = master;
-        for (const next of later) {
-          await this.db.outbox.update(next.mutationId, { before: document });
-          document = overlay(document, next);
-        }
-        if (later[0])
-          await this.db.outbox.update(later[0].mutationId, {
-            baseVersion: master._version,
-          });
-        await this.db.records.put(
-          await this.row(mutation.collection, document),
-        );
-        await this.touch(mutation.collection);
+        if (!current || current.quarantined || current.state !== "pending")
+          return;
+        const metadata = await this.db.collections.get(current.collection);
+        if (metadata?.capability !== "read-write") return;
+        await this.applyMaster(current, master, metadata);
       },
     );
+  }
+  // The enclosing transaction checks either a pending push with write
+  // access or an explicit choice to accept a still-readable conflict.
+  private async applyMaster(
+    mutation: Mutation,
+    master: StudioRecord,
+    metadata: CollectionManifest,
+  ) {
+    if (master?.id !== mutation.id)
+      throw new Error("Invalid record acknowledgement");
+    await this.db.outbox.delete(mutation.mutationId);
+    const later = (
+      await this.db.outbox
+        .where("[collection+id]")
+        .equals([mutation.collection, mutation.id])
+        .toArray()
+    )
+      .filter((m) => !m.quarantined)
+      .sort((a, b) => a.sequence - b.sequence);
+    let document = master;
+    for (const next of later) {
+      await this.db.outbox.update(next.mutationId, { before: document });
+      document = overlay(document, next);
+    }
+    if (later[0])
+      await this.db.outbox.update(later[0].mutationId, {
+        baseVersion: master._version,
+      });
+    await this.db.records.put(
+      this.indexRow(mutation.collection, document, indexFields(metadata)),
+    );
+    await this.touch(mutation.collection);
   }
   async rejectMutation(
     mutation: Mutation,
@@ -611,10 +748,17 @@ export class LocalStore {
   ) {
     await this.db.transaction(
       "rw",
-      [this.db.outbox, this.db.conflicts],
+      [this.db.outbox, this.db.conflicts, this.db.collections],
       async () => {
         const current = await this.db.outbox.get(mutation.mutationId);
-        if (!current || current.quarantined) return;
+        if (!current || current.quarantined || current.state !== "pending")
+          return;
+        if (master) {
+          const metadata = await this.db.collections.get(current.collection);
+          if (metadata?.capability !== "read-write") return;
+          if (master.id !== current.id)
+            throw new Error("Invalid conflict record");
+        }
         await this.db.outbox.update(mutation.mutationId, { state, error });
         if (state === "conflict")
           await this.db.conflicts.put({
@@ -670,7 +814,7 @@ export class LocalStore {
               .delete()
           )
             await this.touch(mutation.collection);
-        } else await this.acknowledge(mutation, conflict.master);
+        } else await this.applyMaster(mutation, conflict.master, metadata);
         await this.db.conflicts.delete(mutationId);
       },
     );
@@ -931,51 +1075,74 @@ export class LocalStore {
     );
   }
   async status(): Promise<LocalStatus> {
-    const [ops, sync, authorizationError] = await Promise.all([
-      this.db.outbox.toArray(),
-      this.db.syncState.get("$sync"),
-      this.authorizationError(),
+    const { outbox, syncState } = this.db;
+    return this.db.transaction("r", [outbox, syncState], async () => {
+      const [queue, sync, authorizationError] = await Promise.all([
+        this.queueSummary(),
+        syncState.get("$sync"),
+        this.authorizationError(),
+      ]);
+      return this.summarizeStatus(
+        queue,
+        sync?.lastSyncedAt,
+        authorizationError,
+      );
+    });
+  }
+
+  // Only conflicts and rejections have recovery actions. Quarantining an
+  // operation always removes it from the pending state in the same write.
+  private async queueSummary() {
+    const { outbox } = this.db;
+    const [pending, issues] = await Promise.all([
+      outbox.where("state").equals("pending").count(),
+      outbox.where("state").anyOf("conflict", "error").toArray(),
     ]);
-    return this.summarizeStatus(ops, sync?.lastSyncedAt, authorizationError);
+    return { pending, ops: issues.filter((m) => !m.quarantined) };
   }
 
   // Read counters and recovery actions from the same committed snapshot.
   async syncSnapshot() {
     const { outbox, syncState, collections, conflicts } = this.db;
-    const [ops, states, definitions, issues] = await this.db.transaction(
+    const [queue, states, definitions, issues] = await this.db.transaction(
       "r",
       [outbox, syncState, collections, conflicts],
       () =>
         Promise.all([
-          outbox.toArray(),
+          this.queueSummary(),
           syncState.toArray(),
           collections.toArray(),
           conflicts.toArray(),
         ] as const),
     );
     const status = this.summarizeStatus(
-      ops,
+      queue,
       states.find((state) => state.collection === "$sync")?.lastSyncedAt,
       states.find((state) => state.collection === "$authorization")
         ?.authorizationError,
     );
-    return { status, ops, states, collections: definitions, conflicts: issues };
+    return {
+      status,
+      ops: queue.ops,
+      states,
+      collections: definitions,
+      conflicts: issues,
+    };
   }
 
   private summarizeStatus(
-    ops: Mutation[],
+    { pending, ops }: { pending: number; ops: Mutation[] },
     lastSyncedAt?: number,
     authorizationError?: string,
   ): LocalStatus {
-    const all = ops.filter((m) => !m.quarantined);
     return {
       syncing: this.syncing,
       ...(lastSyncedAt ? { lastSyncedAt } : {}),
       ...(authorizationError ? { authorizationError } : {}),
       ...(this.syncError ? { syncError: this.syncError } : {}),
-      pending: all.filter((m) => m.state === "pending").length,
-      conflicts: all.filter((m) => m.state === "conflict").length,
-      errors: all.filter((m) => m.state === "error").length,
+      pending,
+      conflicts: ops.filter((m) => m.state === "conflict").length,
+      errors: ops.filter((m) => m.state === "error").length,
     };
   }
   /** Observe committed record ranges, including writes from other tabs, without loading documents. */
@@ -989,6 +1156,7 @@ export class LocalStore {
   ) {
     let active = true;
     let initialized = false;
+    let sawCatalogOrDenial = false;
     let previous = new Map<string, string>();
     let previousAuthorization: string | undefined;
     let previousManifest = "";
@@ -1044,6 +1212,15 @@ export class LocalStore {
               ]),
           );
           const changed = new Set<string>();
+          // A cold view can already have the first server page when its
+          // catalog arrives. Publish the schema immediately, but avoid a
+          // second list GET until the first pull commits a usable snapshot.
+          // A restored draft, an existing replica or a later permission
+          // change must still invalidate the corresponding record queries.
+          const initialCatalog =
+            initialized && !sawCatalogOrDenial && !authorizationError;
+          if (collections.length || authorizationError)
+            sawCatalogOrDenial = true;
           const recordRanges = [
             parts?.[`${prefix}records/`],
             parts?.[`${prefix}records/:dels`],
@@ -1054,7 +1231,8 @@ export class LocalStore {
               [name, Dexie.maxKey],
             );
             if (
-              previous.get(name) !== signature ||
+              (previous.get(name) !== signature &&
+                (!initialCatalog || hydrated.has(name))) ||
               (!partial.has(name) &&
                 recordRanges.some((keys) => keys && rangesOverlap(keys, range)))
             )

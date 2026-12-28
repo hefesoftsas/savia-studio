@@ -1,17 +1,17 @@
 import { dependencies, tests } from "virtual:savia-workspace-modules";
-import { z } from "zod";
+import * as z from "zod/mini";
 
 const coordinates = z.object({
-  id: z.string().regex(/^custom\.[a-z][a-z0-9-]*$/),
-  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  id: z.string().check(z.regex(/^custom\.[a-z][a-z0-9-]*$/)),
+  version: z.string().check(z.regex(/^\d+\.\d+\.\d+$/)),
 });
-const schema = coordinates.extend({
+const schema = z.extend(coordinates, {
   apiVersion: z.literal(1),
   imports: z.array(z.string()),
   assets: z.array(
     z.object({
       name: z.enum(["screen.js", "screen.css"]),
-      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      sha256: z.string().check(z.regex(/^[a-f0-9]{64}$/)),
     }),
   ),
 });
@@ -49,11 +49,11 @@ async function loadScript(url: string, hash: string) {
   return import(/* @vite-ignore */ url);
 }
 function stylesheet(url: string, hash: string) {
-  return new Promise<void>((resolve, reject) => {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = url;
-    link.integrity = integrity(hash);
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = url;
+  link.integrity = integrity(hash);
+  const ready = new Promise<void>((resolve, reject) => {
     link.onload = () => resolve();
     link.onerror = () => {
       link.remove();
@@ -61,6 +61,7 @@ function stylesheet(url: string, hash: string) {
     };
     document.head.append(link);
   });
+  return { ready, remove: () => link.remove() };
 }
 // Browsers retain a rejected dynamic import for the lifetime of the page.
 // Retry this stateless Office helper once under a distinct, fixed URL.
@@ -95,22 +96,37 @@ async function instantiate(base: string, { id, version }: Coordinates) {
   const script = manifest.assets.find((f) => f.name === "screen.js");
   if (manifest.id !== id || manifest.version !== version || !script)
     throw new Error("Invalid workspace module release");
+  // Validate the entire list before starting any imports or asset requests.
+  const names = [...new Set(manifest.imports)];
+  if (names.some((name) => !Object.hasOwn(dependencies, name)))
+    throw new Error("Unsupported workspace module import");
   const imports = new Map<string, unknown>();
-  await Promise.all(
-    manifest.imports.map(async (name) => {
-      imports.set(name, await loadDependency(name));
-    }),
-  );
   const css = manifest.assets.find((f) => f.name === "screen.css");
-  const [entry] = await Promise.all([
-    local ?? loadScript(base + script.name, script.sha256),
-    css && !local ? stylesheet(base + css.name, css.sha256) : undefined,
-  ]);
-  return entry.createModule((name: string) => {
-    if (!imports.has(name))
-      throw new Error("Undeclared workspace module dependency");
-    return imports.get(name);
-  });
+  const style =
+    css && !local ? stylesheet(base + css.name, css.sha256) : undefined;
+  try {
+    // The verified script exports a factory. It does not instantiate the
+    // workspace until all host contexts and the stylesheet are ready.
+    const [entry] = await Promise.all([
+      local ?? loadScript(base + script.name, script.sha256),
+      Promise.all(
+        names.map(async (name) => {
+          imports.set(name, await loadDependency(name));
+        }),
+      ),
+      style?.ready,
+    ]);
+    return entry.createModule((name: string) => {
+      if (!imports.has(name))
+        throw new Error("Undeclared workspace module dependency");
+      return imports.get(name);
+    });
+  } catch (error) {
+    // A failed dependency, script, or factory must not leave a stylesheet
+    // attached when the release is retried.
+    style?.remove();
+    throw error;
+  }
 }
 export function loadWorkspaceModule(release: Coordinates): Promise<Components> {
   const { id, version } = coordinates.parse(release);

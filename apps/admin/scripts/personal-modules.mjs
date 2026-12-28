@@ -25,6 +25,8 @@ export const shared = [
   "react",
   "react/jsx-runtime",
   "react-router-dom",
+  // Published My Day and Bookings modules still request useTranslate.
+  // The host resolves this namespace only for releases that declare it.
   "ra-core",
   "@tanstack/react-query",
   "@/auth/logout-progress",

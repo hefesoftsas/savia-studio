@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
-import { afterEach, expect, it } from "vitest";
+import Dexie from "dexie";
+import { afterEach, expect, it, vi } from "vitest";
 import { openLocalStore, type LocalStore } from "./store";
 import type { RelationDefinition } from "@savia/studio-shared/relations";
 const stores: LocalStore[] = [];
@@ -36,6 +37,73 @@ const input = () => ({
 });
 afterEach(async () => {
   for (const s of stores.splice(0)) await s.destroy();
+});
+
+it("indexes a version 2 queue without rewriting drafts or losing cross-collection bundle protection", async () => {
+  const source = await setup();
+  await source.enqueueBundle("parents", input(), [definition], "bundle");
+  const original = (await source.db.outbox.get("bundle"))!;
+  const child = original.bundle!.members[1];
+  const drafts = Array.from({ length: 100 }, (_, i) => ({
+    mutationId: "draft-" + i,
+    action: "create",
+    collection: "parents",
+    id: "p" + i,
+    data: { name: "Offline draft " + i },
+    sequence: i + 2,
+    state: "pending",
+  }));
+  const scope = crypto.randomUUID();
+  const legacy = new Dexie("savia-local-v1:" + scope);
+  legacy.version(2).stores({
+    records: "[collection+id],collection,*sortKeys",
+    collections: "name",
+    outbox: "mutationId,collection,[collection+id],sequence,state",
+    syncState: "collection",
+    conflicts: "mutationId,collection",
+    linkSnapshots: "[collection+id],collection",
+  });
+  await legacy.table("collections").bulkAdd(manifest);
+  await legacy.table("outbox").bulkAdd([original, ...drafts]);
+  await legacy.table("records").bulkAdd(await source.db.records.toArray());
+  legacy.close();
+
+  const s = await openLocalStore(scope);
+  stores.push(s);
+  expect(await s.db.outbox.orderBy("sequence").toArray()).toEqual([
+    original,
+    ...drafts,
+  ]);
+  expect(await s.get("children", child.id)).toEqual(child.document);
+  const reads: string[] = [];
+  s.db.outbox.hook("reading", (row) => {
+    if (row) reads.push(row.mutationId);
+    return row;
+  });
+  expect(await s.getPendingBundle("children", child.id)).toEqual(original);
+  expect(reads).toEqual(["bundle"]);
+  await expect(s.mutate("children", "update", child.id, {})).rejects.toThrow(
+    "pending bundle",
+  );
+  await s.mutate("parents", "create", "fresh", {});
+  // Each save also reads the sequence tail, but never the other drafts.
+  expect(new Set(reads)).toEqual(new Set(["bundle", "draft-99"]));
+  expect(await s.db.outbox.count()).toBe(drafts.length + 2);
+
+  // An older tab can still write a bundle. IndexedDB maintains the index
+  // from its action field, even when the writer has no knowledge of it.
+  try {
+    await legacy.open();
+    const later = structuredClone(original);
+    later.mutationId = "later";
+    later.bundle!.members[1].id = "later-child";
+    await legacy.table("outbox").add(later);
+    expect(
+      (await s.getPendingBundle("children", "later-child"))?.mutationId,
+    ).toBe("later");
+  } finally {
+    legacy.close();
+  }
 });
 it("rolls records, links and outbox back together on storage failure", async () => {
   const s = await setup();
@@ -91,6 +159,263 @@ it("returns the exact enriched request committed to the local outbox", async () 
     mutation.bundle!.members[1].id,
   );
   expect(staged.input.relations[0].rows[0].data).toEqual({});
+});
+
+it("reuses collection metadata and batches writes for a large bundle", async () => {
+  const s = await setup();
+  const children = Array.from({ length: 100 }, (_, i) => ({
+    id: `child-${i}`,
+    created_at: "",
+    updated_at: "",
+    _version: 1,
+  }));
+  await s.applyPull("children", {
+    documents: children,
+    cursor: "2",
+    hasMore: false,
+  });
+  await s.db.outbox.bulkAdd(
+    Array.from({ length: 200 }, (_, i) => ({
+      mutationId: `unrelated-${i}`,
+      collection: "parents",
+      id: `other-${i}`,
+      action: "update" as const,
+      sequence: i + 1,
+      state: "pending" as const,
+    })),
+  );
+  const metadata = vi.spyOn(s.db.collections, "get");
+  const hydration = vi.spyOn(s.db.syncState, "get");
+  const outboxScan = vi.spyOn(s.db.outbox, "toArray");
+  const reads = vi.spyOn(s.db.records, "bulkGet");
+  const writes = vi.spyOn(s.db.records, "bulkPut");
+  const touch = vi.spyOn(s, "touch");
+  const original = {
+    record: { data: {} },
+    relations: [
+      { relationId: "rel", rows: children.map(({ id }) => ({ id })) },
+    ],
+  };
+  const unchanged = structuredClone(original);
+  await s.enqueueBundle("parents", original, [definition], "large");
+  expect(original).toEqual(unchanged);
+  expect(metadata).toHaveBeenCalledTimes(2);
+  // One hydration read and one revision read per collection.
+  expect(hydration.mock.calls.map(([name]) => name)).toEqual([
+    "parents",
+    "children",
+    "parents",
+    "children",
+  ]);
+  expect(outboxScan).not.toHaveBeenCalled();
+  expect(reads.mock.calls.map(([keys]) => keys.length)).toEqual([1, 50, 50]);
+  expect(writes.mock.calls.map(([rows]) => rows.length)).toEqual([50, 50, 1]);
+  expect(touch.mock.calls.map(([name]) => name)).toEqual([
+    "parents",
+    "children",
+  ]);
+  const operation = (await s.db.outbox.get("large"))!;
+  expect(operation.sequence).toBe(201);
+  expect(operation.bundle?.members.slice(1).map((m) => m.before)).toEqual(
+    children,
+  );
+  expect(operation.bundle?.groups[0].ids).toEqual(
+    children.map((row) => row.id),
+  );
+  const manifests = vi.spyOn(s.db.collections, "bulkGet");
+  metadata.mockClear();
+  writes.mockClear();
+  touch.mockClear();
+  const receipt = {
+    data: { ...operation.bundle!.members[0].document, _version: 1 },
+    related: [
+      {
+        relationId: definition.id,
+        records: children.map((record) => ({ ...record, _version: 2 })),
+      },
+    ],
+  };
+  await s.acknowledgeBundle(operation, receipt);
+  expect(manifests).toHaveBeenCalledExactlyOnceWith(["parents", "children"]);
+  expect(metadata).not.toHaveBeenCalled();
+  expect(writes.mock.calls.map(([rows]) => rows.length)).toEqual([50, 50, 1]);
+  expect(touch.mock.calls.map(([name]) => name)).toEqual([
+    "parents",
+    "children",
+  ]);
+  expect(await s.db.outbox.count()).toBe(200);
+  expect((await s.get("children", children.at(-1)!.id))?._version).toBe(2);
+});
+it("rolls back a late receipt batch before delivering the acknowledgement", async () => {
+  const s = await setup();
+  const original = {
+    record: { data: {} },
+    relations: [
+      {
+        relationId: "rel",
+        rows: Array.from({ length: 55 }, () => ({ data: {} })),
+      },
+    ],
+  };
+  await s.enqueueBundle("parents", original, [definition], "large");
+  const operation = (await s.db.outbox.get("large"))!;
+  const before = await s.db.records.toArray();
+  const revisions = await s.db.syncState.toArray();
+  const links = await s.db.linkSnapshots.toArray();
+  const receipt = {
+    data: { ...operation.bundle!.members[0].document, _version: 1 },
+    related: [
+      {
+        relationId: "rel",
+        records: operation
+          .bundle!.members.slice(1)
+          .map(({ document }) => ({ ...document, _version: 1 })),
+      },
+    ],
+  };
+  const observer = vi.fn();
+  s.observeBundleReceipt("large", observer, new AbortController().signal);
+  const fail = (_changes: unknown, key: [string, string]) => {
+    if (key[1] === receipt.related[0].records.at(-1)!.id)
+      throw new Error("Write rejected");
+  };
+  s.db.records.hook("updating", fail);
+  await expect(s.acknowledgeBundle(operation, receipt)).rejects.toThrow(
+    "Write rejected",
+  );
+  expect(observer).not.toHaveBeenCalled();
+  expect(await s.db.outbox.get("large")).toEqual(operation);
+  expect(await s.db.records.toArray()).toEqual(before);
+  expect(await s.db.syncState.toArray()).toEqual(revisions);
+  expect(await s.db.linkSnapshots.toArray()).toEqual(links);
+  s.db.records.hook("updating").unsubscribe(fail);
+  await s.acknowledgeBundle(operation, receipt);
+  expect(observer).toHaveBeenCalledExactlyOnceWith(receipt);
+});
+
+it("checks overlaps in later batches and removed links before committing anything", async () => {
+  const s = await setup();
+  await s.mutate("children", "create", "z", {});
+  const create = Array.from({ length: 50 }, (_, i) => ({
+    clientId: "new-" + i,
+    data: {},
+  }));
+  const request = (
+    rows: Array<{
+      id?: string;
+      clientId?: string;
+      data?: Record<string, unknown>;
+    }>,
+    previousIds: string[] = [],
+  ) => ({
+    record: { data: {} },
+    relations: [{ relationId: "rel", rows, previousIds }],
+  });
+  for (const attempt of [
+    request([...create, { id: "z" }]),
+    request(create, ["z"]),
+  ])
+    await expect(
+      s.enqueueBundle("parents", attempt, [definition], "blocked"),
+    ).rejects.toThrow("pending changes");
+  await expect(
+    s.enqueueBundle(
+      "parents",
+      request([...create, create[0]]),
+      [definition],
+      "duplicate",
+    ),
+  ).rejects.toThrow("twice");
+  expect(await s.db.records.count()).toBe(1);
+  expect(await s.db.outbox.count()).toBe(1);
+  expect(await s.db.linkSnapshots.count()).toBe(0);
+});
+
+it("rejects direct and cross collection bundle overlaps, including quarantined work", async () => {
+  const s = await setup();
+  await s.applyPull("children", {
+    documents: ["a", "b"].map((id) => ({
+      id,
+      created_at: "",
+      updated_at: "",
+      _version: 1,
+    })),
+    cursor: "2",
+    hasMore: false,
+  });
+  await s.mutate("children", "update", "a", {});
+  const direct = (await s.db.outbox.toArray())[0]!;
+  await s.db.outbox.update(direct.mutationId, {
+    quarantined: true,
+    state: "error",
+  });
+  const request = (id: string) => ({
+    record: { data: {} },
+    relations: [{ relationId: "rel", rows: [{ id }] }],
+  });
+  await expect(
+    s.enqueueBundle("parents", request("a"), [definition], "direct"),
+  ).rejects.toThrow("pending changes");
+  await s.enqueueBundle("parents", request("b"), [definition], "first");
+  await expect(
+    s.enqueueBundle("parents", request("b"), [definition], "second"),
+  ).rejects.toThrow("pending changes");
+  expect(await s.db.outbox.count()).toBe(2);
+});
+
+it("rolls back earlier batches and revisions if a later bundle write fails", async () => {
+  const s = await setup();
+  const prior = await s.db.syncState.toArray();
+  s.db.records.hook("creating", (_key, row) => {
+    if (row.id === "child-75") throw new Error("Write rejected");
+  });
+  const request = {
+    record: { clientId: "parent", data: {} },
+    relations: [
+      {
+        relationId: "rel",
+        rows: Array.from({ length: 100 }, (_, i) => ({
+          clientId: `child-${i}`,
+          data: {},
+        })),
+      },
+    ],
+  };
+  await expect(
+    s.enqueueBundle("parents", request, [definition], "fail"),
+  ).rejects.toThrow("Write rejected");
+  expect(await s.db.records.count()).toBe(0);
+  expect(await s.db.linkSnapshots.count()).toBe(0);
+  expect(await s.db.outbox.count()).toBe(0);
+  expect(await s.db.syncState.toArray()).toEqual(prior);
+});
+it("leaves complete bundle projections untouched and repairs missing members and links", async () => {
+  const s = await setup();
+  await s.enqueueBundle("parents", input(), [definition], "op");
+  const mutation = (await s.db.outbox.get("op"))!;
+  const child = mutation.bundle!.members[1];
+  const parentLink: [string, string] = ["parents", mutation.id];
+  const prior = await s.db.syncState.toArray();
+  const writes = vi.spyOn(s.db.records, "bulkPut");
+  const links = vi.spyOn(s.db.linkSnapshots, "put");
+  await s.refreshManifest(structuredClone(manifest));
+  expect(writes).not.toHaveBeenCalled();
+  expect(links).not.toHaveBeenCalled();
+  expect(await s.db.syncState.toArray()).toEqual(prior);
+  await s.db.records.delete(["children", child.id]);
+  await s.db.linkSnapshots.delete(parentLink);
+  await s.refreshManifest(manifest);
+  expect(await s.get("children", child.id)).toEqual(child.document);
+  expect((await s.db.linkSnapshots.get(parentLink))?.groups).toEqual(
+    mutation.bundle!.groups,
+  );
+  expect(await s.db.syncState.get("parents")).toEqual(
+    prior.find((row) => row.collection === "parents"),
+  );
+  expect((await s.db.syncState.get("children"))?.dataRevision).not.toEqual(
+    prior.find((row) => row.collection === "children")?.dataRevision,
+  );
+  expect(await s.db.outbox.get("op")).toEqual(mutation);
 });
 it("marks the entire operation rejected on child revocation and restores optimistic members", async () => {
   const s = await setup();
@@ -313,6 +638,24 @@ it("preserves all bundle snapshots through authorization blocking", async () => 
   for (const member of mutation.bundle!.members)
     expect(await s.get(member.collection, member.id)).toEqual(member.document);
   expect(await s.db.linkSnapshots.count()).toBe(1);
+});
+it("retains a remote parent's bundle without rewriting it on every refresh", async () => {
+  const s = await setup();
+  await s.enqueueBundle("parents", input(), [definition], "op");
+  const [parent, child] = manifest;
+  const remote = [{ ...parent, capability: "remote" as const }, child];
+  await s.refreshManifest(remote);
+  const draft = (await s.db.outbox.get("op"))!;
+  expect(draft.state).toBe("error");
+  expect(await s.get("parents", draft.id)).toBeUndefined();
+  const update = vi.spyOn(s.db.outbox, "update");
+  await s.refreshManifest(remote);
+  expect(update).not.toHaveBeenCalled();
+  await s.refreshManifest(manifest);
+  expect(await s.get("parents", draft.id)).toEqual(
+    draft.bundle!.members[0].document,
+  );
+  expect((await s.db.outbox.get("op"))?.state).toBe("error");
 });
 it("keeps revoked bundle replicas hidden when a late success arrives", async () => {
   const s = await setup();

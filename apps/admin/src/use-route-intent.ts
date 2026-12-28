@@ -10,8 +10,7 @@ function internalLink(target: EventTarget | null) {
 
 function prepare(link: HTMLAnchorElement | null) {
   if (!link || !link.isConnected || !canPreloadRoutes()) return;
-  const path = link.hash.slice(1).split("?", 1)[0];
-  void routeLoader(path)?.().catch(() => undefined);
+  void routeLoader(link.hash.slice(1))?.().catch(() => undefined);
 }
 
 export function useRouteIntent(disabled: boolean) {

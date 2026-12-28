@@ -60,7 +60,6 @@ import {
 import React, {
   Fragment,
   Suspense,
-  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -192,11 +191,20 @@ import {
 } from "./extension-screens";
 import { StudioHelpTooltip } from "./studio-help-tooltip";
 import "./screen-manager.css";
-const PluginCalendarPage = lazy(() =>
-  import("@/features/personal-integrations/plugin-calendar-page").then(
-    ({ PluginCalendarPage }) => ({ default: PluginCalendarPage }),
-  ),
-);
+
+// Keep the surrounding Suspense boundary for nested content. Each panel
+// starts its own data reads as soon as the code is available.
+function studioPanel<P extends object>(
+  load: () => Promise<{ default: React.ComponentType<P> }>,
+) {
+  return preloadablePage(load).withLoading(Loading);
+}
+
+const PluginCalendarPage = studioPanel(async () => ({
+  default: (
+    await import("@/features/personal-integrations/plugin-calendar-page")
+  ).PluginCalendarPage,
+}));
 const studioAppMessages = {
   ...studioWorkspaceMessages,
   ...studioScreenActionMessages,
@@ -256,16 +264,13 @@ function sameRecordEditorRoute(
     current.get("record") === next.get("record")
   );
 }
-const PublicLinkManager = lazy(() =>
-  import("../public-forms/public-link-manager").then((module) => ({
-    default: module.PublicLinkManager,
-  })),
-);
-const CollectionImportWizard = lazy(() =>
-  import("./collection-import-wizard").then((module) => ({
-    default: module.CollectionImportWizard,
-  })),
-);
+const PublicLinkManager = studioPanel(async () => ({
+  default: (await import("../public-forms/public-link-manager"))
+    .PublicLinkManager,
+}));
+const CollectionImportWizard = studioPanel(async () => ({
+  default: (await import("./collection-import-wizard")).CollectionImportWizard,
+}));
 // Resolve the validator alongside the form. Saves and optimistic previews
 // can then start synchronously without putting validation on the list path.
 const DynamicForm = preloadablePage(async () => {
@@ -287,30 +292,32 @@ const DynamicForm = preloadablePage(async () => {
   }
   return { default: Editor };
 });
-const RequestPage = lazy(() => import("./request-page"));
-const RequestPageGenerator = lazy(() => import("./request-page-generator"));
+const RequestPage = studioPanel(() => import("./request-page"));
+const RequestPageGenerator = studioPanel(
+  () => import("./request-page-generator"),
+);
 
-const CollectionSourcesPanel = lazy(() => import("./collection-sources-panel"));
-const ServiceCredentials = lazy(() => import("./service-credentials"));
-const Audit = lazy(() => import("./audit-panel"));
-const CustomPluginFrame = lazy(() =>
-  import("./custom-plugin-frame").then(({ CustomPluginFrame }) => ({
-    default: CustomPluginFrame,
-  })),
+const CollectionSourcesPanel = studioPanel(
+  () => import("./collection-sources-panel"),
 );
-const ScreenTransfer = lazy(() =>
-  import("./records-command-toolbar").then(({ ScreenTransfer }) => ({
-    default: ScreenTransfer,
-  })),
+const ServiceCredentials = studioPanel(() => import("./service-credentials"));
+const Audit = studioPanel(() => import("./audit-panel"));
+const CustomPluginFrame = studioPanel(async () => ({
+  default: (await import("./custom-plugin-frame")).CustomPluginFrame,
+}));
+const ScreenTransfer = studioPanel(async () => ({
+  default: (await import("./records-command-toolbar")).ScreenTransfer,
+}));
+const DayTasks = studioPanel(async () => ({
+  default: (await import("./day-tasks")).DayTasks,
+}));
+const Operations = studioPanel(() => import("./operations"));
+const PluginLookupSettings = studioPanel(
+  () => import("./plugin-lookup-settings"),
 );
-const DayTasks = lazy(() =>
-  import("./day-tasks").then(({ DayTasks }) => ({ default: DayTasks })),
-);
-const Operations = lazy(() => import("./operations"));
-const PluginLookupSettings = lazy(() => import("./plugin-lookup-settings"));
-const CollectionRelations = lazy(() => import("./collection-relations"));
+const CollectionRelations = studioPanel(() => import("./collection-relations"));
 const RecordDetail = preloadablePage(() => import("./record-detail"));
-const Designer = lazy(() => import("./designer"));
+const Designer = studioPanel(() => import("./designer"));
 
 const icons: Record<string, typeof Boxes> = {
   account: Building2,
@@ -351,6 +358,30 @@ function prepareRecordForm(object: StudioObject, action: "create" | "edit") {
 }
 
 const Records = StudioRecords.withLoading(Loading);
+const RecordEditorForm = DynamicForm.withLoading(Loading);
+const DetailPanel = RecordDetail.withPlaceholder(({ onClose }) => (
+  <OpeningRecord onClose={onClose} />
+));
+
+function OpeningRecord({ onClose }: { onClose: () => void }) {
+  const t = useMessages(recordListMessages);
+  return (
+    <div
+      role="status"
+      className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg border bg-background px-4 py-2 shadow-md"
+    >
+      <span
+        className="size-2 animate-pulse rounded-full bg-primary"
+        aria-hidden="true"
+      />
+      {t("Cargando registros…")}
+      <Button variant="ghost" size="sm" onClick={onClose}>
+        {t("Cancelar")}
+      </Button>
+    </div>
+  );
+}
+
 function updateLocation(params: URLSearchParams, replace = false) {
   const runtime = getStudioRuntime();
   if (runtime.navigate) {
@@ -818,8 +849,9 @@ function App({
     collectionCapabilities(object).read &&
     (view === "records" || view === "edit");
   useEffect(() => {
-    if (!canOpenRecord || !canPreloadRoutes()) return;
-    // Load code alongside the authorized read, including for deep links.
+    if (!canOpenRecord) return;
+    // The user has requested this screen. Load its code alongside the
+    // authorized read, including from the service worker while offline.
     if (view === "edit" && object) prepareRecordForm(object, "edit");
     else void RecordDetail.preload().catch(() => undefined);
   }, [canOpenRecord, view, object]);
@@ -949,21 +981,7 @@ function App({
     updateLocation(params);
     setLocation(params);
   };
-  const openingRecord = (
-    <div
-      role="status"
-      className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg border bg-background px-4 py-2 shadow-md"
-    >
-      <span
-        className="size-2 animate-pulse rounded-full bg-primary"
-        aria-hidden="true"
-      />
-      {recordText("Cargando registros…")}
-      <Button variant="ghost" size="sm" onClick={closeRecord}>
-        {recordText("Cancelar")}
-      </Button>
-    </div>
-  );
+  const openingRecord = <OpeningRecord onClose={closeRecord} />;
   const navigate = (
     name: string | undefined,
     next = "records",
@@ -999,8 +1017,7 @@ function App({
     const nextEditor = createRecordEditor(record, copyValues);
     const surface = recordSurface(object, record === "new" ? "create" : "edit");
     // A touch or keyboard activation may have no preceding hover.
-    if (isDrawerSurface(surface))
-      void DynamicForm.preload().catch(() => undefined);
+    void DynamicForm.preload().catch(() => undefined);
     if (surface === "page") {
       if (record === "new")
         navigate(object.name, "create", undefined, nextEditor);
@@ -1843,7 +1860,7 @@ function App({
             }
           />
         )}
-        <DynamicForm
+        <RecordEditorForm
           key={writeKey}
           temporaryUploadCreateRequestKey={writeKey}
           ephemeralDraft={copying}
@@ -1983,7 +2000,11 @@ function App({
                 },
               });
             }
-            let result: { data: StudioRecord; local?: boolean };
+            let result: {
+              data: StudioRecord;
+              local?: boolean;
+              mutationId?: string;
+            };
             let recovered = false;
             try {
               result = await request(
@@ -2044,7 +2065,8 @@ function App({
             if (
               currentVersionedEdit &&
               target &&
-              !result.local &&
+              (!result.local ||
+                (runtime.localWorkspace && result.mutationId)) &&
               currentEditor()
             )
               publishSavedRow(
@@ -2052,6 +2074,7 @@ function App({
                 object.name,
                 target,
                 result.data,
+                result.local ? "local" : "server",
               );
             if (currentVersionedEdit && currentEditor())
               setVersionedEdit((current) =>
@@ -2932,7 +2955,7 @@ function App({
         !detailUnavailable &&
         detailQuery.data && (
           <Suspense fallback={openingRecord}>
-            <RecordDetail
+            <DetailPanel
               key={`${object.name}:${recordId}`}
               object={object}
               record={detailQuery.data.data}

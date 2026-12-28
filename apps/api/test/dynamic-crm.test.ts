@@ -168,9 +168,13 @@ describe("CRM inside Savia", () => {
   });
   it("starts without industry templates and isolates tenant data", async () => {
     const app = admin();
-    expect(
-      (await app.request(prefix + "/bootstrap", { method: "POST" })).status,
-    ).toBe(200);
+    const bootstrap = await app.request(prefix + "/bootstrap", {
+      method: "POST",
+    });
+    expect(bootstrap.status).toBe(200);
+    expect(bootstrap.headers.get("X-Savia-Bootstrap-Replica")).toBe(
+      "unchanged",
+    );
     const objects = (await (await app.request(prefix + "/objects")).json()) as {
       data: { count: number }[];
     };
@@ -482,9 +486,11 @@ it("allows members to discover only shared CRM collections and rejects writes an
   expect(
     (await member.request(prefix + "/export/shared_contacts")).status,
   ).toBe(403);
-  expect(
-    (await member.request(prefix + "/bootstrap", { method: "POST" })).status,
-  ).toBe(200);
+  const bootstrap = await member.request(prefix + "/bootstrap", {
+    method: "POST",
+  });
+  expect(bootstrap.status).toBe(200);
+  expect(bootstrap.headers.get("X-Savia-Bootstrap-Replica")).toBe("unchanged");
   expect(
     (await member.request(prefix + "/objects/private_contacts")).status,
   ).toBe(403);

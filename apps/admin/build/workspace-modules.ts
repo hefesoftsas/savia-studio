@@ -6,6 +6,16 @@ import {
 } from "../scripts/personal-modules.mjs";
 
 const virtual = "virtual:savia-workspace-modules";
+const adminExports = virtual + "/shared/ra-core";
+// Preserve the import names in immutable releases. Keep optional host code
+// behind its own entry even when the release lists it in the manifest.
+const hostEntries = new Map([
+  ["ra-core", adminExports],
+  [
+    "@/features/studio-engine/custom-plugin-frame",
+    "@/features/personal-plugins/workspace-plugin-frame",
+  ],
+]);
 const prefix = "/workspace-modules/";
 type Key = keyof typeof modules;
 const keys = Object.keys(modules) as Key[];
@@ -38,10 +48,16 @@ export function workspaceModulesPlugin(): Plugin {
       if (id === virtual || id.startsWith(virtual + "/")) return "\0" + id;
     },
     async load(id) {
+      // Workspace modules can request the whole namespace. Give that dynamic
+      // entry its own boundary so the public locale hooks stay tree-shakable.
+      if (id === "\0" + adminExports) return 'export * from "ra-core";';
       if (id === "\0" + virtual) {
         const imports = shared.map(
           (name) =>
-            JSON.stringify(name) + ":()=>import(" + JSON.stringify(name) + ")",
+            JSON.stringify(name) +
+            ":()=>import(" +
+            JSON.stringify(hostEntries.get(name) ?? name) +
+            ")",
         );
         const local = testing
           ? keys.map(

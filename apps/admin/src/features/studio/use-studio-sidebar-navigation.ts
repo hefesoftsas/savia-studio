@@ -12,6 +12,10 @@ import {
 import { useAppLocale } from "@/i18n/core";
 import { localizedExtensionObjectLabel } from "@/features/studio-engine/extension-screens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  getOnlineStatus,
+  subscribeOnlineStatus,
+} from "@/offline/connectivity-status";
 import { useLocation } from "react-router-dom";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { isReadAccessDenied } from "@/queries/read-state";
@@ -100,11 +104,16 @@ export function useStudioSidebarNavigation(enabled: boolean): {
   }, []);
   useEffect(() => {
     window.addEventListener(STUDIO_TENANTS_CHANGED, retryCatalog);
-    return () =>
+    const unsubscribe = subscribeOnlineStatus(() => {
+      if (getOnlineStatus()) retryCatalog();
+    });
+    return () => {
+      unsubscribe();
       window.removeEventListener(STUDIO_TENANTS_CHANGED, retryCatalog);
+    };
   }, [retryCatalog]);
   useEffect(() => {
-    if (!catalogScope) return;
+    if (!catalogScope || !getOnlineStatus()) return;
     let active = true;
     const isCurrent = () =>
       active &&

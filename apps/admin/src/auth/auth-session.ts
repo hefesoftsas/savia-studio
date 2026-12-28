@@ -30,6 +30,13 @@ export type CallbackResult = {
   returnStudioQuery?: string;
 };
 
+/** A superseded request cannot revoke a newer session or grant offline access. */
+export class StaleIdentityError extends Error {
+  constructor() {
+    super("The authenticated session changed during the identity read.");
+  }
+}
+
 export class OAuthCallbackError extends Error {
   constructor(
     message: string,
@@ -45,9 +52,14 @@ export interface AuthSession {
   getAuthorizeUrl(): string;
   handleCallback(): Promise<CallbackResult | void>;
   getAccessToken(): Promise<string | null>;
-  getIdentity(): Promise<UserIdentity>;
+  getIdentity(options?: { waitForAvatar?: boolean }): Promise<UserIdentity>;
   getPermissions(): Promise<AuthPermissions>;
+  /** Start network identity reads through the scoped lease check. */
+  readonly needsIdentityVerification?: boolean;
   checkSession(): Promise<void>;
-  checkOfflineLease?(principalId: string): Promise<void>;
+  checkOfflineLease?(
+    principalId: string,
+    permissions?: AuthPermissions,
+  ): Promise<void>;
   clearSession(): Promise<void>;
 }

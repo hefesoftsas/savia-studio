@@ -2,7 +2,13 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, screen, within, fireEvent } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  screen,
+  within,
+  fireEvent,
+} from "@testing-library/react";
 import { render } from "./locale-test-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import RecordDetail from "../record-detail";
@@ -18,6 +24,58 @@ afterEach(async () => {
   // Radix restores focus in a timer after the dialog unmounts.
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   vi.clearAllMocks();
+  vi.restoreAllMocks();
+});
+it("defers attachment metadata until the connection returns and never reports an empty file list offline", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.spyOn(globalThis, "fetch").mockRejectedValue(
+    new TypeError("Failed to fetch"),
+  );
+  const record = { id: "a", name: "Test" };
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path.startsWith("/files/"))
+      return {
+        data: [
+          {
+            id: "f",
+            field: "file",
+            name: "Notes.txt",
+            size: 124,
+            mime: "text/plain",
+            created_at: "2026-12-01",
+          },
+        ],
+      };
+    return { data: { record, relations: [] } };
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RecordDetail
+        object={{
+          name: "test",
+          label: "Test",
+          description: "",
+          config: makeConfig({
+            file: { type: R2_ATTACHMENT_TYPE, label: "File" },
+          }),
+        }}
+        record={record}
+        onClose={vi.fn()}
+        onRefresh={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/Conéctate para consultar/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Documentos/ }));
+  expect(screen.getByText(/Conéctate para consultar/)).toBeVisible();
+  expect(screen.queryByText(/Todavía no hay archivos/)).not.toBeInTheDocument();
+  const reads = () =>
+    vi.mocked(api).mock.calls.filter(([path]) => path.startsWith("/files/"));
+  expect(reads()).toHaveLength(0);
+  online.mockReturnValue(true);
+  act(() => window.dispatchEvent(new Event("online")));
+  expect(await screen.findByText("Notes.txt")).toBeVisible();
+  expect(reads()).toHaveLength(1);
 });
 it("shows persisted file metadata and download under its attachment field", async () => {
   const record = { id: "record-1", name: "Test" };

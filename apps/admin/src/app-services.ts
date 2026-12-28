@@ -10,6 +10,7 @@ import { DomainClient } from "./api/domain-client";
 import {
   fetchTenantWorkspaces,
   invalidateTenantWorkspaces,
+  trackWorkspaceAccess,
 } from "./api/tenant-workspaces-client";
 import { PersonalIntegrationsClient } from "./api/personal-integrations-client";
 import { VirtualEmployeesClient } from "./api/virtual-employees-client";
@@ -44,6 +45,7 @@ export function createAppServices(
     baseUrl: apiUrl,
     tokenSource: authSession,
   });
+  trackWorkspaceAccess(apiClient, authSession.beginWorkspaceCheck);
   const queryClient = createAdminQueryClient();
   if (typeof window !== "undefined")
     window.addEventListener("savia:principal-changed", (event) => {

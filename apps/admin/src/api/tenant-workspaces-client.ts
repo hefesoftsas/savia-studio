@@ -34,6 +34,18 @@ type WorkspaceCatalog = {
 
 let catalogs = new WeakMap<ApiClient, WorkspaceCatalog>();
 
+// An offline lease can remember which tenant IDs the server confirmed. Keep
+// the actual catalog (labels, URLs and platform entries) in memory only.
+export type BeginWorkspaceCheck = () =>
+  ((ids: number[]) => Promise<void>) | undefined;
+const checks = new WeakMap<ApiClient, BeginWorkspaceCheck>();
+export function trackWorkspaceAccess(
+  client: ApiClient,
+  begin: BeginWorkspaceCheck,
+) {
+  checks.set(client, begin);
+}
+
 export const STUDIO_TENANTS_CHANGED = "savia-studio-tenants-changed";
 
 export function notifyStudioTenantsChanged(): void {
@@ -75,17 +87,37 @@ export async function fetchTenantWorkspaces(
   if (cached) return cached;
   if (catalog.pending) return catalog.pending;
 
+  const recordAccess = checks.get(client)?.();
+  const current = () =>
+    !getSessionReadsPaused() &&
+    getSessionGeneration() === generation &&
+    catalogs.get(client) === catalog;
   catalog.pending = client
     .get<{ data: TenantWorkspace[] }>("/v1/tenant-workspaces")
-    .then(({ data }) => {
-      if (
-        getSessionReadsPaused() ||
-        getSessionGeneration() !== generation ||
-        catalogs.get(client) !== catalog
-      )
+    .then(async ({ data }) => {
+      if (!current())
+        throw new DOMException("The workspace catalog changed.", "AbortError");
+      await recordAccess?.(
+        data
+          .filter(
+            ({ id, kind, tenantId, apiBasePath }) =>
+              kind === "tenant" &&
+              Number.isSafeInteger(tenantId) &&
+              tenantId > 0 &&
+              id === `tenant:${tenantId}` &&
+              apiBasePath === `/v1/studio/${tenantId}`,
+          )
+          .map(({ tenantId }) => tenantId),
+      );
+      if (!current())
         throw new DOMException("The workspace catalog changed.", "AbortError");
       catalog.cached = { data, timestamp: Date.now() };
       return data;
+    })
+    .catch(async (error) => {
+      if (current() && [401, 403, 404, 410].includes(error?.status))
+        await recordAccess?.([]);
+      throw error;
     })
     .finally(() => {
       catalog.pending = undefined;

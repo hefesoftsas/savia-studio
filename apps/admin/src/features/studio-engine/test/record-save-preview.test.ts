@@ -46,3 +46,32 @@ it("publishes a confirmed edit without widening projections or reverting newer r
   publishSavedRow(client, "projects", original, saved);
   expect(client.getQueryCache().getAll()).toHaveLength(0);
 });
+
+it("publishes a local commit only over the exact original projection, including other edits at the same version", () => {
+  const client = createStudioQueryClient();
+  const before = { ...original, updated_at: "2026-01-01" };
+  const local = {
+    ...before,
+    name: "My edit",
+    updated_at: "2026-01-02",
+    hidden: "private",
+  };
+  const list = ["projects", "getList", { page: 1 }];
+  const open = ["open-record", "projects", "1"];
+  const detail = ["record-detail", "projects", "1", 1];
+  const concurrent = { ...before, name: "Other device" };
+  const later = { ...before, updated_at: "2026-01-03" };
+  client.setQueryData(list, { data: [before], total: 1 });
+  client.setQueryData(open, { data: concurrent });
+  client.setQueryData(detail, { data: { record: later } });
+  publishSavedRow(client, "projects", before, local);
+  expect(client.getQueryData(list)).toEqual({ data: [before], total: 1 });
+  publishSavedRow(client, "projects", before, local, "local");
+  expect(client.getQueryData(list)).toEqual({
+    data: [{ ...before, name: "My edit", updated_at: "2026-01-02" }],
+    total: 1,
+  });
+  expect(client.getQueryData(open)).toEqual({ data: concurrent });
+  expect(client.getQueryData(detail)).toEqual({ data: { record: later } });
+  client.clear();
+});

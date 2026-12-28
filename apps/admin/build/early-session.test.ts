@@ -104,6 +104,16 @@ it("preloads the private shell without evaluating routes or repeating the initia
     session: ["auth.js", "shared.js"],
     shell: ["shell.js", "sidebar.js", "tools.js", "shell.css", "tools.css"],
   });
+  const scheduled = privateStartup({
+    ...bundle,
+    "shell.js": { ...bundle["shell.js"], code: "a".repeat(5000) },
+    "sidebar.js": { ...bundle["sidebar.js"], code: "b".repeat(2049) },
+    "tools.js": { ...bundle["tools.js"], code: "c".repeat(2048) },
+  });
+  expect(scheduled).toEqual({
+    ...privateStartup(bundle),
+    shell: ["shell.js", "tools.js", "sidebar.js", "shell.css", "tools.css"],
+  });
 });
 
 it("fails the build when the private home entry cannot be resolved", () => {
@@ -376,12 +386,37 @@ it("drops the estimate on a failed preload and ignores late results", () => {
 it("limits speculative requests without changing dependency order", () => {
   const files = Array.from({ length: 40 }, (_, i) => "asset-" + i + ".js");
   const hints = routeHints({
+    "#/studio": files,
     "#/savia-flows": files,
     "#/savia-request": files,
   });
   const routes = JSON.parse(hints.match(/const routes = (\{.*\});/)![1]);
+  expect(routes["#/studio"]).toEqual(
+    files.slice(0, 5).map((file) => "/" + file),
+  );
   expect(routes["#/savia-flows"]).toEqual(["/asset-0.js", "/asset-1.js"]);
   expect(routes["#/savia-request"]).toEqual(
     files.slice(0, 13).map((file) => "/" + file),
   );
+});
+
+it("keeps the Studio stylesheet in the first five hints before list icons", () => {
+  const files = [
+    "studio.js",
+    "assets/list-icons-aBcDeFgH.js",
+    "popover.js",
+    "labels.js",
+    "controls.js",
+    "studio.css",
+  ];
+  const hints = routeHints({ "#/studio": files });
+  const routes = JSON.parse(hints.match(/const routes = (\{.*\});/)![1]);
+  expect(routes["#/studio"]).toEqual([
+    "/studio.js",
+    "/popover.js",
+    "/labels.js",
+    "/controls.js",
+    "/studio.css",
+  ]);
+  expect(files[1]).toBe("assets/list-icons-aBcDeFgH.js");
 });

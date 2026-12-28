@@ -17,6 +17,13 @@ Creating a collection does not upgrade the database version. Scope includes the
 API environment, principal, domain API prefix and permissions snapshot. No access
 tokens are persisted by this subsystem.
 
+Database version 3 adds an index on the existing outbox `action` field. IndexedDB
+builds it for queued mutations during the upgrade and maintains it for writes
+from older clients. No draft, receipt ID or record is rewritten. An ordinary
+save can now check for pending multi-record forms without loading every
+unrelated edit. The synchronization panel counts pending operations through
+the state index and loads individual edits only for conflicts and errors.
+
 The server manifest declares read-write, read-only or remote capability. Native
 D1 collections support replicas; external connector and business adapters remain
 remote until they implement a durable change feed. File upload, schema editing,
@@ -29,6 +36,14 @@ marks the change as pending synchronization. A record created on this device
 can be moved to trash before its first server confirmation. If synchronization
 assigns a server version before that deletion is queued, reopen the record to
 review its current version before deleting it.
+
+For a versioned edit the table previews changes while the editor saves. After
+the record and outbox entry commit together, Studio keeps the visible values
+in the list and detail until their next read. Several offline edits may share
+one server version. The fast update requires the original timestamp and
+unchanged visible fields, so it cannot overwrite a later local edit. A failed
+local transaction keeps the form open. Server rejections remain actionable
+in the synchronization panel.
 Restoring a record from trash requires connectivity and a server confirmation.
 Synchronize or resolve pending changes to that record first. Once the server
 confirms the restore, Studio refreshes the local list for that collection.
@@ -69,6 +84,18 @@ edit. Deletion tombstones must remain until an explicit cursor reset/retention
 protocol is implemented. A cursor and its downloaded records commit together.
 Local pending edits are protected from incoming remote versions.
 
+When a pull overlaps a local form, Studio checks its parent and children
+before replacing any projections. A removal or redaction quarantines the
+affected mutation, including its related rows, and clears obsolete link
+snapshots. The same transaction writes the other incoming records in groups
+of at most 50 and advances the cursor. A storage error rolls back the entire
+page. Unrelated pending edits keep their local values.
+
+Each push reply is checked against the current outbox entry. A late success
+cannot consume a rejected or quarantined operation, restore a hidden record
+or dismiss a newer conflict. Accepting a readable server version remains an
+explicit action. A record ID mismatch aborts the transaction.
+
 Mutations use stable client record IDs and unique operation IDs. The server commits
 its receipt in the same transaction as the mutation. Repeating a request after a
 lost response returns its existing result. Version conflicts expose the server
@@ -97,6 +124,14 @@ newly linked records. Inverse links whose complete snapshot is unknown remain
 unavailable offline until synchronized. See [related record editing](related-record-editing.md)
 for preparation requirements and limits.
 
+The enqueue transaction reads the collection definition and hydration state
+once per collection. It checks ordinary edits by collection and record ID,
+including removed links, and checks every queued bundle for shared members.
+Enqueue and acknowledgement write at most 50 records per batch within one
+transaction and advance each affected collection revision once. Acknowledgement
+checks current write access again and validates the complete receipt. A failure
+in any batch rolls back the transaction before observers can receive a receipt.
+
 ## Offline access and recovery
 
 A successful online session provisions a twelve-hour offline identity/permission
@@ -108,6 +143,41 @@ An explicit server authentication rejection does not fall back to cached access.
 Replication authorization failures hide the replica and stop retries, preserving
 pending work for recovery. Offline devices cannot learn a revocation until they
 reconnect or the lease expires.
+
+### Reopen a prepared record list
+
+Open the collection online first and wait for **Datos locales disponibles**.
+On a shared Admin host, a tenant administrator can then reload a direct link
+such as `/#/studio?tenantId=42&object=projects&view=records` while disconnected.
+The service worker must have finished caching the application. Simple
+native forms can open on their first offline visit, including create and
+edit screens configured to open as full pages. Forms with
+explicit collection relationships still need current relationship definitions.
+
+This recovery requires the same user, API environment, permissions, explicit
+tenant administrator membership and a complete, authorized native replica.
+The lease keeps only the eligible tenant IDs confirmed by the workspace
+catalog. Its deadline cannot be extended by reading cached data or renewing
+identity alone. A newer catalog denial or removal invalidates the grant.
+An open workspace checks the offline identity and permissions again before
+serving a disconnected request. A workspace reopened from a direct link also
+rechecks its tenant grant. If another tab changes the account or reduces the
+same user's permissions, the old workspace blocks new offline reads and edits.
+Studio checks the catalog again when connectivity returns. The offline grant
+never fills the tenant selector, bypasses dedicated-host verification or
+supplies custom role grants. A first visit, an expired lease, an unprepared
+collection, platform tools and external data still require connectivity.
+
+When disconnected, Admin shows the available sidebar layout and defers
+server preferences, attachment metadata and follow controls. Documents
+without cached metadata show a connection notice. Background synchronization waits
+for connectivity and resumes under the workspace lock. The normal watchdog
+remains active. Explicit failures, including rejected edits and storage
+capacity errors, remain visible.
+
+The [browser checks](guides/record-read-performance.md#local-replica-measurements)
+exercise an offline edit, reload, repeated delivery after a lost
+acknowledgement and denial on a later visit.
 
 The synchronization panel shows preparation, pending writes and conflicts.
 Conflicts can accept the server version or retry local changes. Rejected writes
@@ -150,10 +220,15 @@ Record lists keep bounded pages (25 by default, at most 200). Empty search and
 empty filter constraints use indexed count/page reads instead of scanning each
 record. Compound equality, range, membership and empty predicates resolve from
 existing field indexes. Field substring predicates inspect scalar index keys.
-Unrestricted substring searches inspect documents in batches of 256 on the first
-query; subsequent pages reuse the ordered matching IDs and exact total. Neither
-substring matching nor a first broad filter is constant time. Search keystrokes are coalesced for
-180 ms while the input remains immediately editable.
+An unrestricted text search reads documents in batches of 256. Subsequent
+pages can reuse the matching IDs and total. If a filter or a pipeline stage
+leaves at most 256 candidates in a collection of more than 512 rows, and
+those candidates represent less than one sixteenth of the collection, only
+those candidates need a text check. Field searches inspect their persisted
+keys so that a legacy record without a key behaves the same as in the full
+index scan. This also applies to longer search terms entered while typing.
+The first broad search can still take time proportional to collection size.
+Search keystrokes are coalesced for 180 ms while the input remains editable.
 
 Pages above 20 records virtualize rows with TanStack Virtual, a bounded viewport,
 measured row heights, and six overscan rows. Small pages keep native rows. Column
@@ -202,17 +277,49 @@ offline cache footprint; lazy loading does not imply a smaller total download.
 
 ## Filter cache and pagination
 
-Each open database retains at most eight filtered ID lists and 100,000 IDs in
-aggregate. Records themselves are fetched only for the requested page (except
-initial unrestricted text-search batches). Larger result sets are not cached.
+Each open database shares an eight-entry memory cache across filtered IDs,
+collection ordering, incoming links and summaries. It retains at most 100,000
+IDs in total, including at most 50,000 in any one shared ordering. A summary
+can have at most 128 groups and 16,384 characters of string labels to enter
+the cache. Cached summary rows are copied on read and write. Closing the
+database releases the cache. It never stores complete documents.
+
+Ordinary pagination reads documents only for the requested page. When
+filtered records or incoming links fit on the first page, Studio compares
+their persisted index keys directly. This preserves the ID tie-breaker
+and skips legacy rows without that sort key. Larger results and later
+pages use the ordered index.
+
+Extending a text search can recheck the previous result when at most
+256 records matched and the fields, filters, ordering and data revision
+are unchanged. Initial unrestricted searches read the primary store in
+batches of 256. Field searches and summaries normally walk scalar index
+keys. For more than 512 keys the reader can process repeated values in
+groups of up to 4,096 IDs, then switch to the cursor after four small or
+skipped ranges.
+
+On collections with more than 512 records a text summary with up to 256
+matches can read those records directly. It sums their stored scalar keys
+in ascending ID order within each group to preserve rounding. The summary
+can refine its own match set while the table is still loading. Summary
+IDs never dictate table order. The same cache limits and revision checks
+apply to both readers.
+
+New writes index membership in active array relationships using the existing
+multi-entry index. Membership keys are limited to 16 entries per relationship
+and 256 characters per ID. Larger arrays carry a marker and are checked
+against the original document. The first key also signals coverage for
+short arrays. If old rows lack keys or a literal string resembles an array,
+Studio falls back to checking candidates. Existing replicas need no rebuild.
+
 Every record-changing store transaction also updates `syncState.dataRevision`.
 Queries read that revision, the pull cursor, pending mutation IDs and the page
 in one readonly transaction. Cursor/outbox identity also detects older clients
 that write without advancing the new revision. Delayed cross-tab notifications
 do not determine cache correctness. Mutation
-notifications additionally evict affected collections; empty sync heartbeats do
-not change the revision. Legacy replicas acquire their first revision on the next
-pull. Summaries aggregate scalar group/amount index keys without loading records.
+notifications additionally evict affected collections. Empty sync heartbeats
+leave the revision unchanged. Legacy replicas acquire their first revision on
+the next pull.
 
 Hydrated native collections paginate locally with zero list HTTP calls.
 While the first snapshot is incomplete, an online list, summary or record read
@@ -225,7 +332,8 @@ Foreground provisioning coalesces requests for the same collection, preempts an 
 background pass in the same coordinator, and downloads the requested collection
 before resuming background work. It still needs that collection's complete first
 snapshot. Another tab's Web Lock and explicit full manual synchronization may
-still delay it. Aborted pushes retain their idempotency keys.
+still delay it. Provisioning waits for in-flight pushes before taking priority
+at the next pull boundary.
 
 Remote collections continue to paginate through their backend. Native D1 listing
 uses one batch for count and page, preserving a consistent transaction and
@@ -289,11 +397,36 @@ long pulls. A newly committed edit can interrupt a background pull and request
 another pass under the workspace Web Lock. The pass resumes from the committed
 cursor. It does not interrupt an in-flight push to prioritize a later edit.
 
-A pull page can write records in bulk when it has no removals and none
-of its rows overlap pending edits. The overlap check includes members of
-related-record bundles, even when the parent belongs to another collection.
-Other pages retain per-record redaction and quarantine checks. Index
-updates and the cursor commit in the same transaction. The list can show its first authorized page while replication
+Each record read checks the collection definition and hydration together.
+Hydrated reads skip the queue count. Only a cold online read can use the
+first-page shortcut, and the same snapshot must show that the outbox is
+empty and the workspace is not blocked. A draft in another collection
+can belong to the same related form. After a foreground sync, the reader
+checks the updated definition and readiness again before using local data.
+
+On a new replica, a list can already show the first server page when
+the catalog arrives. Studio publishes the definitions immediately. The
+first catalog alone does not repeat that page request for a collection
+with no sync state or changed records. Finishing the first pull refreshes
+the list even if the result is empty. Record changes, later catalog
+updates, removals and access denials still reach subscribers.
+
+On an online reopen, Studio verifies the principal and policy, refreshes
+the manifest and checks the selected replica before displaying cached rows.
+The same pass continues with queued edits and downloads. When the paired
+bootstrap explicitly confirms the catalog was unchanged, that pass also
+covers the bootstrap. A cold replica normally needs the follow-up check.
+It can skip it only when the same server signal accompanies a full sync
+that started and completed during that request. The check is local to the
+active coordinator. It cannot use a timestamp persisted by another tab.
+An older server, a seed-capable bootstrap, a stopped coordinator or a sync
+error keeps the normal follow-up. Queued edits trigger their own wake-up.
+
+A pull page checks redactions and removals for overlapping edits before
+writing all unprotected rows in bulk. The overlap check includes members
+of related-record bundles, even when the parent belongs to another collection.
+Index updates and the cursor commit in the same transaction. The list can
+show its first authorized page while replication
 continues. Partial snapshot batches avoid repeated list refreshes while
 permissions, local edits and completed snapshots still trigger updates.
 

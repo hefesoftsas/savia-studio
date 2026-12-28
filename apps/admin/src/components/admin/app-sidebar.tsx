@@ -89,6 +89,7 @@ import { SidebarFlowsSkeleton } from "@/components/admin/page-skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import { isReadAccessDenied } from "@/queries/read-state";
+import { useOnlineStatus } from "@/offline/use-online-status";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { WebMcpBridge } from "@/features/webmcp/bridge";
 import { useSaviaRequestWorkspace } from "@/features/savia-request/savia-request-provider";
@@ -392,6 +393,7 @@ function normalizeNavigationText(value: string) {
  * Account and appearance controls intentionally remain outside the reorderable area.
  */
 export function AppSidebar() {
+  const online = useOnlineStatus();
   const notify = useNotify();
   const t = useMessages(adminShellMessages);
   const translate = useTranslate();
@@ -607,7 +609,8 @@ export function AppSidebar() {
   const readRevision = useRef(0);
   const saveInFlight = useRef<typeof savingOperation>(undefined);
   const canPersistLayout =
-    !preferences || Boolean(confirmedLayout && !preferencesReadFailed);
+    !preferences ||
+    (online && Boolean(confirmedLayout && !preferencesReadFailed));
   const openingOrganizer =
     organizing && canPersistLayout && dragTools === undefined;
   const organizationMode = organizing && canPersistLayout && !openingOrganizer;
@@ -799,12 +802,12 @@ export function AppSidebar() {
   }, [preferences]);
 
   useEffect(() => {
-    if (!preferences) setReadingPreferences(false);
+    if (!preferences || !online) setReadingPreferences(false);
     else if (!isLoading) void reloadPreferences();
     return () => {
       readRevision.current += 1;
     };
-  }, [isLoading, preferences, reloadPreferences]);
+  }, [isLoading, preferences, reloadPreferences, online]);
 
   useEffect(() => {
     setOrganizationMode(false);
@@ -815,7 +818,7 @@ export function AppSidebar() {
 
   useRealtimeRefresh({
     topics: ["account"],
-    enabled: !isLoading && Boolean(preferences),
+    enabled: online && !isLoading && Boolean(preferences),
     blocked: saving || organizationMode,
     refresh: reloadPreferences,
   });
@@ -827,7 +830,10 @@ export function AppSidebar() {
   // fija en lugar del layout fallback: así el paso a fallback→guardado no
   // reordena ítems visibles (CLS 0.07 en el trace) sino esqueleto→final.
   const preferencesLoading =
-    Boolean(preferences) && !confirmedLayout && !preferencesReadFailed;
+    online &&
+    Boolean(preferences) &&
+    !confirmedLayout &&
+    !preferencesReadFailed;
 
   const persistLayout = async (nextLayout: SidebarNavigationLayout) => {
     if (
@@ -1282,14 +1288,14 @@ export function AppSidebar() {
               </Button>
             </div>
           ) : null}
-          {preferencesReadFailed ? (
+          {online && preferencesReadFailed ? (
             <ReadRefreshStatus
               refreshing={readingPreferences}
               error={translate("savia.sidebar.loadOrderError")}
               onRetry={() => void reloadPreferences()}
             />
           ) : null}
-          {studioLoadFailure ? (
+          {online && studioLoadFailure ? (
             <ReadRefreshStatus
               refreshing={studioLoadFailure.retrying}
               error={translate(

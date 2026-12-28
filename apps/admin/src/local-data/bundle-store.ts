@@ -2,13 +2,21 @@ import { type StudioRecord } from "@savia/studio-shared/record-runtime";
 import type {
   RelatedRecordBundle,
   RelatedRecordBundleReceipt,
+  RelatedRecordRow,
 } from "@savia/studio-shared/related-records";
 import type {
   RelationDefinition,
   RecordRelationGroup,
 } from "@savia/studio-shared/relations";
 import type { LocalStore } from "./store";
-import type { Mutation, BundleMember, LinkSnapshot } from "./contracts";
+import type {
+  Mutation,
+  BundleMember,
+  CollectionManifest,
+  LinkSnapshot,
+} from "./contracts";
+
+const BUNDLE_WRITE_SIZE = 50;
 
 export function bundleTransaction<T>(s: LocalStore, run: () => Promise<T>) {
   return s.db.transaction(
@@ -29,11 +37,19 @@ export async function pendingBundle(
   collection: string,
   id: string,
 ) {
-  return (await s.db.outbox.toArray()).find(
-    (m) =>
-      !m.quarantined &&
-      m.bundle?.members.some((r) => r.collection === collection && r.id === id),
-  );
+  // A child may live in a different collection from the parent that owns
+  // the operation. Check every bundle, without cloning ordinary drafts.
+  return s.db.outbox
+    .where("action")
+    .equals("bundle")
+    .filter(
+      (m) =>
+        !m.quarantined &&
+        !!m.bundle?.members.some(
+          (r) => r.collection === collection && r.id === id,
+        ),
+    )
+    .first();
 }
 export async function enqueueBundle(
   s: LocalStore,
@@ -91,40 +107,86 @@ function enqueueValidatedBundle(
     )
       throw new Error("Bundle exceeds 10 groups or 100 rows");
     const members: BundleMember[] = [];
-    const queued = await s.db.outbox.toArray();
-    async function member(
-      name: string,
-      row: {
-        id?: string;
-        clientId?: string;
-        version?: number;
-        data?: Record<string, unknown>;
-      },
-      isParent = false,
-    ) {
-      const metadata = await s.db.collections.get(name);
-      if (
-        metadata?.capability !== "read-write" ||
-        !(await s.db.syncState.get(name))?.hydrated
-      )
+    const [lastSequence, queuedBundles] = await Promise.all([
+      s.db.outbox.orderBy("sequence").lastKey(),
+      s.db.outbox.where("action").equals("bundle").toArray(),
+    ]);
+    const recordKey = (name: string, id: string) => JSON.stringify([name, id]);
+    // Bundle members can belong to another collection. Ordinary mutations
+    // are checked through their compound index without loading their payloads.
+    const bundledRecords = new Set<string>();
+    for (const mutation of queuedBundles)
+      for (const member of mutation.bundle?.members ?? [])
+        bundledRecords.add(recordKey(member.collection, member.id));
+    const memberKeys = new Set<string>();
+    const manifests = new Map<string, CollectionManifest>();
+    async function manifest(name: string) {
+      const cached = manifests.get(name);
+      if (cached) return cached;
+      const [metadata, state] = await Promise.all([
+        s.db.collections.get(name),
+        s.db.syncState.get(name),
+      ]);
+      if (metadata?.capability !== "read-write" || !state?.hydrated)
         throw new Error(
           "Every bundle collection must be writable and downloaded locally",
         );
-      const id = row.id ?? row.clientId ?? crypto.randomUUID();
-      if (!row.id) row.clientId = id;
-      if (members.some((m) => m.collection === name && m.id === id))
-        throw new Error("A bundle cannot contain a record twice");
-      if (
-        queued.some(
-          (m) =>
-            (m.collection === name && m.id === id) ||
-            m.bundle?.members.some((r) => r.collection === name && r.id === id),
-        )
-      )
-        throw new Error(
-          "This record has pending changes; synchronize or resolve them first",
-        );
-      const before = await s.get(name, id);
+      manifests.set(name, metadata);
+      return metadata;
+    }
+    async function addMembers(
+      name: string,
+      rows: RelatedRecordRow[],
+      isParent = false,
+    ) {
+      if (!rows.length) return [];
+      const metadata = await manifest(name);
+      const documents: StudioRecord[] = [];
+      for (let start = 0; start < rows.length; start += BUNDLE_WRITE_SIZE) {
+        const batch = rows.slice(start, start + BUNDLE_WRITE_SIZE);
+        const keys = batch.map((row): [string, string] => {
+          const id = row.id ?? row.clientId ?? crypto.randomUUID();
+          if (!row.id) row.clientId = id;
+          const key = recordKey(name, id);
+          if (memberKeys.has(key))
+            throw new Error("A bundle cannot contain a record twice");
+          if (bundledRecords.has(key))
+            throw new Error(
+              "This record has pending changes; synchronize or resolve them first",
+            );
+          memberKeys.add(key);
+          return [name, id];
+        });
+        const [queued, before] = await Promise.all([
+          s.db.outbox.where("[collection+id]").anyOf(keys).firstKey(),
+          s.db.records.bulkGet(keys),
+        ]);
+        if (queued !== undefined)
+          throw new Error(
+            "This record has pending changes; synchronize or resolve them first",
+          );
+        for (const [i, row] of batch.entries())
+          documents.push(
+            member(
+              name,
+              metadata,
+              row,
+              keys[i][1],
+              before[i]?.document,
+              isParent,
+            ),
+          );
+      }
+      return documents;
+    }
+    function member(
+      name: string,
+      metadata: CollectionManifest,
+      row: RelatedRecordRow,
+      id: string,
+      before: StudioRecord | undefined,
+      isParent: boolean,
+    ) {
       if (row.id && (!before || before.deleted_at))
         throw new Error("Related record is unavailable locally");
       if (!row.id && before) throw new Error("Client record ID already exists");
@@ -199,7 +261,7 @@ function enqueueValidatedBundle(
       members.push({ collection: name, id, before, document });
       return document;
     }
-    const parent = await member(collection, input.record, true);
+    const [parent] = await addMembers(collection, [input.record], true);
     const prior = await s.db.linkSnapshots.get([collection, parent.id]);
     const groups: LinkSnapshot["groups"] = structuredClone(prior?.groups ?? []);
     const seen = new Set<string>();
@@ -227,17 +289,21 @@ function enqueueValidatedBundle(
         definition.sourceObject === collection
           ? definition.targetObject
           : definition.sourceObject;
-      const ids: string[] = [];
-      for (const row of group.rows) ids.push((await member(target, row)).id);
+      const ids = (await addMembers(target, group.rows)).map((row) => row.id);
       // Removed links also own their records until the atomic operation completes.
-      for (const id of group.previousIds ?? [])
-        if (!ids.includes(id)) await member(target, { id });
+      const selected = new Set(ids);
+      await addMembers(
+        target,
+        (group.previousIds ?? [])
+          .filter((id) => !selected.has(id))
+          .map((id) => ({ id })),
+      );
       const snapshot = { definition, ids };
       const index = groups.findIndex((g) => g.definition.id === definition.id);
       if (index < 0) groups.push(snapshot);
       else groups[index] = snapshot;
     }
-    const parentMetadata = (await s.db.collections.get(collection))!;
+    const parentMetadata = manifests.get(collection)!;
     const effective: Record<string, unknown> = Object.fromEntries(
       Object.keys(parentMetadata.object.config.fields).map((key) => [
         key,
@@ -265,7 +331,8 @@ function enqueueValidatedBundle(
       collection,
       id: parent.id,
       action: "bundle",
-      sequence: queued.reduce((n, m) => Math.max(n, m.sequence), 0) + 1,
+      sequence:
+        Math.max(0, typeof lastSequence === "number" ? lastSequence : 0) + 1,
       state: "pending",
       before: members[0].before,
       bundle: {
@@ -275,19 +342,43 @@ function enqueueValidatedBundle(
         groups,
       },
     };
-    for (const m of members) {
-      if (m.collection !== collection || m.id !== parent.id)
-        await s.db.linkSnapshots.delete([m.collection, m.id]);
-      await s.db.records.put(await s.row(m.collection, m.document));
-      await s.touch(m.collection);
-    }
-    await s.db.linkSnapshots.put({ collection, id: parent.id, groups });
+    await writeBundleProjection(s, members, manifests, {
+      collection,
+      id: parent.id,
+      groups,
+    });
     await s.db.outbox.add(mutation);
     return {
       data: { ...parent, _localPending: true },
       input: structuredClone(input),
     };
   });
+}
+async function writeBundleProjection(
+  s: LocalStore,
+  members: BundleMember[],
+  manifests: Map<string, CollectionManifest>,
+  parent: LinkSnapshot,
+) {
+  // Keep all writes in the bundle transaction, while limiting each batch
+  // and updating the collection revision only once per collection.
+  for (let start = 0; start < members.length; start += BUNDLE_WRITE_SIZE) {
+    const batch = members.slice(start, start + BUNDLE_WRITE_SIZE);
+    const links = batch
+      .filter((m) => m.collection !== parent.collection || m.id !== parent.id)
+      .map((m): [string, string] => [m.collection, m.id]);
+    if (links.length) await s.db.linkSnapshots.bulkDelete(links);
+    const rows = await Promise.all(
+      batch.map((m) => {
+        const metadata = manifests.get(m.collection);
+        if (!metadata) throw new Error("Unknown bundle collection");
+        return s.row(m.collection, m.document, metadata);
+      }),
+    );
+    await s.db.records.bulkPut(rows);
+  }
+  for (const name of manifests.keys()) await s.touch(name);
+  await s.db.linkSnapshots.put(parent);
 }
 export async function acknowledgeBundle(
   s: LocalStore,
@@ -300,12 +391,12 @@ export async function acknowledgeBundle(
     if (!current?.bundle || current.quarantined || current.state !== "pending")
       return;
     // A response arriving after access was revoked must not reveal hidden replicas.
-    for (const member of current.bundle.members)
-      if (
-        (await s.db.collections.get(member.collection))?.capability !==
-        "read-write"
-      )
-        return;
+    const names = [...new Set(current.bundle.members.map((m) => m.collection))];
+    const manifests = new Map<string, CollectionManifest>();
+    for (const metadata of await s.db.collections.bulkGet(names)) {
+      if (metadata?.capability !== "read-write") return;
+      manifests.set(metadata.name, metadata);
+    }
     const requested = current.bundle.input.relations;
     if (
       !result?.data ||
@@ -330,8 +421,9 @@ export async function acknowledgeBundle(
         throw new Error("Incomplete bundle acknowledgement");
     }
     const groups = structuredClone(current.bundle.groups);
-    await s.db.records.put(await s.row(current.collection, result.data));
-    await s.touch(current.collection);
+    const members: BundleMember[] = [
+      { collection: current.collection, id: current.id, document: result.data },
+    ];
     for (const group of result.related) {
       const definition = current.bundle.definitions.find(
         (d) => d.id === group.relationId,
@@ -341,15 +433,12 @@ export async function acknowledgeBundle(
         definition.sourceObject === current.collection
           ? definition.targetObject
           : definition.sourceObject;
-      for (const record of group.records) {
-        await s.db.records.put(await s.row(target, record));
-        await s.db.linkSnapshots.delete([target, record.id]);
-      }
-      await s.touch(target);
+      for (const record of group.records)
+        members.push({ collection: target, id: record.id, document: record });
       const snapshot = groups.find((g) => g.definition.id === definition.id);
       if (snapshot) snapshot.ids = group.records.map((r) => r.id);
     }
-    await s.db.linkSnapshots.put({
+    await writeBundleProjection(s, members, manifests, {
       collection: current.collection,
       id: current.id,
       groups,

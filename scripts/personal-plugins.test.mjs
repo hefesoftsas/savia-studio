@@ -224,7 +224,20 @@ test("validates each workspace module independently and keeps the release catalo
       /react-dom|jsx-dev-runtime/,
     );
   }
-  assert.deepEqual([...usedHostImports].sort(), [...shared].sort());
+  // Existing My Day and Bookings releases request the React Admin namespace
+  // for their tooltips. Current localized controls must not pull it into boot.
+  assert.equal(usedHostImports.has("ra-core"), false);
+  const { buildWorkspaceModule } =
+    await import("../apps/admin/scripts/build-workspace-module.mjs");
+  const previous = await buildWorkspaceModule({
+    entry: 'export { useTranslate } from "ra-core";',
+    shared,
+  });
+  assert.deepEqual(previous.imports, ["ra-core"]);
+  assert.deepEqual(
+    [...usedHostImports, ...previous.imports].sort(),
+    [...shared].sort(),
+  );
 });
 
 test("upgrades only matched snapshots and retains explicit deletion, disablement and custom releases", async () => {

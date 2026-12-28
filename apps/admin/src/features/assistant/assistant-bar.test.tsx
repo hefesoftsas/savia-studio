@@ -1,4 +1,6 @@
+import { rotateSessionScope } from "@/auth/session-scope";
 import {
+  act,
   cleanup,
   fireEvent,
   render as rtlRender,
@@ -249,6 +251,87 @@ describe("AssistantBar History & Thread Switching", () => {
     await screen.findByLabelText("Mensaje para el asistente");
     expect(services.authProvider.getIdentity).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    "same tenant",
+    "different tenant",
+    "removed membership",
+    "new principal",
+    "new input",
+    "new thread",
+  ])(
+    "restores an unsent draft only in its verified panel scope with %s",
+    async (scenario) => {
+      const user = userEvent.setup();
+      const services = createMockServices();
+      const tenant = {
+        activeTenantId: 42,
+        tenants: [
+          { id: 42, name: "First" },
+          { id: 43, name: "Second" },
+        ],
+      };
+      let verify!: (value: typeof tenant) => void;
+      const pending = new Promise<typeof tenant>((resolve) => {
+        verify = resolve;
+      });
+      services.assistantConfiguration.activeTenant = vi
+        .fn()
+        .mockResolvedValueOnce(tenant)
+        .mockReturnValue(pending);
+      render(
+        <AppServicesProvider services={services}>
+          <AssistantBar />
+        </AppServicesProvider>,
+      );
+      const trigger = screen.getByRole("button", { name: "Abrir asistente" });
+      await user.click(trigger);
+      await screen.findByLabelText("Espacio de trabajo activo", {}, { timeout: 5000 });
+      const label = "Mensaje para el asistente";
+      const composer = screen.getByLabelText(label);
+      await user.type(composer, "Private draft");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByLabelText(label)).toBeNull());
+      if (scenario === "new principal")
+        act(() => rotateSessionScope("principal-change"));
+      await user.click(trigger);
+      let reopened = await screen.findByLabelText(label);
+      expect(reopened).toHaveValue("");
+      if (scenario === "new thread") {
+        await user.click(
+          screen.getByRole("button", { name: "Nueva conversación" }),
+        );
+        await waitFor(() => expect(reopened).not.toBeInTheDocument());
+        reopened = await screen.findByLabelText(label);
+      }
+      if (scenario === "new input") await user.type(reopened, "Replacement");
+      await act(async () => {
+        verify({
+          ...tenant,
+          activeTenantId: scenario === "different tenant" ? 43 : 42,
+          tenants:
+            scenario === "removed membership"
+              ? [{ id: 44, name: "Other" }, tenant.tenants[1]]
+              : tenant.tenants,
+        });
+        await pending;
+      });
+      await screen.findByLabelText("Espacio de trabajo activo");
+      expect(reopened).toHaveValue(
+        scenario === "same tenant"
+          ? "Private draft"
+          : scenario === "new input"
+            ? "Replacement"
+            : "",
+      );
+      expect(JSON.stringify(window.localStorage)).not.toContain(
+        "Private draft",
+      );
+      expect(JSON.stringify([...serverThreads.values()])).not.toContain(
+        "Private draft",
+      );
+    },
+  );
 
   it("preserves the general assistant draft while a plugin provider is open", async () => {
     const user = userEvent.setup();

@@ -28,8 +28,14 @@ const adminChunks = new Map([
   ["components/ui/pagination.tsx", "display-controls"],
   ["i18n/locales/pagination.ts", "display-controls"],
   ["components/ui/textarea.tsx", "display-controls"],
-  ["i18n/core.ts", "ui-base"],
+  // Locale and connectivity checks run on public pages as well as in Admin.
+  // Following every import here also pulls in the full React Admin namespace.
+  ["i18n/core.ts", "boot-common"],
+  ["i18n/app-locale.ts", "boot-common"],
+  ["components/admin/use-loading-delay.ts", "boot-common"],
+  ["offline/connectivity-status.ts", "boot-common"],
   ["lib/utils.ts", "ui-base"],
+  ["auth/auth-session.ts", "http-common"],
   ["api/request-timeout.ts", "http-common"],
   ["api/response-body-timeout.ts", "http-common"],
   ["api/response-media-type.ts", "http-common"],
@@ -49,8 +55,11 @@ const adminChunks = new Map([
   ["features/savia-request/savia-request-route.ts", "session-hooks"],
   ["features/studio-engine/use-lookup-icon.ts", "session-hooks"],
   ["features/studio/studio-navigation.ts", "session-hooks"],
+  ["features/studio/studio-route.ts", "session-hooks"],
+  ["features/workspace-catalog/metadata.ts", "session-hooks"],
   ["features/tenant-branding/tenant-branding-provider.tsx", "session-hooks"],
   ["features/tenants/current-tenant-query.ts", "session-hooks"],
+  ["features/tenants/local-studio-workspace.ts", "session-hooks"],
   ["features/tenants/use-current-tenant.ts", "session-hooks"],
   ["i18n/locales/realtime-messages.ts", "session-hooks"],
   ["queries/query-policy.ts", "session-hooks"],
@@ -64,13 +73,40 @@ const adminChunks = new Map([
   ["realtime/use-realtime-query.ts", "session-hooks"],
   ["realtime/use-realtime-refresh.tsx", "session-hooks"],
   ["components/ui/skeleton.tsx", "loading-ui"],
+  ["components/ui/table.tsx", "loading-ui"],
+  ["components/admin/route-loading.tsx", "loading-ui"],
+  ["i18n/locales/skeletons.ts", "loading-ui"],
+  ["i18n/locales/background-refresh.ts", "loading-ui"],
   ["components/admin/page-skeletons.tsx", "loading-ui"],
   ["components/admin/table-skeleton.tsx", "loading-ui"],
   ["components/admin/read-refresh-status.tsx", "loading-ui"],
 ]);
 
+// These exports back the shared locale store. Leave forms, controllers
+// and the package namespace with the screens that actually request them.
+const localeModules = new Set([
+  "i18n/I18nContext.js",
+  "i18n/substituteTokens.js",
+  "i18n/useI18nProvider.js",
+  "i18n/useLocaleState.js",
+  "i18n/useSetLocale.js",
+  "store/StoreContext.js",
+  "store/StoreContextProvider.js",
+  "store/useStoreContext.js",
+  "store/useStore.js",
+  "store/memoryStore.js",
+  "util/useEvent.js",
+]);
+const adminDist = "/node_modules/ra-core/dist/";
+
 export function adminModuleChunk(id: string) {
   const clean = id.replaceAll("\\", "/").split("?")[0]!;
+  const index = clean.lastIndexOf(adminDist);
+  if (
+    clean.endsWith("/packages/studio-shared/src/plugin-localization.ts") ||
+    (index !== -1 && localeModules.has(clean.slice(index + adminDist.length)))
+  )
+    return "boot-common";
   // All four list and editor consumers already import the private hooks.
   // Avoid a separate HTTP/1 request for this small, dependency-free helper.
   if (clean.endsWith("/node_modules/ra-core/dist/util/shallowEqual.js"))
@@ -164,9 +200,9 @@ const privateContexts = new Set([
 
 export function privateContextChunk(id: string) {
   const path = id.replaceAll("\\", "/").split("?")[0]!;
-  const marker = "/node_modules/ra-core/dist/";
-  const index = path.lastIndexOf(marker);
-  return index !== -1 && privateContexts.has(path.slice(index + marker.length))
+  const index = path.lastIndexOf(adminDist);
+  return index !== -1 &&
+    privateContexts.has(path.slice(index + adminDist.length))
     ? "session-hooks"
     : null;
 }
@@ -213,6 +249,8 @@ function collectionFocusChunk(id: string) {
 }
 
 const isolatedGroups = new Set([
+  "boot-common",
+  "loading-ui",
   "positioned-labels",
   "entry-controls",
   "office-storage-icons",
@@ -267,12 +305,22 @@ const pagesIcons = new Set([
   "play",
   "upload",
 ]);
+const loadingIcons = new Set([
+  "arrow-left",
+  "arrow-right",
+  "bell",
+  "building-2",
+  "circle-alert",
+  // The header always shows the guide button, even outside a records list.
+  "circle-question-mark",
+  "download",
+  "loader-circle",
+]);
 const listIcons = new Set([
   "arrow-down-a-z",
   "boxes",
   "check",
   "circle-check",
-  "circle-question-mark",
   "ellipsis",
   "file-spreadsheet",
   "paperclip",
@@ -301,7 +349,7 @@ export function saviaManualChunk(id: string): string | undefined {
     (icon[1] === "arrow-up" || icon[1] === "arrow-down")
   )
     return "sort-arrows";
-  if (icon && !normalized.includes("?") && icon[1] === "download")
+  if (icon && !normalized.includes("?") && loadingIcons.has(icon[1]!))
     return "loading-ui";
   if (icon && !normalized.includes("?") && listIcons.has(icon[1]!))
     return "list-icons";
@@ -331,15 +379,19 @@ export function saviaManualChunk(id: string): string | undefined {
     pkgPath.startsWith("lucide/")
   )
     return "icons";
+  // Public bootstrap needs React before it knows whether a router is needed.
+  if (
+    pkgPath === "react-router" ||
+    pkgPath.startsWith("react-router/") ||
+    pkgPath === "react-router-dom" ||
+    pkgPath.startsWith("react-router-dom/")
+  )
+    return "router-vendor";
   if (
     pkgPath === "react" ||
     pkgPath.startsWith("react/") ||
     pkgPath === "react-dom" ||
     pkgPath.startsWith("react-dom/") ||
-    pkgPath === "react-router" ||
-    pkgPath.startsWith("react-router/") ||
-    pkgPath === "react-router-dom" ||
-    pkgPath.startsWith("react-router-dom/") ||
     pkgPath === "scheduler" ||
     pkgPath.startsWith("scheduler/")
   )

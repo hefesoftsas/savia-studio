@@ -16,6 +16,7 @@ import {
 } from "@/auth/logout-progress";
 import { createCollectionFollowClient } from "./client";
 import { notificationReadKey } from "./queries";
+import { useOnlineStatus } from "@/offline/use-online-status";
 
 type FollowClient = ReturnType<typeof createCollectionFollowClient>;
 type FollowChange = {
@@ -56,6 +57,7 @@ export function CollectionFollow({
   const queryClient = useQueryClient();
   const sessionGeneration = useSessionGeneration();
   const readsPaused = useSessionReadsPaused();
+  const online = useOnlineStatus();
   const queryKey = followKey(sessionGeneration, "follows", tenantId);
   const mutationKey = [
     ...followKey(sessionGeneration, "follow", tenantId),
@@ -65,7 +67,7 @@ export function CollectionFollow({
   const busy = useIsMutating(mutationFilter) > 0;
   const follows = useQuery({
     queryKey,
-    enabled: !readsPaused,
+    enabled: online && !readsPaused,
     subscribed: !readsPaused,
     meta: { discardOnNotFound: true },
     queryFn: ({ signal }) => client.follows(signal),
@@ -133,6 +135,9 @@ export function CollectionFollow({
     });
   };
 
+  // Following a collection is an online-only action. Do not replace an
+  // intentional offline state with an error for a read we cannot perform.
+  if (!online && !actionFailed) return null;
   if (follows.data === undefined && !follows.isError)
     return (
       <span role="status" className="text-sm text-muted-foreground">
@@ -148,14 +153,14 @@ export function CollectionFollow({
           variant="ghost"
           size="sm"
           className="max-sm:h-11"
-          disabled={busy || readsPaused}
+          disabled={!online || busy || readsPaused}
           aria-pressed={following}
           onClick={toggle}
         >
           {t(following ? "unfollow" : "follow")}
         </Button>
       )}
-      {follows.isError && (
+      {online && follows.isError && (
         <>
           <span role="status" className="text-sm text-muted-foreground">
             {t("followLoadError")}

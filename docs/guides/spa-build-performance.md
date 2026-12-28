@@ -27,8 +27,32 @@ into the React bundle. The compact brand factory belongs to the shared
 icons chunk explicitly so the extension host cannot absorb it into its much larger
 manually selected chunk.
 
-Admin uses Rolldown code splitting groups. The shared button, localization
-helpers and class name utilities take priority over the private groups.
+Admin uses Rolldown code splitting groups. The shared button and class
+name utilities take priority over private groups. A separate group includes
+the locale store, a loading timer and the public connectivity observer.
+It follows only the listed modules. Loading placeholders use the same
+restriction. Keeping the router separate from React lets the public shell
+render without initializing routing.
+
+The virtual workspace registry exposes the React Admin package through a
+separate dynamic entry. Installed modules still receive its named exports,
+and both sides use the same React contexts. A direct dynamic import of
+the package entry combined with static locale imports can move its forms,
+controllers and export tools into the initial bundle. The production build
+fixture in `apps/admin/build/manual-chunks.test.ts` checks both sides of
+this boundary.
+
+Workspace release validation uses Zod Mini with the same coordinate,
+API version, import and asset checks. The current calendar and meeting
+controls take their translated labels from the host. Older releases can
+still request the full React Admin namespace. See the
+[module compatibility checks](personal-plugin-lifecycle.md#prepublication-checks).
+
+The quick tour button is part of the header. Its screen descriptions and
+plugin inspection code load when the user opens the guide. The offline
+worker precaches this module so that the guide is also available after a
+disconnected reload. Changing routes while it loads discards the old tour.
+
 Keep the release catalog outside the session hooks group. The hosted catalog
 imports metadata that reads navigation sections and extends the shared registry
 during module initialization. Grouping the catalog with those exports creates
@@ -36,9 +60,10 @@ a cycle that prevents the login screen from opening.
 
 The session hooks group includes only explicitly listed modules. Capturing
 its transitive dependencies also moves the connectivity check used by
-public update recovery into this group. The build rejects that dependency
-from boot and the static dependencies of the six public routes. It also limits the boot closure to 170,000 gzip bytes and the
-private shell to 318,000 gzip bytes across at most 20 JavaScript and CSS files. Optional Radix controls
+public update recovery into this group. The stricter navigation check
+excludes session hooks from boot and the six public routes. Its targets
+are 170,000 gzip bytes for boot and 301,000 gzip bytes across at most
+20 JavaScript and CSS files for the private shell. Optional Radix controls
 and notification libraries follow their consumers. The organization
 picker uses seven booking access messages. The full calendar catalog
 loads with the booking features.
@@ -60,6 +85,11 @@ record synchronization code when opening a local workspace and precaches it
 in the offline service worker. Direct links start loading the Studio and Savia
 Request workspaces as soon as the shell confirms access. In Studio, spreadsheet
 imports, collection operations, and extension management load when opened.
+The table uses the existing Studio translations for the import and export
+buttons. Opening the CSV importer starts loading the drawer and import code
+together. Local reads recognize the exact empty filter serialized by the
+table. Other filters still load the schema and undergo validation before
+the IndexedDB transaction starts.
 User and tenant administration load when their routes open. The tenant
 screens remain in the offline shell. Build verification requires a separate
 tenant entry outside the initial My Day dependency graph and checks that
@@ -67,9 +97,21 @@ the generated worker includes that entry.
 
 Studio references the global theme during compilation. Both the Admin
 entry and the standalone performance fixture import that theme once.
-The build limits the Studio records graph to 504,000 gzip bytes and
-stylesheets beyond the private shell to 16,000 gzip bytes. The generated
+The navigation check targets 496,000 gzip bytes for Studio records and
+16,000 gzip bytes for stylesheets beyond the private shell. The generated
 offline worker must include each of those stylesheets.
+
+The records toolbar reads its two import captions from the Studio
+workspace catalog. The larger automation catalog and CSV importer load
+when the user opens the import panel. The browser check in
+[record read performance](record-read-performance.md) exercises that path.
+
+The offline shell collector runs at `writeBundle` after Vite has removed
+temporary JavaScript entries for CSS-only chunks. Workbox enumerates the
+files in the output directory and keeps the selected scripts, styles and
+top-level assets. A required file missing from that list fails the build.
+A single missing URL could otherwise prevent the entire replacement worker
+from installing. The embedded Flows application remains on demand.
 
 The gateway serves canonical asset URLs. Cloudflare negotiates transport
 compression; it does not use the former manually generated `.gz` and `.br`
@@ -101,7 +143,12 @@ include the selected release manifest, its assets and the shared host imports it
 The release build retains the existing 85 MB originals, 1.5 MB compressed boot
 and 2 MB compressed My Day limits. The separate `verify:navigation` command
 checks stricter route budgets and lazy entry points. These targets were
-developed for standalone screens. Flows and Request limit speculative hints to 2 and 13 assets respectively.
+developed for standalone screens. Flows, Studio and Request limit speculative
+hints to 2, 5 and 13 assets respectively. Studio gives its stylesheet
+priority over the list icons. A direct link to a tenant's records list
+can also preload Dexie without opening a database. The authorized route
+still loads any remaining dependencies. Slow connections and data saver
+mode suppress speculative route hints.
 Pages and Office Suite ship as workspace modules. They resolve their installed
 release after sign-in, so static direct-link hints only apply to standalone
 entries. Office assets stay out of the My Day startup graph.
@@ -121,6 +168,59 @@ oversized startup dependencies and optional editor/Flows code in My Day's initia
 dependency closure. Run checks serially with a bounded Node heap on local machines.
 
 These changes do not provision services, deploy an environment, or enable Flows.
+
+### Local comparison of startup dependencies
+
+The following production builds use the same installed dependencies and
+widget layout sources, without environment files. The reference is
+`9c6ce21d5c`. Sizes are decimal kB with each asset compressed separately.
+Each row is a complete dependency graph. The graphs overlap, so adding
+the rows would count shared files more than once.
+
+| Entry | Before, kB | After, kB | Change | Files before | Files after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Boot | 300.50 | 142.04 | −52.7% | 7 | 10 |
+| Public routes combined | 406.94 | 250.74 | −38.4% | 28 | 32 |
+| Private shell | 453.37 | 366.66 | −19.1% | 30 | 34 |
+| Studio page | 479.26 | 394.35 | −17.7% | 35 | 40 |
+| Studio records | 665.63 | 565.71 | −15.0% | 57 | 61 |
+| Savia Request | 754.00 | 681.23 | −9.7% | 73 | 79 |
+| Office home | 497.32 | 410.60 | −17.4% | 33 | 37 |
+| Pages home | 869.74 | 783.28 | −9.9% | 34 | 38 |
+| Signed-in My Day | 1,132.58 | 1,031.40 | −8.9% | 42 | 42 |
+| Early session refresh | 10.70 | 11.53 | +7.8% | 4 | 4 |
+
+The private shell and the records graph each gained four files. The early
+refresh now checks the session scope and stays below its 20 kB budget.
+The service worker precaches 174 entries including the optional tour and
+the frame needed by offline plugin screens. Every URL in the generated
+manifest resolved to a build file. The startup graphs exclude this
+background work. See [record read performance](record-read-performance.md)
+for timings in a browser with the actual worker installed.
+
+| Offline installation | Files | Original bytes | Per-file gzip bytes |
+| --- | ---: | ---: | ---: |
+| Reference | 169 | 4,825,980 | 2,063,684 |
+| Before excluding retired artwork | 181 | 4,745,585 | 2,052,190 |
+| Current | 174 | 4,317,995 | 1,631,538 |
+
+The installer skips the duplicate `logo.png` and the retired v3 and v4
+touch and maskable icons. Their public URLs remain available online for
+earlier manifests. It retains the current regular v3 icons, v5 maskable
+and touch icons, the splash, the WebP logo and its PNG fallback. This
+change affected only `sw.js` in two otherwise identical builds. The byte
+counts cover the complete manifest. Actual requests depend on the prior
+installation, the HTTP cache and the server's encoding.
+
+The release size check passed. The stricter navigation check still fails
+on Office at 410,599 bytes against a 360,000 byte budget, down from
+497,315 bytes. Pages, the private shell and Studio records also exceed
+their stricter size targets. All four exceed the file count targets.
+The check still expects standalone Pages and booking entries including
+the document pane, editor and menu. Current workspace releases bundle
+those components inside the versioned screen. Changing the release
+format requires compatibility checks with installed modules. No limit
+or required entry was relaxed for these measurements.
 
 ## Interactive navigation checks
 

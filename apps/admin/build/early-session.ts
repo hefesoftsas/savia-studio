@@ -54,8 +54,22 @@ export function privateStartup(bundle: Record<string, Entry>) {
   const session = [...visited].filter((name) => name !== refresh);
   visit(find("/src/main.tsx"));
   const boot = new Set([...visited, ...styles]);
-  visit(find("/src/app.tsx"));
+  const app = find("/src/app.tsx");
+  visit(app);
   const shell = [...visited, ...styles].filter((name) => !boot.has(name));
+  // Start the app, then let small private scripts free HTTP/1 connections
+  // for the refresh POST. Keep all hints low priority and in graph order
+  // within each group. CSS stays last and Vite still owns evaluation.
+  const early = (name: string) => {
+    const chunk = bundle[name];
+    return (
+      name === app ||
+      (chunk?.type === "chunk" &&
+        chunk.code !== undefined &&
+        chunk.code.length <= 2048)
+    );
+  };
+  shell.sort((a, b) => Number(early(b)) - Number(early(a)));
   const base = new Set([...visited, ...styles]);
   function route(...suffixes: string[]) {
     visited.clear();
@@ -174,14 +188,25 @@ export function routeHints(
   // Bound speculative requests. The route loader fetches the remaining
   // dependencies normally once access has been confirmed.
   const limits: Record<string, number> = {
+    "#/studio": 5,
     "#/savia-flows": 2,
     "#/savia-request": 13,
   };
   const urls = Object.fromEntries(
-    Object.entries(routes).map(([path, files]) => [
-      path,
-      files.slice(0, limits[path] ?? files.length).map((name) => "/" + name),
-    ]),
+    Object.entries(routes).map(([path, files]) => {
+      const limit = limits[path] ?? files.length;
+      // The shell no longer loads the list icons. Keep the Studio stylesheet
+      // ahead of these icons when the direct link exceeds its hint budget.
+      const priority =
+        path === "#/studio" && files.length > limit
+          ? [...files].sort(
+              (a, b) =>
+                Number(a.includes("/list-icons-")) -
+                Number(b.includes("/list-icons-")),
+            )
+          : files;
+      return [path, priority.slice(0, limit).map((name) => "/" + name)];
+    }),
   );
   return `if (location.pathname === "/" && navigator.onLine !== false) {
   const requested = location.hash;

@@ -8,7 +8,10 @@ import {
 import { adminServiceProxy } from "./build/service-proxy.ts";
 import { pluginDevelopmentReload } from "./build/plugin-development.ts";
 import { officePlugin } from "./build/office-plugin.ts";
-import { collectOfflineShellAssets } from "./build/offline-shell-assets.ts";
+import {
+  collectOfflineShellAssets,
+  offlineShellManifest,
+} from "./build/offline-shell-assets.ts";
 import { reactSandboxPlugin } from "./build/react-sandbox-plugin.ts";
 import { pluginIdeRuntimePlugin } from "./build/plugin-ide-runtime.ts";
 import { nativePolyglotEntries } from "./build/polyglot-entries.ts";
@@ -31,7 +34,9 @@ function offlineShellPlugin(): Plugin {
   return {
     name: "savia-offline-shell",
     apply: "build",
-    generateBundle(_options, bundle) {
+    // Vite removes JS placeholders for CSS-only chunks during generateBundle.
+    // Record the final graph before Workbox runs in closeBundle.
+    writeBundle(_options, bundle) {
       offlineShellAssets.clear();
       for (const [name, size] of collectOfflineShellAssets(bundle)) {
         offlineShellAssets.set(name, size);
@@ -160,20 +165,7 @@ export default defineConfig({
             // post-deploy recovery on mobile networks. Keep only the boot
             // shell's scripts and styles (+ index and top-level statics); the rest stays
             // on-demand via runtimeCaching.
-            const shell = new Set(offlineShellAssets.keys());
-            const manifest = [
-              ...entries.filter((entry) => {
-                if (entry.url === "index.html") return true;
-                if (shell.has(entry.url)) return true;
-                // The embedded Flows bundle is served as a separate child
-                // application and loads on demand through /flows-ui/*.
-                if (entry.url.startsWith("flows-ui/")) return false;
-                return !entry.url.startsWith("assets/");
-              }),
-              ...[...offlineShellAssets]
-                .filter(([url]) => !entries.some((entry) => entry.url === url))
-                .map(([url, size]) => ({ url, size, revision: null })),
-            ];
+            const manifest = offlineShellManifest(entries, offlineShellAssets);
             return { manifest, warnings: [] };
           },
         ],

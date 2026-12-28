@@ -9,7 +9,7 @@ import { adminAuthorizeUrl } from "./admin-authorize-url";
 import { getSessionGeneration, rotateSessionScope } from "./session-generation";
 import { isOfflineError } from "../offline/offline-error";
 import { REQUEST_TIMEOUT_MS, withRequestTimeout } from "../api/request-timeout";
-import { OAuthCallbackError } from "./auth-session";
+import { OAuthCallbackError, StaleIdentityError } from "./auth-session";
 import type {
   AuthPermissions,
   AuthSession,
@@ -165,6 +165,7 @@ export class BetterAuthOAuthSession implements AuthSession {
   private callbackPromise: Promise<CallbackResult> | null = null;
 
   private refreshPromise: Promise<void> | null = null;
+  private offlineRefresh?: { error: unknown; retryAt: number };
 
   private initialRefresh: Promise<void> | null = null;
 
@@ -187,6 +188,7 @@ export class BetterAuthOAuthSession implements AuthSession {
   private identityPromise: Promise<SaviaIdentity> | null = null;
 
   private identitySettled = false;
+  private identityVerificationScope?: string;
 
   private principalId: string | undefined;
 
@@ -210,18 +212,39 @@ export class BetterAuthOAuthSession implements AuthSession {
   constructor(private readonly settings: BetterAuthOAuthSettings) {
     const fetcher =
       settings.fetcher ?? ((input, init) => globalThis.fetch(input, init));
-    this.fetcher = (input, init) =>
-      withRequestTimeout(
-        async (signal) => {
-          const response = await fetcher(input, { ...init, signal });
-          // Auth responses are small JSON payloads. Read a clone before
-          // resolving so a stalled body is covered by the same deadline.
-          if (response.body) await response.clone().arrayBuffer();
-          return response;
-        },
-        REQUEST_TIMEOUT_MS,
-        init?.signal,
-      );
+    this.fetcher = async (input, init) => {
+      const received: { response?: Response } = {};
+      try {
+        return await withRequestTimeout(
+          async (signal) => {
+            const response = await fetcher(input, { ...init, signal });
+            received.response = response;
+            // Auth responses are small JSON payloads. Read a clone before
+            // resolving so a stalled body is covered by the same deadline.
+            if (response.body) await response.clone().arrayBuffer();
+            return response;
+          },
+          REQUEST_TIMEOUT_MS,
+          init?.signal,
+        );
+      } catch (error) {
+        const response = received.response;
+        if (
+          !init?.signal?.aborted &&
+          response &&
+          response.status >= 400 &&
+          response.status < 500
+        ) {
+          // The server already answered. A stalled or broken error body must
+          // never turn an access denial into an offline transport failure.
+          return new Response(null, {
+            status: response.status,
+            statusText: response.statusText,
+          });
+        }
+        throw error;
+      }
+    };
     this.navigation = settings.navigation ?? defaultNavigation();
     if (typeof window !== "undefined") {
       window.addEventListener("savia:identity-changed", () => {
@@ -273,6 +296,7 @@ export class BetterAuthOAuthSession implements AuthSession {
     this.scopes.clear();
     this.callbackPromise = null;
     this.refreshPromise = null;
+    this.offlineRefresh = undefined;
     this.initialRefresh = null;
     this.startupProof = undefined;
     this.identityPromise = null;
@@ -388,18 +412,20 @@ export class BetterAuthOAuthSession implements AuthSession {
     return signal.aborted ? null : this.accessToken;
   }
 
-  async getIdentity(): Promise<UserIdentity> {
+  async getIdentity({ waitForAvatar = true } = {}): Promise<UserIdentity> {
     const accessToken = await this.requireAccessToken();
     const identityRequest = this.saviaIdentity(accessToken);
     const avatarRequest =
       this.principalId === undefined ? this.sessionAvatar() : null;
     const identity = await identityRequest;
     const identityGeneration = getSessionGeneration();
-    const avatar = await (avatarRequest ?? this.sessionAvatar());
+    // Session verification and replica scoping only need the verified user.
+    // The profile menu can join the same optional photo request later.
+    const avatar = waitForAvatar
+      ? await (avatarRequest ?? this.sessionAvatar())
+      : this.cachedAvatar;
     if (identityGeneration !== getSessionGeneration())
-      throw new Error(
-        "The authenticated session changed during the identity read.",
-      );
+      throw new StaleIdentityError();
     return {
       id: identity.id,
       fullName: identity.attributes.displayName,
@@ -428,12 +454,9 @@ export class BetterAuthOAuthSession implements AuthSession {
       try {
         identity = await this.saviaIdentity(accessToken);
       } catch (exception) {
-        if (
-          !signal.aborted &&
-          isOfflineError(exception) &&
-          this.lastKnownPermissions
-        ) {
-          return this.lastKnownPermissions;
+        if (!signal.aborted) {
+          if (!isOfflineError(exception)) throw exception;
+          if (this.lastKnownPermissions) return this.lastKnownPermissions;
         }
       }
     }
@@ -457,6 +480,7 @@ export class BetterAuthOAuthSession implements AuthSession {
   }
 
   async checkSession(): Promise<void> {
+    this.offlineRefresh = undefined;
     await this.requireAccessToken();
   }
 
@@ -472,8 +496,29 @@ export class BetterAuthOAuthSession implements AuthSession {
     return office?.take();
   }
 
+  private get recentOfflineFailure() {
+    return this.offlineRefresh &&
+      globalThis.navigator?.onLine === false &&
+      Date.now() < this.offlineRefresh.retryAt
+      ? this.offlineRefresh
+      : undefined;
+  }
+
+  get needsIdentityVerification() {
+    // A deep link can request identity before checkSession with no early
+    // refresh. Give that first request the same lease scope as the guard.
+    return Boolean(
+      this.initialRefresh ||
+      this.startupProof ||
+      (!this.recentOfflineFailure &&
+        (!this.identityPromise ||
+          Date.now() >= this.accessTokenExpiresAt - 30_000)),
+    );
+  }
+
   /** Only the first renewal can claim its own early server request. */
   async verifySession(scope?: string): Promise<void> {
+    this.offlineRefresh = undefined;
     const token = await this.requireAccessToken();
     this.initialOffice = undefined;
     this.initialPages = undefined;
@@ -487,7 +532,7 @@ export class BetterAuthOAuthSession implements AuthSession {
     ) {
       const age = Date.now() - proof.startedAt;
       if (age >= 0 && age < 5_000) {
-        await this.saviaIdentity(token, proof.response);
+        await this.saviaIdentity(token, proof.response, scope);
         if (token === this.accessToken) {
           this.initialOffice = proof.office;
           this.initialPages = proof.pages;
@@ -495,14 +540,16 @@ export class BetterAuthOAuthSession implements AuthSession {
         return;
       }
     }
-    if (this.identitySettled) {
+    // A response requested before a cross-tab revocation cannot serve the
+    // new verification, even when the access token has not changed yet.
+    if (this.identitySettled || this.identityVerificationScope !== scope) {
       this.identityPromise = null;
       this.identitySettled = false;
     }
     this.avatarPromise = null;
     this.cachedAvatar = undefined;
     this.avatarLoaded = false;
-    const identity = this.saviaIdentity(token);
+    const identity = this.saviaIdentity(token, undefined, scope);
     if (this.principalId === undefined) void this.sessionAvatar();
     await identity;
   }
@@ -589,6 +636,12 @@ export class BetterAuthOAuthSession implements AuthSession {
 
   private async refreshAccessToken(): Promise<void> {
     if (!this.refreshPromise) {
+      // A disconnected cold start mounts multiple consumers in quick succession.
+      // Share a transport failure only within that burst. An online request or
+      // explicit authentication check always gets a fresh attempt.
+      const offline = this.recentOfflineFailure;
+      if (offline) throw offline.error;
+      this.offlineRefresh = undefined;
       const { signal } = this.authenticationRequests;
       this.refreshPromise = (async () => {
         let response: Response;
@@ -609,6 +662,15 @@ export class BetterAuthOAuthSession implements AuthSession {
           // and checkSession still resolves, so the app never "logs out"
           // just because the network did.
           if (isOfflineError(exception) && this.accessToken) return;
+          if (
+            globalThis.navigator?.onLine === false &&
+            !(exception as { status?: number } | null)?.status &&
+            isOfflineError(exception)
+          )
+            this.offlineRefresh = {
+              error: exception,
+              retryAt: Date.now() + 2_000,
+            };
           throw exception;
         }
         if (signal.aborted) return;
@@ -648,6 +710,7 @@ export class BetterAuthOAuthSession implements AuthSession {
       this.avatarLoaded = false;
     }
     this.accessToken = token.accessToken;
+    this.offlineRefresh = undefined;
     this.accessTokenExpiresAt = token.expiresAt;
     this.scopes = token.scopes;
     this.refreshAllowed = true;
@@ -712,8 +775,10 @@ export class BetterAuthOAuthSession implements AuthSession {
   private async saviaIdentity(
     accessToken: string,
     startupResponse?: Promise<Response>,
+    scope?: string,
   ): Promise<SaviaIdentity> {
     if (!this.identityPromise) {
+      this.identityVerificationScope = scope;
       const requestGeneration = getSessionGeneration();
       this.identitySettled = false;
       const pending = (startupResponse ?? this.requestIdentity(accessToken))
@@ -727,9 +792,7 @@ export class BetterAuthOAuthSession implements AuthSession {
             this.identityPromise !== pending ||
             requestGeneration !== getSessionGeneration()
           )
-            throw new Error(
-              "The authenticated session changed during the identity read.",
-            );
+            throw new StaleIdentityError();
           if (
             !identity ||
             typeof identity.id !== "string" ||
@@ -760,10 +823,11 @@ export class BetterAuthOAuthSession implements AuthSession {
           };
         })
         .catch((exception: unknown) => {
-          if (this.identityPromise === pending) {
-            this.identityPromise = null;
-            this.identitySettled = false;
-          }
+          if (this.identityPromise !== pending) throw new StaleIdentityError();
+          this.identityPromise = null;
+          this.identitySettled = false;
+          if (requestGeneration !== getSessionGeneration())
+            throw new StaleIdentityError();
           throw exception;
         });
       this.identityPromise = pending;

@@ -1,8 +1,11 @@
+import { TenantListPage } from "./features/tenants";
+import { UserListPage } from "./features/users";
 import type { StudioRootProps } from "./features/studio-engine/app";
 import { preloadablePage } from "./preloadable-page";
 import {
   loadMyDayPage,
   preloadPersonalScreen,
+  routeModulePath,
   loadStudioEngine,
   loadLocalWorkspaceRuntime,
   loadSaviaRequestWorkspace,
@@ -73,9 +76,12 @@ const routes = new Map<string, { preload: () => Promise<unknown> }>([
   ["/notifications", NotificationInboxPage],
   ["/roles", RolePages],
   ["/tenant-branding", TenantBrandingPage],
+  ["/tenants", TenantListPage],
+  ["/users", UserListPage],
 ]);
 
-export function routeLoader(path: string) {
+export function routeLoader(route: string) {
+  const path = routeModulePath(route);
   return routes.get(path.startsWith("/pages/") ? "/pages" : path)?.preload;
 }
 

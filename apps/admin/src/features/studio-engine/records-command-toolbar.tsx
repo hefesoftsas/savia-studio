@@ -2,6 +2,8 @@ import { createPortal } from "react-dom";
 import { useMessages } from "@/i18n/core";
 import { automationMessages } from "@/i18n/locales/automation";
 import { recordListMessages } from "@/i18n/locales/record-list";
+import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
+import { preloadablePage } from "@/preloadable-page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -24,9 +26,9 @@ import {
   Table2,
   Trash2,
 } from "lucide-react";
-import { lazy, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { Modal } from "./record-editor-surface";
+import { Loading, Modal } from "./record-editor-surface";
 import type { CollectionCapabilities } from "./collection-capabilities";
 import {
   RecordsFiltersPanel,
@@ -36,11 +38,10 @@ import {
 import type { StudioObject } from "@savia/studio-shared/metadata";
 import "./records.css";
 
-const ImportExport = lazy(() =>
-  import("./operations").then(({ ImportExport }) => ({
-    default: ImportExport,
-  })),
-);
+const transferPage = preloadablePage(async () => ({
+  default: (await import("./operations")).ImportExport,
+}));
+const ImportExport = transferPage.withLoading(Loading);
 
 export function ScreenTransfer({ object }: { object: StudioObject }) {
   const header = document.getElementById("header-actions");
@@ -74,7 +75,11 @@ function ImportButton({
             size="icon"
             aria-label={label}
             aria-haspopup="dialog"
-            onClick={() => setOpen(true)}
+            onClick={() => {
+              // Load the importer alongside the drawer on first use.
+              void transferPage.preload().catch(() => undefined);
+              setOpen(true);
+            }}
           >
             {transfer ? (
               <FileSpreadsheet aria-hidden className="size-4" />

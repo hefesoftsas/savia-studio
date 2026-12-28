@@ -4,7 +4,12 @@ import { embeddedApiPathname } from "@/api/embedded-transport";
 import { isOfflineError } from "@/offline/offline-error";
 import { LocalDeleteConflict, type LocalStore } from "./store";
 import type { SyncTransport } from "./contracts";
-import { queryRecords, querySummary, queryRecordDetail } from "./query";
+import {
+  LocalRecordNotFound,
+  queryRecords,
+  querySummary,
+  queryRecordDetail,
+} from "./query";
 import {
   readWorkspaceMetadata,
   writeWorkspaceMetadata,
@@ -14,6 +19,8 @@ import {
 const response = (error: string, status = 503) =>
   Response.json({ error }, { status });
 function localRecordFailure(error: unknown) {
+  if (error instanceof LocalRecordNotFound)
+    return response("Registro no encontrado.", 404);
   if (error instanceof LocalDeleteConflict)
     return response("El registro cambió; recarga antes de eliminar.", 409);
   return response(
@@ -23,6 +30,36 @@ function localRecordFailure(error: unknown) {
     error instanceof SyntaxError ? 422 : 400,
   );
 }
+// Check the definition and hydration in one committed snapshot. Only a
+// cold online page can use the server while replication runs. A bundle may
+// touch other collections, so every pending edit rules out that shortcut.
+function readReplicaState(
+  store: LocalStore,
+  collection: string,
+  initial = false,
+) {
+  const { db } = store;
+  return db.transaction(
+    "r",
+    [db.collections, db.syncState, db.outbox],
+    async () => {
+      const [definition, state] = await Promise.all([
+        db.collections.get(collection),
+        db.syncState.get(collection),
+      ]);
+      const hydrated = !!state?.hydrated;
+      const useServerPage =
+        initial &&
+        !hydrated &&
+        navigator.onLine !== false &&
+        definition?.capability !== "remote" &&
+        !(await db.outbox.count()) &&
+        !(await store.authorizationError());
+      return { definition, hydrated, useServerPage };
+    },
+  );
+}
+
 /** Routes replicated CRM operations through the local store. */
 export function createLocalTransport(
   store: LocalStore,
@@ -32,6 +69,7 @@ export function createLocalTransport(
     void syncNow().catch(() => undefined);
   },
   revalidatedMetadata = new Map<string, MetadataRead>(),
+  beginBootstrap?: () => () => boolean,
 ): SyncTransport {
   return async (path, init = {}) => {
     if (!embeddedApiPathname(path)) return response("Ruta no permitida.", 400);
@@ -44,6 +82,10 @@ export function createLocalTransport(
     const bootstrapRoute =
       url.pathname === "/api/bootstrap" ||
       url.pathname === "/api/business/setup";
+    const coveredBySync =
+      method === "POST" && url.pathname === "/api/bootstrap"
+        ? beginBootstrap?.()
+        : undefined;
     if (segments[1] === "local-sync") return network(path, init);
     if (method === "GET" && segments[1] === "collection-relations")
       return network(path, { ...init, cache: "no-store" });
@@ -280,24 +322,17 @@ export function createLocalTransport(
     }
     if ((recordRoute || detailRoute) && segments[2] && method === "GET") {
       const collection = segments[2];
-      let definition = await store.db.collections.get(collection);
-      // A cold replica can take hundreds of pulls. Let the scoped API
-      // serve the visible page while replication runs. A pending bundle can
-      // affect several collections, so never bypass any unsent workspace edits.
-      if (
-        method === "GET" &&
-        navigator.onLine !== false &&
-        definition?.capability !== "remote" &&
-        !(await store.db.syncState.get(collection))?.hydrated &&
-        !(await store.db.outbox.count()) &&
-        !(await store.authorizationError())
-      ) {
+      const initial = await readReplicaState(store, collection, true);
+      if (initial.useServerPage) {
         requestSync();
         return network(path, { ...init, cache: "no-store" });
       }
+      let { definition, hydrated } = initial;
       if (!definition) {
         await syncNow(collection);
-        definition = await store.db.collections.get(collection);
+        ({ definition, hydrated } = await readReplicaState(store, collection));
+        if (!definition && (await store.authorizationError()))
+          return response("Acceso revocado.", 403);
       }
       if (definition?.object.config.studio?.requestPage?.crud)
         return network(path, init);
@@ -311,13 +346,20 @@ export function createLocalTransport(
         )
           // Scoped replicas receive removals for deleted records, not their data.
           return network(path, { ...init, cache: "no-store" });
-        const state = await store.db.syncState.get(collection);
-        if (!state?.hydrated) {
+        if (!hydrated) {
           await syncNow(collection);
-          if (!(await store.db.syncState.get(collection))?.hydrated)
+          const ready = await readReplicaState(store, collection);
+          if (!ready.definition && (await store.authorizationError()))
+            return response("Acceso revocado.", 403);
+          if (
+            !ready.hydrated ||
+            !ready.definition ||
+            ready.definition.capability === "remote"
+          )
             return response(
               "Esta colección todavía no está lista sin conexión. Conecta para completar la descarga.",
             );
+          definition = ready.definition;
         }
         try {
           if (
@@ -346,27 +388,42 @@ export function createLocalTransport(
                 url.searchParams,
               ),
             );
+          if (detailRoute) {
+            // The metadata, relationship keys and page documents must belong
+            // to one committed projection, even if a pull is queued meanwhile.
+            const { db } = store;
+            return await db.transaction(
+              "r",
+              [db.syncState, db.collections, db.records, db.outbox],
+              async () => {
+                const [states, definitions] = await Promise.all([
+                  db.syncState.toArray(),
+                  db.collections.toArray(),
+                ]);
+                if (states.some((s) => s.authorizationError))
+                  return response("Acceso revocado.", 403);
+                const hydrated = new Set(
+                  states.filter((s) => s.hydrated).map((s) => s.collection),
+                );
+                if (!hydrated.has(collection))
+                  return response("La colección todavía no está disponible.");
+                return Response.json(
+                  await queryRecordDetail(
+                    db,
+                    collection,
+                    segments[3],
+                    url.searchParams,
+                    definitions,
+                    hydrated,
+                  ),
+                );
+              },
+            );
+          }
           if (method === "GET" && segments.length === 4) {
             const document = await store.get(collection, segments[3]);
             if (!document || document.deleted_at != null)
               return response("Registro no encontrado.", 404);
-            if (segments[1] === "record-detail") {
-              const hydrated = new Set(
-                (await store.db.syncState.toArray())
-                  .filter((s) => s.hydrated)
-                  .map((s) => s.collection),
-              );
-              return Response.json(
-                await queryRecordDetail(
-                  store.db,
-                  collection,
-                  segments[3],
-                  url.searchParams,
-                  await store.db.collections.toArray(),
-                  hydrated,
-                ),
-              );
-            }
             return Response.json({ data: document });
           }
         } catch (error) {
@@ -477,8 +534,14 @@ export function createLocalTransport(
         revalidatedMetadata.delete(viewKey);
         await removeWorkspaceMetadata(viewKey).catch(() => undefined);
       }
+      // A verified opening or a full sync during this request covers an
+      // unchanged bootstrap. Other writes always keep their own wake-up.
+      const alreadyChecked =
+        coveredBySync?.() &&
+        !store.hasSyncError &&
+        result.headers.get("X-Savia-Bootstrap-Replica") === "unchanged";
       if (
-        bootstrapRoute ||
+        (bootstrapRoute && !alreadyChecked) ||
         segments[1] === "records" ||
         segments[1] === "record-history"
       ) {

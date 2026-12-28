@@ -30,16 +30,36 @@ export function publishSavedRow(
   collection: string,
   previous: StudioRecord,
   saved: StudioRecord,
+  confirmation: "server" | "local" = "server",
 ) {
   if (
     saved.id !== previous.id ||
     typeof previous._version !== "number" ||
     typeof saved._version !== "number" ||
-    saved._version <= previous._version
+    (confirmation === "server"
+      ? saved._version <= previous._version
+      : saved._version !== previous._version ||
+        !previous.updated_at ||
+        !saved.updated_at)
   )
     return;
+  function matches(row: StudioRecord) {
+    if (row.id !== saved.id || row._version !== previous._version) return false;
+    // Several offline edits can share one server version. Only replace an
+    // unchanged projection of the editor's original snapshot. A different
+    // local edit or a newer read must be reconciled by the replica itself.
+    return (
+      confirmation === "server" ||
+      (row.updated_at === previous.updated_at &&
+        Object.keys(row).every(
+          (key) =>
+            !Object.hasOwn(saved, key) ||
+            (Object.hasOwn(previous, key) &&
+              JSON.stringify(row[key]) === JSON.stringify(previous[key])),
+        ))
+    );
+  }
   function reconcile(row: StudioRecord) {
-    if (row.id !== saved.id || row._version !== previous._version) return row;
     return Object.fromEntries(
       Object.keys(row).map((key) => [
         key,
@@ -51,9 +71,7 @@ export function publishSavedRow(
     { queryKey: [collection, "getList"] },
     (page) => {
       if (!Array.isArray(page?.data)) return undefined;
-      const index = page.data.findIndex(
-        (row) => row.id === saved.id && row._version === previous._version,
-      );
+      const index = page.data.findIndex(matches);
       if (index < 0) return undefined;
       const data = page.data.slice();
       data[index] = reconcile(data[index]);
@@ -63,14 +81,14 @@ export function publishSavedRow(
   client.setQueriesData<{ data: StudioRecord }>(
     { queryKey: ["open-record", collection, saved.id] },
     (result) =>
-      result?.data && result.data._version === previous._version
+      result?.data && matches(result.data)
         ? { ...result, data: reconcile(result.data) }
         : undefined,
   );
   client.setQueriesData<{ data: { record: StudioRecord } }>(
     { queryKey: ["record-detail", collection, saved.id] },
     (result) =>
-      result?.data?.record && result.data.record._version === previous._version
+      result?.data?.record && matches(result.data.record)
         ? {
             ...result,
             data: { ...result.data, record: reconcile(result.data.record) },
