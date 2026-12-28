@@ -1,8 +1,8 @@
 # Multi-Agent Integration Handoff (2026-12-28)
 
-Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR #275) and now contains three newly integrated multi-agent workstreams as separate verified commits.
+Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR #275) and now contains **all five** previously unmerged multi-agent workstreams from `savia` as separate verified commits.
 
-> **Important:** Local `main` is ahead of `origin/main` by **4 commits** (including this handoff document) and has **not** been pushed. All existing Codex worktrees and sibling repositories were left untouched.
+> **Important:** Local `main` is ahead of `origin/main` by **7 commits** (including this handoff update) and has **not** been pushed. All existing Codex worktrees and sibling repositories were left untouched.
 
 ## Integrated Commits on Local `main`
 
@@ -11,24 +11,33 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
 | — | Sync with `origin/main` (PR #275 responsive phone/tablet workspace) | `origin/main` | `a54d2682` | 355 | Fast-forward merge |
 | 1 | Cloudflare Cost Guard (`/rearm`, `cpu_ms: 1000`, Dec 25 runbook) | `f0457bf5` | `a12fb131` | 4 | `pnpm run test:cost-guard`: 61/61 passed |
 | 2 | Chrome WebMCP & unified tenant/agent MCP tools | `e5f0b4d3` | `ef04b0b9` | 80 | `typecheck:core`, API agent tests (40/40), `@savia/mcp` (94/94), Admin WebMCP/sidebar/roles/branding/local-data/realtime (177/177), `test:e2e:mcp:runner`, `lint` all passed |
-| 3 | Savia Companion redesign, direct desktop Chat & live agents | `8fc71851` | `8f1d6b84` | 163 | `typecheck` (core/plugins/companion), `@savia/companion test` (68 node + 175 vitest), API companion/doc tests (37/37), Admin companion/selection-ai tests (10/10), `public-release-hygiene.test.mjs` (1/1), `lint` all passed |
+| 3 | Savia Companion redesign, direct desktop Chat & live agents | `8fc71851` | `8f1d6b84` | 163 | `typecheck`, `@savia/companion test` (68 node + 175 vitest), API companion/doc tests (37/37), Admin companion/selection-ai tests (10/10), `public-release-hygiene.test.mjs` (1/1), `lint` all passed |
+| 4 | Desktop-speed loading, optimistic previews & offline-first reads | `07867850` | `ff7bad3c` | 105 | `typecheck:core`, Admin loading/offline/studio/sidebar/notifications tests (51/53 initial + fixed `assistant-bar.test.tsx` & `record-navigation.test.tsx` passing), API `dynamic-crm.test.ts`, `studio-server` `api.test.ts` (31/31), `personal-plugins.test.mjs` (5/5), `lint` all passed |
+| 5 | SPA route-styles & Pages lazy split, lazy guided-tour dialog, Request boundary, plugin fragment compression & certification tests | `83271b75` + `journey/current` (`module-loader.ts`) | `63556521` | 86 | `typecheck`, `studio-server` (`plugin-file-storage` + `plugin-projects`), `measure-spa-build.test.mjs`, `certification.test.mjs`, Admin tests (96/103 initial + all 7 remaining files 156/156 after fixes), `build:assets` (76.1 MB originals / 498 KB My Day gzip / 144.5 KB boot gzip / 0 unused sidecars), `lint` all passed |
 
-### Final Cross-Repo Checks (after `8f1d6b84`)
+### Final Cross-Repo Checks (after `63556521`)
 
 - `pnpm run typecheck` (`typecheck:core`, `typecheck:plugins`, `typecheck:companion`): **passed**
 - `pnpm run lint` (`sh -n scripts/dev-local.sh` + Prettier): **passed**
-- `pnpm run test:contracts`: **1151 passed, 0 failed, 2 skipped** (Pulumi CLI not installed); boundary tests **11/11 passed**; `verify-preview-store.test.mts` **9/9 passed**
+- `pnpm run test:contracts`: **1152 passed, 0 failed, 2 skipped** (Pulumi CLI not installed); boundary tests **11/11 passed**; `verify-preview-store.test.mts` **9/9 passed**
+- `pnpm --filter @savia/admin run build:assets` (`vite build` + `check-spa-build.mjs`): **passed**
+  - SPA originals: `76,091,884` bytes (max `85,000,000`)
+  - My Day dependency payload (gzip): `498,032` bytes (max `2,000,000`)
+  - Boot dependency payload (gzip): `144,538` bytes (max `1,500,000`)
+  - Unused compression sidecars: `0` bytes
 
 ### Checks Not Run in This Session
 
 - **Rust compilation and tests** for `apps/companion/src-tauri` and `apps/runner/native`: `cargo` is not installed locally (`/opt/homebrew/bin/cargo`, `/usr/local/bin/cargo`, `~/.cargo/bin/cargo` absent).
 - **Full `pnpm test` suite** (all Admin/API/workspace/Flows unit tests beyond the targeted suites above).
-- **Playwright E2E suites** (`apps/self-hosted/e2e/mcp-oauth.e2e.mjs`, `tenant-plugin.mjs`, `agent-tools.mjs`, `chrome-devtools.mjs`).
+- **Playwright E2E suites** (`apps/self-hosted/e2e/mcp-oauth.e2e.mjs`, `tenant-plugin.mjs`, `agent-tools.mjs`, `chrome-devtools.mjs`, offline navigation scripts in `scripts/navigation-perf/`).
 
-### Integration Notes
+### Key Integration Notes
 
-- **Workstream 2 (`e5f0b4d3`)**: Excluded 48 dirty files byte-identical to `efd7b928` (older Amplify/Docker/Postgres snapshots already superseded by PRs #265, #269, #272). Resolved 6 single-hunk 3-way merge conflicts preserving PR #275 tablet navigation (`app-sidebar.tsx`, `app-sidebar.test.tsx`, `layout.tsx`, `role-pages.tsx`) and PR #266 MFA/companion contracts (`session-routes.ts`, `tenant-plugin.mjs` using `"Activar y continuar"`). Adapted `savia_rename_companion_session` in `apps/api/src/tenant-mcp/companion-tools.ts` to project PR #266's `uploadSchema` (omits `job`, `markers`, `tasks`). Regenerated `apps/admin/src/api/generated/openapi.ts`.
-- **Workstream 3 (`8fc71851`)**: Applied 115 new, 42 clean, and 4 auto-merged files with zero conflicts. Skipped stale `apps/admin/src/features/studio-engine/test/monaco.test.ts` and old `pnpm-lock.yaml`; updated `apps/companion/package.json` mtime (`touch`) so `pnpm install --no-frozen-lockfile` resolved its new dependencies (`+22 -2`) cleanly against `main`'s lockfile. Regenerated `apps/admin/src/api/generated/openapi.ts`.
+- **Workstream 2 (`ef04b0b9`)**: Excluded 48 dirty files in `e5f0b4d3` byte-identical to `efd7b928` (older Amplify/Docker/Postgres snapshots already superseded by PRs #265, #269, #272). Resolved 6 single-hunk merge conflicts preserving PR #275 tablet navigation and PR #266 MFA/companion contracts (`"Activar y continuar"`). Adapted `savia_rename_companion_session` in `apps/api/src/tenant-mcp/companion-tools.ts` to project PR #266's `uploadSchema` (omits `job`, `markers`, `tasks`). Regenerated `apps/admin/src/api/generated/openapi.ts`.
+- **Workstream 3 (`8f1d6b84`)**: Applied 115 new, 42 clean, and 4 auto-merged files with zero conflicts. Skipped stale `monaco.test.ts` and old `pnpm-lock.yaml`; updated `apps/companion/package.json` mtime (`touch`) so `pnpm install --no-frozen-lockfile` resolved its new dependencies (`+22 -2`) cleanly against `main`'s lockfile. Regenerated `apps/admin/src/api/generated/openapi.ts`.
+- **Workstream 4 (`ff7bad3c`)**: Skipped 2 stale PR #275 snapshots (`packages/plugin-ui/src/phone-layout.ts` and `workbench.tsx`). Resolved 10 conflicts preserving PR #275 mobile/tablet UI, WebMCP, and `preloadablePage`/offline guards. Used `LabeledIconButton` in `calendar-view.tsx` (matching PR #275 layout/labels without pulling `ra-core` into the My Day module bundle so `personal-plugins.test.mjs` passes), restored `automationMessages` import in `records-command-toolbar.tsx`, and aligned `"Tenant activo"` → `"Espacio de trabajo activo"` in `assistant-bar.test.tsx`.
+- **Workstream 5 (`63556521`)**: Applied only the 89 true `>= 12:00` files from `83271b75` (skipped all 48 stale `08:xx` copies of `07867850`) and pulled the newer 18:06 Pages import retry fix from `.savia-journey.HyVeu6Xn/current/apps/admin/src/features/personal-plugins/module-loader.ts`. Resolved 18 conflicts: kept newer PR #263 `plugin-editor-typescript-shared-worker` files, combined `plugin-file-storage.ts` (`compressIfSmaller` + `FRAGMENTS`/`splitRepeatedAssets`), combined `workspace-modules.ts` (`adminExports` + `bundled`/`compiledSlots`), combined `module-loader.ts` (`validateManifest`/`bundled`/`retryPages` + `style?.remove()` cleanup), kept PR #275 responsive/tablet + WebMCP in `app-sidebar.tsx`/`layout.tsx` wrapped in `RequestBoundary`, kept `savia-boot-splash` + `routeStyles`/`routerBundles` + `offlineShellManifest` in `vite.config.ts`, combined `theme.css` + `mobile-controls.css` + `workspace.css` in `globals.css`, and added missing `guide`/`More`/`automationMessages`/`"copy","share-2" -> "icons"` entries. Updated `module-loader.test.ts` (`2.1.0` → `${release.version}`) and `layout.test.tsx` (`findByText` for lazy `RequestBoundary`).
 
 ## Already Merged into `origin/main` (No Action Needed)
 
@@ -43,45 +52,7 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
 | `243bb4a8` | Recoverable web meetings, system audio & sound check | #260, #262, #266 | Merged |
 | `40663088` | Early Companion draft | — | 1 dirty file identical to `main`; superseded by `8fc71851` |
 
-## Deferred Workstreams (Resume Guide)
-
-### Workstream 4 — Desktop-Speed Loading, Optimistic Updates & Offline-First Records (`07867850`)
-
-- **Path**: `/Volumes/Extend/Codex/dot-codex/worktrees/07867850-a195-4ba5-8d85-183ac3710a7a/savia`
-- **Base commit**: `9c6ce21d` (107 dirty/untracked files: 9 new, 98 modified vs `origin/main`).
-- **State**: Interrupted at 2026-12-24 18:11 while repeating dependency analysis and navigation measurements after build passed.
-- **Why deferred**: 30 files overlap with `origin/main` changes since `9c6ce21d` (primarily PR #275 responsive UI in `apps/admin`), and 70 files overlap with Workstream 5 (`83271b75`).
-- **Notable new files**:
-  - `apps/admin/src/components/ui/labeled-icon-button.tsx`
-  - `apps/admin/src/features/personal-plugins/{route-registry.test.tsx,workspace-plugin-frame.tsx,workspace-plugin-frame.test.tsx}`
-  - `apps/admin/src/features/studio/use-offline-records-access.ts`
-  - `apps/admin/src/local-data/offline-studio-access.test.ts`
-  - `scripts/navigation-perf/{check-offline-records.mjs,measure-local-responsiveness.mjs,record-panel-fixture.mjs}`
-- **Recommended next steps**:
-  1. Re-run in a clean branch off current `main` (which now includes PR #275, WebMCP, and Companion).
-  2. Split into 3 focused PRs/commits:
-     - `local-data/` & API query/catalog optimizations (`apps/api/src/routes/studio.ts`, `apps/admin/src/local-data/*`).
-     - Studio optimistic preview / navigation state (`use-offline-records-access.ts`, `studio-engine/*`, `record-read-performance.md`).
-     - Shared shell/build tuning (`early-session`, `manual-chunks`, `offline-shell-assets`, `route-preload`, `app-sidebar`) carefully 3-way merged against PR #275 + WebMCP.
-  3. Verify with `SAVIA_MEASURE_NAVIGATION=1 pnpm --filter @savia/admin exec vitest run src/features/studio-engine/test/record-navigation.test.tsx` and the Playwright checks documented in `docs/guides/record-read-performance.md`.
-
-### Workstream 5 — LaborApp UX Simplification & SPA Route-Styles / Pages Split (`83271b75`)
-
-- **Path**: `/Volumes/Extend/Codex/dot-codex/worktrees/83271b75-ce68-408e-8370-64ed02bcab7e/savia`
-- **Base commit**: `9c6ce21d` (137 dirty/untracked files in `savia`: 24 new, 113 modified vs `origin/main`).
-- **State**: Interrupted at 2026-12-24 18:10 after 327 LaborApp tests passed while continuing Pages recovery verification.
-- **Why deferred**: Overlaps 70 files with Workstream 4 (`07867850`) — 20 identical, 50 divergent — and depends on uncommitted `solutions/laborapp/*` work in `savia-plugins`.
-- **Notable unique files (67 not in `07867850`)**:
-  - `apps/admin/build/{route-styles.ts,route-styles.test.ts,router-surface.ts,router-surface.test.ts,workspace-modules.test.ts}`
-  - `apps/admin/src/components/tour/{tour-dialog.tsx,tour-messages.ts}`
-  - `apps/admin/src/features/pages/*` (lazy document split, archive, search results, messages)
-  - `apps/admin/src/features/savia-request/{request-boundary.tsx,savia-request-cache.ts,...}`
-  - `scripts/{check-navigation-build.mjs,measure-spa-build.mjs,personal-regression.mjs,personal-visual/*}`
-  - `docs/guides/{personal-certification.md,personal-visual-regression.md,runner-resilience.md}`
-- **Recommended next steps**:
-  1. Integrate Workstream 4 first (or reconcile the 50 divergent files intentionally so `early-session`, `manual-chunks`, `offline-shell-assets`, `workspace-modules`, `route-modules`, and `local-data` stay coherent).
-  2. Integrate the `apps/admin/src/features/pages/*` and `route-styles` split cleanly on top of PR #275.
-  3. Finish and commit the paired `solutions/laborapp/*` changes in `savia-plugins`.
+## Remaining Items Outside `savia`
 
 ### Sibling Repository — `/Volumes/Extend/Development/savia-plugins`
 
@@ -90,21 +61,13 @@ Local `main` was fast-forwarded from `04533488` to `origin/main` (`a54d2682`, PR
   - **PR #32**: `feat/preview-bid-workspaces-20261224` — simplify bid preparation and connect approved Runner/ChatGPT workflows.
   - **PR #33**: `feat/responsive-store-20261224` — responsive plugin packages and personal screen snapshots.
 - **Uncommitted working tree**: contains edits across `solutions/laborapp/*`, `packages/insurance-quotes/*`, `packages/insurance-opportunities/*`, `store-ports/licitaciones/*`, `hosted/*`, `scripts/*`, and `docs/*`.
-- **Recommended next steps**: Review and merge PR #32 and PR #33, pull `origin/main`, then audit/split the remaining dirty edits in `savia-plugins` before pinning updated Store package versions in `savia`.
+- **Recommended next steps**: Review and merge PR #32 and PR #33, pull `origin/main`, then audit/split the remaining dirty edits (especially `solutions/laborapp/*` which pairs with the host improvements now in `savia` `main`) before pinning updated Store package versions.
 
-## Optional Cleanup (After User Confirmation)
+### Push & Optional Cleanup (After User Confirmation)
 
-None of these were removed during this session. Once you have reviewed local `main` and no longer need the merged snapshots:
+All 12 Codex worktrees for `savia` are now accounted for and integrated on local `main`.
 
-- **3 prunable `/tmp` worktrees**:
-  - `/private/tmp/savia-nas-fork.gylyN8gW/fork`
-  - `/private/tmp/savia-ui-rollout-f6/full41`
-  - `/private/tmp/savia-ui-rollout-f6/ready-host`
-  - Command: `git worktree prune`
-- **8 already-merged Codex worktrees** (verify `d2b22e0f` has nothing else needed first):
-  - `f6a276a7`, `d2b22e0f`, `7cdfa828`, `9de1062a`, `efd7b928`, `df610297`, `243bb4a8`, `40663088`
-  - Also clean up `/Volumes/Extend/Development/savia-meeting.nCUZ1L8n/studio`, `savia-preview-seguros.3Tu5L6qy/studio`, `savia-visual-v2.bio6Es9x/studio`, and `savia-deploy-buttons` if no longer referenced.
-- **Keep until integrated**:
-  - `07867850` (Workstream 4)
-  - `83271b75` (Workstream 5)
-  - `e5f0b4d3`, `f0457bf5`, `8fc71851` (can be removed once you push/confirm `a12fb131`, `ef04b0b9`, `8f1d6b84`)
+1. Review local `main` (`git log --oneline origin/main..main`) and push when ready.
+2. Optional cleanup once pushed and confirmed:
+   - `git worktree prune` (removes the 3 missing `/tmp` worktrees: `savia-nas-fork.gylyN8gW/fork`, `savia-ui-rollout-f6/full41`, `savia-ui-rollout-f6/ready-host`).
+   - All 12 Codex worktrees under `/Volumes/Extend/Codex/dot-codex/worktrees/*` (`f0457bf5`, `e5f0b4d3`, `8fc71851`, `07867850`, `83271b75`, `f6a276a7`, `d2b22e0f`, `7cdfa828`, `9de1062a`, `efd7b928`, `df610297`, `243bb4a8`, `40663088`), plus `.savia-journey.HyVeu6Xn/*`, `savia-meeting.nCUZ1L8n/studio`, `savia-preview-seguros.3Tu5L6qy/studio`, `savia-visual-v2.bio6Es9x/studio`, and `savia-deploy-buttons` can be retired after confirming nothing else is needed from them.
