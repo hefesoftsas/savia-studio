@@ -28,6 +28,10 @@ import { TenantFileCleanupError } from "./routes/tenant-purge";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { Scalar } from "@scalar/hono-api-reference";
 import { registerAdminOAuthRoutes } from "./auth/admin-oauth";
+import {
+  impersonationTokenFromRequest,
+  isBlockedBetterAuthPathWhileImpersonating,
+} from "./auth/impersonation";
 import { betterAuthAuthenticator, type AuthService } from "./auth/better-auth";
 import {
   authenticationErrorResponse,
@@ -572,6 +576,24 @@ export function createApiShell(
   registerAdminOAuthRoutes(app, db, resolvedAuthService, canonicalHost);
   app.all("/api/auth/*", async (context) => {
     if (!resolvedAuthService) return authenticationUnavailableResponse();
+    if (
+      impersonationTokenFromRequest(context.req.raw) &&
+      isBlockedBetterAuthPathWhileImpersonating(
+        context.req.method,
+        context.req.path,
+      )
+    ) {
+      return Response.json(
+        {
+          error: {
+            code: "AUTHORIZATION_FORBIDDEN",
+            message:
+              "This action is disabled while impersonating another user.",
+          },
+        },
+        { status: 403, headers: { "cache-control": "no-store" } },
+      );
+    }
     // Never forward a caller-supplied identity payload to the authentication UI.
     const headers = publicAuthHeaders(context.req.raw);
     let tenantDuration = 0;
@@ -747,7 +769,11 @@ export function createApiShell(
       );
     },
   };
-  const authenticate = authenticationMiddleware(db, runnerAwareAuthenticator);
+  const authenticate = authenticationMiddleware(
+    db,
+    runnerAwareAuthenticator,
+    canonicalHost,
+  );
   app.use("/v1/*", (context, next) =>
     anonymousRegistration(context.req.path)
       ? next()

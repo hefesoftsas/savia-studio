@@ -4,6 +4,22 @@ import type {
   AdminResumeRoute,
 } from "@savia/tenant-host/admin-resume";
 
+export type ImpersonationState = {
+  sessionId: string;
+  tenantId: number;
+  expiresAt: string;
+  actor: {
+    id: string;
+    email: string;
+    displayName: string;
+  };
+};
+
+export type SaviaUserIdentity = UserIdentity & {
+  email?: string;
+  impersonation?: ImpersonationState;
+};
+
 export type TenantMembershipPermission = {
   tenantId: number;
   agencyId?: number;

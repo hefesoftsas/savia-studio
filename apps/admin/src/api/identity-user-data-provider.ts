@@ -61,6 +61,11 @@ export type IdentityUserDataProvider = DataProvider & {
   reactivate(principalId: string): Promise<void>;
   revokeSessions(principalId: string): Promise<void>;
   sendPasswordReset(principalId: string): Promise<void>;
+  startImpersonation(
+    principalId: string,
+    tenantId: number,
+    reason?: string,
+  ): Promise<void>;
 };
 
 function splitName(displayName: string): [string, string] {
@@ -299,6 +304,17 @@ export function createIdentityUserDataProvider(
     revokeSessions: (principalId: string) => client.revokeSessions(principalId),
     sendPasswordReset: (principalId: string) =>
       client.sendPasswordReset(principalId),
+    startImpersonation: async (
+      principalId: string,
+      tenantId: number,
+      reason?: string,
+    ) => {
+      await client.startImpersonation({
+        targetPrincipalId: principalId,
+        tenantId,
+        ...(reason ? { reason } : {}),
+      });
+    },
   };
 
   return provider as IdentityUserDataProvider;

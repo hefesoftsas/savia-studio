@@ -55,6 +55,18 @@ import {
   withIdentityAccessChange,
   type IdentityAccessChange,
 } from "../auth/identity-access-change";
+import {
+  cookieDomainForHost,
+  DEFAULT_CANONICAL_HOST,
+} from "@savia/tenant-host/tenant-host";
+import {
+  clearImpersonationCookies,
+  canImpersonateTarget,
+  impersonationCookie,
+  ImpersonationError,
+  startImpersonation,
+  stopImpersonation,
+} from "../auth/impersonation";
 
 const membershipSchema = z.object({
   id: z.string(),
@@ -66,6 +78,17 @@ const membershipSchema = z.object({
   }),
 });
 
+const impersonationSchema = z.object({
+  sessionId: z.string(),
+  tenantId: z.number().int().positive(),
+  expiresAt: z.string(),
+  actor: z.object({
+    id: z.string(),
+    email: z.string().email(),
+    displayName: z.string(),
+  }),
+});
+
 const actorSchema = z.object({
   id: z.string(),
   kind: z.literal("identity-principal"),
@@ -74,6 +97,7 @@ const actorSchema = z.object({
     displayName: z.string(),
     isActive: z.boolean(),
     globalRoles: z.array(z.literal("platform_admin")),
+    impersonation: impersonationSchema.optional(),
   }),
   relationships: z.object({ memberships: z.array(membershipSchema) }),
 });
@@ -589,6 +613,7 @@ function actorDocument(actor: AppActor) {
       displayName: actor.principal.displayName,
       isActive: actor.principal.isActive,
       globalRoles: actor.globalRoles,
+      ...(actor.impersonation ? { impersonation: actor.impersonation } : {}),
     },
     relationships: {
       memberships: actor.memberships.map((entry) => ({
@@ -806,16 +831,183 @@ function notFound(context: { json: (body: unknown, status: 404) => Response }) {
   );
 }
 
+const startImpersonationRoute = createRoute({
+  method: "post",
+  path: "/v1/identity/impersonation",
+  tags: ["Identity & access"],
+  summary: "Start an audited user impersonation session",
+  description:
+    "Starts a temporary, single-tenant impersonation session bound to the caller's session.",
+  security: [{ oauth2: ["savia.api.write"] }],
+  request: {
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            targetPrincipalId: z.string().min(1).max(256),
+            tenantId: z.number().int().positive(),
+            reason: z.string().max(500).optional(),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      content: {
+        "application/json": { schema: z.object({ data: actorSchema }) },
+      },
+      description: "Impersonated principal",
+    },
+    403: { description: "Caller is not allowed to impersonate this user" },
+    404: { description: "Target principal not found" },
+  },
+});
+
+const stopImpersonationRoute = createRoute({
+  method: "delete",
+  path: "/v1/identity/impersonation",
+  tags: ["Identity & access"],
+  summary: "End the active user impersonation session",
+  description:
+    "Ends the caller's impersonation session and clears the impersonation cookie.",
+  security: [{ oauth2: ["savia.api.read"] }],
+  responses: {
+    200: {
+      content: {
+        "application/json": { schema: z.object({ data: actorSchema }) },
+      },
+      description: "Restored caller principal",
+    },
+  },
+});
+
 export function registerIdentityRoutes(
   app: OpenAPIHono,
   d1: D1Database,
   userAdministrator?: IdentityUserAdministrator,
   oauthClientAdministrator?: OAuthClientAdministrator,
   realtime?: RealtimeHubClient,
+  canonicalHost: string = DEFAULT_CANONICAL_HOST,
 ): void {
   app.openapi(currentIdentityRoute, (context) =>
     context.json({ data: actorDocument(actorFromContext(context)) }, 200),
   );
+  app.openapi(startImpersonationRoute, async (context) => {
+    const actor = actorFromContext(context);
+    const input = context.req.valid("json");
+    const isPlatformAdmin = actor.globalRoles.includes("platform_admin");
+    const isTenantAdmin = actor.memberships.some(
+      (entry) =>
+        entry.isActive &&
+        (entry.tenantId ?? entry.agencyId) === input.tenantId &&
+        (entry.role === "tenant_admin" || entry.role === "agency_admin"),
+    );
+    if (
+      actor.impersonation ||
+      actor.credential?.kind === "personal-api-key" ||
+      actor.credential?.kind === "companion-runner" ||
+      (!isPlatformAdmin && !isTenantAdmin)
+    ) {
+      return context.json(
+        {
+          error: {
+            code: "AUTHORIZATION_FORBIDDEN",
+            message:
+              "You are not allowed to impersonate this user in the selected workspace.",
+          },
+        },
+        403,
+      );
+    }
+    if (userAdministrator) {
+      const targetPrincipal = await findPrincipal(d1, input.targetPrincipalId);
+      if (!targetPrincipal) {
+        return context.json(
+          {
+            error: {
+              code: "NOT_FOUND",
+              message: "Identity principal not found.",
+            },
+          },
+          404,
+        );
+      }
+      const targetActor = await loadActor(d1, targetPrincipal);
+      if (!canImpersonateTarget(actor, targetActor, input.tenantId)) {
+        return context.json(
+          {
+            error: {
+              code: "AUTHORIZATION_FORBIDDEN",
+              message:
+                "You are not allowed to impersonate this user in the selected workspace.",
+            },
+          },
+          403,
+        );
+      }
+      try {
+        const account = await userAdministrator.getUser(
+          targetPrincipal.subject,
+          context.req.raw,
+        );
+        if (account.isBanned) {
+          return context.json(
+            {
+              error: {
+                code: "AUTHORIZATION_FORBIDDEN",
+                message: "Cannot impersonate a banned account.",
+              },
+            },
+            403,
+          );
+        }
+      } catch (error) {
+        if (error instanceof AuthenticationError) throw error;
+      }
+    }
+    try {
+      const result = await startImpersonation(d1, actor, input);
+      context.header("cache-control", "no-store");
+      const domain = cookieDomainForHost(
+        new URL(context.req.url).hostname,
+        canonicalHost,
+      );
+      context.header(
+        "set-cookie",
+        impersonationCookie(result.token, context.req.url, domain),
+        { append: true },
+      );
+      return context.json(
+        { data: actorDocument(result.actor) as z.infer<typeof actorSchema> },
+        200,
+      );
+    } catch (error) {
+      if (error instanceof ImpersonationError) {
+        return context.json(
+          { error: { code: error.code, message: error.message } },
+          error.status,
+        );
+      }
+      throw error;
+    }
+  });
+  app.openapi(stopImpersonationRoute, async (context) => {
+    const actor = actorFromContext(context);
+    await stopImpersonation(d1, context.req.raw, actor);
+    context.header("cache-control", "no-store");
+    const domain = cookieDomainForHost(
+      new URL(context.req.url).hostname,
+      canonicalHost,
+    );
+    for (const cookie of clearImpersonationCookies(context.req.url, domain)) {
+      context.header("set-cookie", cookie, { append: true });
+    }
+    return context.json(
+      { data: actorDocument(actor) as z.infer<typeof actorSchema> },
+      200,
+    );
+  });
   app.openapi(companionSessionRoute, (context) => {
     const actor = actorFromContext(context);
     if (actor.credential?.kind !== "oauth") {

@@ -232,6 +232,7 @@ export const administrationMessagesByLocale = {
         reactivate: "Reactivate user",
         delete: "Delete user",
         showCard: "View profile",
+        impersonate: "View as user",
       },
       status: {
         active: "Active",
@@ -262,6 +263,9 @@ export const administrationMessagesByLocale = {
         reactivateTitle: "Reactivate user",
         reactivateContent: "Are you sure you want to reactivate %{name}?",
         deleteTitle: "Delete user",
+        impersonateTitle: "View as this user?",
+        impersonateContent:
+          "You will act as %{name} for up to 30 minutes in this workspace. Actions are audited and account security settings stay locked.",
         deleteContent:
           "Are you sure you want to permanently delete %{name}? This action cannot be undone.",
         destinationTenant: "Destination tenant",
@@ -541,6 +545,7 @@ export const administrationMessagesByLocale = {
         reactivate: "Reactivar usuario",
         delete: "Eliminar usuario",
         showCard: "Ver ficha",
+        impersonate: "Ver como usuario",
       },
       status: {
         active: "Activo",
@@ -571,6 +576,9 @@ export const administrationMessagesByLocale = {
         reactivateTitle: "Reactivar usuario",
         reactivateContent: "¿Seguro que deseas reactivar a %{name}?",
         deleteTitle: "Eliminar usuario",
+        impersonateTitle: "¿Ver como este usuario?",
+        impersonateContent:
+          "Actuarás como %{name} hasta por 30 minutos en este espacio. Las acciones quedan auditadas y los ajustes de seguridad de la cuenta permanecen bloqueados.",
         deleteContent:
           "¿Seguro que deseas eliminar definitivamente a %{name}? Esta acción no se puede deshacer.",
         destinationTenant: "Tenant de destino",
@@ -848,6 +856,7 @@ export const administrationMessagesByLocale = {
         reactivate: "Reativar usuário",
         delete: "Excluir usuário",
         showCard: "Ver perfil",
+        impersonate: "Ver como usuário",
       },
       status: {
         active: "Ativo",
@@ -879,6 +888,9 @@ export const administrationMessagesByLocale = {
         reactivateTitle: "Reativar usuário",
         reactivateContent: "Tem certeza de que deseja reativar %{name}?",
         deleteTitle: "Excluir usuário",
+        impersonateTitle: "Ver como este usuário?",
+        impersonateContent:
+          "Você atuará como %{name} por até 30 minutos neste espaço. As ações ficam auditadas e os ajustes de segurança da conta permanecem bloqueados.",
         deleteContent:
           "Tem certeza de que deseja excluir permanentemente %{name}? Esta ação não pode ser desfeita.",
         destinationTenant: "Tenant de destino",

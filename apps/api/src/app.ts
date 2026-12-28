@@ -318,6 +318,7 @@ export function createApp(
     oauthClientAdministrator ??
       betterAuthOAuthClientAdministrator(resolvedAuthService),
     realtime,
+    canonicalHost,
   );
   registerRealtimeRoutes(app, db, realtime, realtimeOutboxRecoveryEnabled);
   registerSaviaRequestRoutes(app, db, saviaRequestService);
@@ -363,6 +364,7 @@ export function createApp(
         new PersonalApiKeys(db, oauthUrls.personalApiKeyDeploymentId ?? null),
         identityBridgeKey,
       ),
+    canonicalHost,
   );
   app.use("/api/tenants/*/quote-links", quoteLinksAuth);
   app.use("/api/tenants/*/quote-links/*", quoteLinksAuth);
@@ -450,6 +452,7 @@ export function createApp(
         new PersonalApiKeys(db, oauthUrls.personalApiKeyDeploymentId ?? null),
         identityBridgeKey,
       ),
+    canonicalHost,
   );
   const notificationHostGuard = tenantHostGuard(db, canonicalHost);
   const notificationSession = async (context: Context, next: Next) => {

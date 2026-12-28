@@ -138,3 +138,18 @@ When creating a role, the header action changes from Create role to Save role an
 Bootstrap administrator membership synchronization is idempotent: authentication does not rewrite an unchanged membership or advance the access revision. Real membership changes still invalidate stale policy edits.
 
 User creation includes a Tenant roles selection for enabled custom roles in the chosen tenant. The base membership role remains separate and additive: selecting custom roles does not remove its permissions. Changing the target tenant clears custom-role selections. Platform administrators use tenant:0; roles created there cannot be assigned to commercial-tenant users. Provisioning validates selected roles on the server and saves their assignments as part of the provisioning workflow.
+
+## User impersonation
+
+Administrators can temporarily view and act as another user within a single workspace using **View as user** (**Ver como usuario**) from the user detail screen in **Users**.
+
+- **Who can impersonate whom:**
+  - Platform administrators (`platform_admin`) can impersonate any active, non-banned tenant member who is not a `platform_admin`.
+  - Tenant administrators (`tenant_admin` / `agency_admin`) can impersonate active, non-banned `operator` and `viewer` members of their own tenant. They cannot impersonate other administrators, `platform_admin` accounts, inactive/banned users, or users from another tenant.
+  - Self-impersonation and nested impersonation (chaining) are always denied.
+- **Session scope and lifetime:**
+  - `POST /v1/identity/impersonation` creates a server-side row in `identity_impersonation_sessions` (migration `0134_identity_impersonation.sql`) and sets an `HttpOnly`, `SameSite=Lax` cookie (`savia.impersonation`) holding a random 32-byte token stored only as its SHA-256 hash.
+  - Sessions last **30 minutes**, are strictly bound to the starting administrator (`actor_principal_id`), and expose only the target user's active membership for the selected `tenant_id` (`globalRoles` is always empty).
+  - If the cookie expires, is revoked, or either party's invariants change, the API responds with `401 IMPERSONATION_EXPIRED`, clears the cookie, and never falls back silently to administrator privileges.
+- **Blocked sensitive actions:** While impersonating, the API denies impersonation chaining (`POST /v1/identity/impersonation`), personal/tenant API keys (`/v1/account/api-keys`, `/v1/tenants/:tenantId/api-keys`, `/v1/identity/api-keys`), OAuth client administration (`/v1/identity/oauth-clients`), tenant purge (`/v1/tenants/:tenantId/purge`), writes to `/v1/identity/users` or `/v1/access-control` (and `/v1/access`), and account-security Better Auth mutations (password changes, MFA, email change, account deletion, passkeys, session revocation).
+- **Audit trail and exit:** Starting and ending sessions write `impersonation.started` and `impersonation.stopped` entries to `access_audit` under `tenant:<id>`. Users can exit at any time via the persistent top banner (**Exit view** / **Salir de vista**, calling `DELETE /v1/identity/impersonation`), and signing out (`POST /api/auth/admin/logout`) always terminates any active impersonation session and clears the cookie.

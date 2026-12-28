@@ -1,4 +1,13 @@
 import type { Context, MiddlewareHandler } from "hono";
+import {
+  cookieDomainForHost,
+  DEFAULT_CANONICAL_HOST,
+} from "@savia/tenant-host/tenant-host";
+import {
+  clearImpersonationCookies,
+  isBlockedWhileImpersonating,
+  resolveImpersonatedActor,
+} from "./impersonation";
 import type { Authenticator } from "./types";
 import { AuthenticationError, type AppActor } from "./types";
 
@@ -26,17 +35,67 @@ export function authenticationErrorResponse(
 export function authenticationMiddleware(
   d1: D1Database,
   authenticator: Authenticator,
+  canonicalHost: string = DEFAULT_CANONICAL_HOST,
 ): MiddlewareHandler {
   return async (context, next) => {
     try {
-      const actor = await authenticator.authenticate(context.req.raw, d1);
+      const realActor = await authenticator.authenticate(context.req.raw, d1);
+      let actor = realActor;
+      const isStoppingImpersonation =
+        context.req.method.toUpperCase() === "DELETE" &&
+        context.req.path === "/v1/identity/impersonation";
+      if (!isStoppingImpersonation) {
+        const resolved = await resolveImpersonatedActor(
+          d1,
+          context.req.raw,
+          realActor,
+        );
+        if (resolved.expired) {
+          const headers = new Headers({ "cache-control": "no-store" });
+          const domain = cookieDomainForHost(
+            new URL(context.req.url).hostname,
+            canonicalHost,
+          );
+          for (const cookie of clearImpersonationCookies(
+            context.req.url,
+            domain,
+          )) {
+            headers.append("set-cookie", cookie);
+          }
+          return Response.json(
+            {
+              error: {
+                code: "IMPERSONATION_EXPIRED",
+                message: "The impersonation session has expired or ended.",
+              },
+            },
+            { status: 401, headers },
+          );
+        }
+        actor = resolved.actor;
+        if (
+          actor.impersonation &&
+          isBlockedWhileImpersonating(context.req.method, context.req.path)
+        ) {
+          return Response.json(
+            {
+              error: {
+                code: "AUTHORIZATION_FORBIDDEN",
+                message:
+                  "This action is disabled while impersonating another user.",
+              },
+            },
+            { status: 403, headers: { "cache-control": "no-store" } },
+          );
+        }
+      }
       (context as Context & { set(key: "actor", value: AppActor): void }).set(
         "actor",
         actor,
       );
       await next();
       if (context.res.status >= 200 && context.res.status < 300)
-        await authenticator.recordSuccessfulUse?.(actor).catch(() => {});
+        await authenticator.recordSuccessfulUse?.(realActor).catch(() => {});
     } catch (exception) {
       if (exception instanceof AuthenticationError)
         return authenticationErrorResponse(exception);

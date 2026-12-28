@@ -49,4 +49,17 @@ export const shellUiMessages = {
     "Loading tenant identity…",
     "Carregando identidade da organização…",
   ],
+  "Impersonation active": [
+    "Sesión de vista como usuario",
+    "Viewing as another user",
+    "Visualizando como outro usuário",
+  ],
+  "Viewing as": ["Viendo como", "Viewing as", "Visualizando como"],
+  "Started by": ["Iniciada por", "Started by", "Iniciada por"],
+  "Exit view": ["Salir de vista", "Exit view", "Sair da visualização"],
+  "Could not exit impersonation.": [
+    "No se pudo salir de la vista de usuario.",
+    "Could not exit user view.",
+    "Não foi possível sair da visualização do usuário.",
+  ],
 } as const satisfies MessageCatalog;

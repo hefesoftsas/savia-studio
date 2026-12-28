@@ -24,6 +24,7 @@ import {
   Ban,
   CircleAlert,
   ChevronsUpDown,
+  Eye,
   KeyRound,
   LogOut,
   Plus,
@@ -43,6 +44,7 @@ import {
   useDataProvider,
   useDelete,
   useEditContext,
+  useGetIdentity,
   useGetList,
   useGetOne,
   useListContext,
@@ -100,7 +102,8 @@ import {
   type UserRecord,
 } from "@/api/identity-user-data-provider";
 import type { AgencyAccessRole } from "@/api/identity-client";
-import type { AuthPermissions } from "@/auth/auth-session";
+import type { AuthPermissions, SaviaUserIdentity } from "@/auth/auth-session";
+import { rotateSessionScope } from "@/auth/session-scope";
 import { TenantUserCapacity } from "./tenant-user-capacity";
 import { TenantSignInSettingsLink } from "@/features/tenant-sso/tenant-sign-in-links";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
@@ -1864,11 +1867,48 @@ function UserMembershipEditor() {
 
 function UserAccountActions({ record }: { record: UserRecord }) {
   const dataProvider = useDataProvider() as IdentityUserDataProvider;
+  const { data: rawIdentity } = useGetIdentity();
+  const currentIdentity = rawIdentity as SaviaUserIdentity | undefined;
+  const { permissions } = usePermissions<AuthPermissions>();
+  const currentTenant = useCurrentTenant();
   const notify = useNotify();
   const refresh = useRefresh();
   const queryClient = useQueryClient();
   const translate = useTranslate();
   const [pending, setPending] = useState<string | null>(null);
+  const [confirmImpersonate, setConfirmImpersonate] = useState(false);
+
+  const suspended = !record.isActive || record.isBanned;
+
+  const activeTargetMemberships = record.memberships.filter(
+    (entry) => entry.isActive && entry.tenantId > 0,
+  );
+  const callerAdminTenantIds = new Set(
+    (permissions?.memberships ?? [])
+      .filter(
+        (entry) =>
+          entry.role === "tenant_admin" || entry.role === "agency_admin",
+      )
+      .map((entry) => entry.tenantId ?? entry.agencyId)
+      .filter((id): id is number => typeof id === "number" && id > 0),
+  );
+  const canImpersonateBase =
+    !suspended &&
+    !record.platformAdmin &&
+    !currentIdentity?.impersonation &&
+    Boolean(currentIdentity?.id) &&
+    record.id !== currentIdentity?.id;
+  const impersonatableTenantId = !canImpersonateBase
+    ? undefined
+    : permissions?.canManageIdentity
+      ? (activeTargetMemberships.find(
+          (entry) => entry.tenantId === currentTenant.id,
+        )?.tenantId ?? activeTargetMemberships[0]?.tenantId)
+      : activeTargetMemberships.find(
+          (entry) =>
+            callerAdminTenantIds.has(entry.tenantId) &&
+            (entry.role === "operator" || entry.role === "viewer"),
+        )?.tenantId;
 
   const run = async (
     key: string,
@@ -1901,7 +1941,28 @@ function UserAccountActions({ record }: { record: UserRecord }) {
     }
   };
 
-  const suspended = !record.isActive || record.isBanned;
+  const confirmStartImpersonation = async () => {
+    if (!impersonatableTenantId || pending !== null) return;
+    setPending("impersonate");
+    try {
+      await dataProvider.startImpersonation(record.id, impersonatableTenantId);
+      setConfirmImpersonate(false);
+      rotateSessionScope("principal-change");
+      window.location.hash = "/";
+      window.location.reload();
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? error.message
+          : translate("savia.users.notifications.actionError", {
+              _: "No fue posible completar la acción.",
+            }),
+        { type: "error" },
+      );
+      setPending(null);
+    }
+  };
+
   return (
     <UserSection
       title={translate("savia.users.sections.accountActions", {
@@ -1912,6 +1973,21 @@ function UserAccountActions({ record }: { record: UserRecord }) {
       })}
     >
       <div className="flex flex-wrap gap-2 md:col-span-2">
+        {impersonatableTenantId !== undefined && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending !== null}
+            onClick={() => setConfirmImpersonate(true)}
+          >
+            <Eye className="size-4" />
+            <span>
+              {translate("savia.users.actions.impersonate", {
+                _: "Ver como usuario",
+              })}
+            </span>
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -1991,6 +2067,24 @@ function UserAccountActions({ record }: { record: UserRecord }) {
           </span>
         </Button>
       </div>
+      <Confirm
+        isOpen={confirmImpersonate}
+        loading={pending === "impersonate"}
+        title={translate("savia.users.dialogs.impersonateTitle", {
+          _: "¿Ver como este usuario?",
+        })}
+        content={translate("savia.users.dialogs.impersonateContent", {
+          name: record.displayName || record.email,
+          _: `Actuarás como ${record.displayName || record.email} hasta por 30 minutos en este espacio. Las acciones quedan auditadas y los ajustes de seguridad de la cuenta permanecen bloqueados.`,
+        })}
+        confirm={translate("savia.users.actions.impersonate", {
+          _: "Ver como usuario",
+        })}
+        onConfirm={() => void confirmStartImpersonation()}
+        onClose={() => {
+          if (pending !== "impersonate") setConfirmImpersonate(false);
+        }}
+      />
     </UserSection>
   );
 }

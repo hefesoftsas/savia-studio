@@ -7,6 +7,7 @@ import {
   isAllowedTenantOrigin,
 } from "@savia/tenant-host/tenant-host";
 import type { AuthService } from "./better-auth";
+import { clearImpersonationCookies, stopImpersonation } from "./impersonation";
 import {
   adminResumeQueryParam,
   isAdminResumeRoute,
@@ -1224,6 +1225,13 @@ export function registerAdminOAuthRoutes(
         },
         { status: 403, headers },
       );
+    }
+    await stopImpersonation(d1, context.req.raw).catch(() => undefined);
+    for (const cookie of clearImpersonationCookies(
+      context.req.url,
+      cookieDomain(context.req.url),
+    )) {
+      headers.append("set-cookie", cookie);
     }
     await signOutSession(context.req.raw, headers);
     return new Response(null, { status: 204, headers });

@@ -49,6 +49,7 @@ import { Notification } from "@/components/admin/notification";
 import { AppSidebar } from "@/components/admin/app-sidebar";
 import { WebMcpBridge } from "@/features/webmcp/bridge";
 import { Error } from "@/components/admin/error";
+import { ImpersonationBanner } from "@/components/admin/impersonation-banner";
 import { Loading } from "@/components/admin/loading";
 import { RequestBoundary } from "@/features/savia-request/request-boundary";
 import { NotificationBell } from "@/features/notifications/notification-bell";
@@ -487,6 +488,7 @@ export const Layout = (props: CoreLayoutProps) => {
             )}
           >
             <div id="deployment-notice" className="shrink-0" />
+            <ImpersonationBanner />
             <WorkspaceHeader
               moduleNavigation={hasModuleNavigation}
               platformConsole={platformConsole}

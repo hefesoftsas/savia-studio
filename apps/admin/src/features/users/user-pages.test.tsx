@@ -39,6 +39,7 @@ function services() {
     updateMany: vi.fn(),
     delete: vi.fn(),
     deleteMany: vi.fn(),
+    startImpersonation: vi.fn().mockResolvedValue(undefined),
   };
   return {
     authSession: {
@@ -583,5 +584,109 @@ describe("tenant-admin user pages", () => {
     await waitFor(() =>
       expect(screen.queryByText("ari@example.test")).not.toBeInTheDocument(),
     );
+  });
+
+  it("shows 'Ver como usuario' for eligible tenant viewers and calls startImpersonation after confirmation", async () => {
+    open("/users/viewer-1/show");
+    const appServices = services();
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, hash: "#/users/viewer-1/show", reload },
+    });
+    vi.mocked(appServices.dataProvider.getOne).mockResolvedValue({
+      data: {
+        id: "viewer-1",
+        displayName: "Ana Abogada",
+        firstName: "Ana",
+        lastName: "Abogada",
+        email: "ana@example.test",
+        platformAdmin: false,
+        isActive: true,
+        isBanned: false,
+        memberships: [{ tenantId: 101, role: "viewer", isActive: true }],
+      },
+    });
+
+    await renderApp(appServices);
+    const trigger = await screen.findByRole("button", {
+      name: /Ver como usuario|View as user/i,
+    });
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: /Ver como usuario|View as user/i,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(appServices.dataProvider.startImpersonation).toHaveBeenCalledWith(
+        "viewer-1",
+        101,
+      ),
+    );
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    [
+      "another tenant_admin",
+      {
+        id: "peer-admin",
+        platformAdmin: false,
+        isActive: true,
+        isBanned: false,
+        memberships: [{ tenantId: 101, role: "tenant_admin", isActive: true }],
+      },
+    ],
+    [
+      "a platform_admin",
+      {
+        id: "plat-1",
+        platformAdmin: true,
+        isActive: true,
+        isBanned: false,
+        memberships: [],
+      },
+    ],
+    [
+      "a suspended viewer",
+      {
+        id: "suspended-1",
+        platformAdmin: false,
+        isActive: false,
+        isBanned: false,
+        memberships: [{ tenantId: 101, role: "viewer", isActive: true }],
+      },
+    ],
+    [
+      "the current user",
+      {
+        id: "admin",
+        platformAdmin: false,
+        isActive: true,
+        isBanned: false,
+        memberships: [{ tenantId: 101, role: "viewer", isActive: true }],
+      },
+    ],
+  ])("hides 'Ver como usuario' for %s", async (_, overrides) => {
+    open(`/users/${overrides.id}/show`);
+    const appServices = services();
+    vi.mocked(appServices.dataProvider.getOne).mockResolvedValue({
+      data: {
+        displayName: "Test User",
+        firstName: "Test",
+        lastName: "User",
+        email: "test@example.test",
+        ...overrides,
+      },
+    });
+    await renderApp(appServices);
+    await screen.findByText("test@example.test");
+    expect(
+      screen.queryByRole("button", { name: /Ver como usuario|View as user/i }),
+    ).toBeNull();
   });
 });
