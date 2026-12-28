@@ -69,6 +69,15 @@ it("activates the generated replacement worker without waiting for old tabs to c
         ),
       ).toBe(false);
     }
+    for (const devPath of [
+      "/src/styles/globals.css",
+      "/src/features/studio-engine/style.css",
+      "/src/main.js",
+      "/@vite/client.js",
+      "/node_modules/.vite/deps/chunk-1234.js",
+    ]) {
+      expect(cached(devPath), devPath).toBe(false);
+    }
     // Cloudflare canonicalizes standalone HTML to an extensionless URL.
     // Both forms must reach that document instead of the admin shell.
     for (const path of [
