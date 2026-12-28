@@ -102,7 +102,11 @@ import {
   type UserRecord,
 } from "@/api/identity-user-data-provider";
 import type { AgencyAccessRole } from "@/api/identity-client";
-import type { AuthPermissions, SaviaUserIdentity } from "@/auth/auth-session";
+import {
+  broadcastImpersonationChange,
+  type AuthPermissions,
+  type SaviaUserIdentity,
+} from "@/auth/auth-session";
 import { rotateSessionScope } from "@/auth/session-scope";
 import { TenantUserCapacity } from "./tenant-user-capacity";
 import { TenantSignInSettingsLink } from "@/features/tenant-sso/tenant-sign-in-links";
@@ -1947,6 +1951,7 @@ function UserAccountActions({ record }: { record: UserRecord }) {
     try {
       await dataProvider.startImpersonation(record.id, impersonatableTenantId);
       setConfirmImpersonate(false);
+      broadcastImpersonationChange();
       rotateSessionScope("principal-change");
       window.location.hash = "/";
       window.location.reload();

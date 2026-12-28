@@ -3,6 +3,9 @@ import type { ActorImpersonation, AppActor } from "./types";
 
 export const IMPERSONATION_COOKIE_NAME = "savia.impersonation";
 export const IMPERSONATION_TTL_SECONDS = 30 * 60;
+// Keep the browser cookie past the server TTL so expired sessions return
+// 401 IMPERSONATION_EXPIRED instead of silently falling back to admin.
+export const IMPERSONATION_COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60;
 
 type ImpersonationRow = {
   id: string;
@@ -80,7 +83,7 @@ export function impersonationCookie(
   const attributes = [
     `${IMPERSONATION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     "HttpOnly",
-    `Max-Age=${IMPERSONATION_TTL_SECONDS}`,
+    `Max-Age=${IMPERSONATION_COOKIE_MAX_AGE_SECONDS}`,
     "Path=/",
     "SameSite=Lax",
   ];

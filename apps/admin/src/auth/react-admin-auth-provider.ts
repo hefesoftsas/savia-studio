@@ -7,7 +7,11 @@ import { getSessionGeneration, rotateSessionScope } from "./session-scope";
 import type { AuthProvider } from "ra-core";
 import { isSaviaFlowsDisabled } from "@/features/savia-flows/availability";
 import { ApiClientError } from "../api/api-client";
-import type { AuthPermissions, AuthSession } from "./auth-session";
+import {
+  broadcastImpersonationChange,
+  type AuthPermissions,
+  type AuthSession,
+} from "./auth-session";
 
 function hasAnyRole(
   permissions: AuthPermissions,
@@ -75,6 +79,7 @@ export function createReactAdminAuthProvider(
         error.status === 401 &&
         error.code === "IMPERSONATION_EXPIRED"
       ) {
+        broadcastImpersonationChange();
         rotateSessionScope("principal-change");
         if (typeof window !== "undefined") window.location.reload();
         return;

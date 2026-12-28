@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useGetIdentity } from "ra-core";
 import { ImpersonationBanner } from "./impersonation-banner";
@@ -14,6 +20,7 @@ vi.mock("ra-core", async (importOriginal) => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
 });
 
@@ -91,6 +98,33 @@ describe("ImpersonationBanner", () => {
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith("/v1/identity/impersonation", {
         method: "DELETE",
+      }),
+    );
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  });
+
+  it("reloads when another tab broadcasts an impersonation change", async () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    vi.mocked(useGetIdentity).mockReturnValue({
+      data: {
+        id: "admin-1",
+        fullName: "Admin",
+        email: "admin@example.test",
+      },
+      isPending: false,
+      error: null,
+      refetch: vi.fn(),
+    } as never);
+
+    render(<ImpersonationBanner />);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "savia:impersonation-changed",
+        newValue: "12345",
       }),
     );
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));

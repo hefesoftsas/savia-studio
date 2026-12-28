@@ -203,6 +203,9 @@ describe("user impersonation", () => {
     });
     expect(startRes.status).toBe(200);
     expect(startRes.headers.get("cache-control")).toBe("no-store");
+    expect(startRes.headers.getSetCookie?.().join(";")).toContain(
+      "Max-Age=86400",
+    );
     const cookie = cookiePair(startRes);
     const startBody = (await startRes.json()) as {
       data: {

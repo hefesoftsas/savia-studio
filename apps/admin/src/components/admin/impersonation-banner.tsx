@@ -1,7 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Eye, LogOut } from "lucide-react";
 import { useGetIdentity } from "ra-core";
-import type { SaviaUserIdentity } from "@/auth/auth-session";
+import {
+  broadcastImpersonationChange,
+  IMPERSONATION_CHANNEL_NAME,
+  IMPERSONATION_STORAGE_KEY,
+  type SaviaUserIdentity,
+} from "@/auth/auth-session";
 import { rotateSessionScope } from "@/auth/session-scope";
 import { IdentityClient } from "@/api/identity-client";
 import { useOptionalAppServices } from "@/features/assistant/assistant-context";
@@ -18,6 +23,33 @@ export function ImpersonationBanner() {
   const [exiting, setExiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncOtherTab = () => {
+      rotateSessionScope("principal-change");
+      window.location.reload();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === IMPERSONATION_STORAGE_KEY && event.newValue) {
+        syncOtherTab();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    let channel: BroadcastChannel | undefined;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel(IMPERSONATION_CHANNEL_NAME);
+        channel.onmessage = () => syncOtherTab();
+      }
+    } catch {
+      channel = undefined;
+    }
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      channel?.close();
+    };
+  }, []);
+
   if (!impersonation || !identity) return null;
 
   const targetLabel = identity.email
@@ -30,6 +62,7 @@ export function ImpersonationBanner() {
     setError(null);
     try {
       await new IdentityClient(services.apiClient).stopImpersonation();
+      broadcastImpersonationChange();
       rotateSessionScope("principal-change");
       window.location.hash = "/users";
       window.location.reload();

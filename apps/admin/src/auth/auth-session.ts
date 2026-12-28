@@ -20,6 +20,28 @@ export type SaviaUserIdentity = UserIdentity & {
   impersonation?: ImpersonationState;
 };
 
+export const IMPERSONATION_CHANNEL_NAME = "savia:impersonation";
+export const IMPERSONATION_STORAGE_KEY = "savia:impersonation-changed";
+
+export function broadcastImpersonationChange(): void {
+  if (typeof window === "undefined") return;
+  const stamp = `${Date.now()}-${Math.random()}`;
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(IMPERSONATION_CHANNEL_NAME);
+      channel.postMessage({ type: "changed", stamp });
+      channel.close();
+    }
+  } catch {
+    // Fall back to storage notification below.
+  }
+  try {
+    window.localStorage.setItem(IMPERSONATION_STORAGE_KEY, stamp);
+  } catch {
+    // Ignore storage quota or privacy-mode failures.
+  }
+}
+
 export type TenantMembershipPermission = {
   tenantId: number;
   agencyId?: number;
