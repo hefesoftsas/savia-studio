@@ -36,6 +36,44 @@ function workflow(name) {
   );
 }
 
+test("Companion passes signing variables to Tauri only when an identity is configured", async () => {
+  const workflowText = await workflow("companion-downloads.yml");
+  const build = workflowText
+    .split("      - name: Build Apple silicon DMG\n")[1]
+    ?.split("\n      - name:")[0];
+  const script = build?.split("        run: |\n")[1];
+  assert.ok(script, "Expected the Apple silicon build step");
+  const variables = [
+    "APPLE_SIGNING_IDENTITY",
+    "APPLE_CERTIFICATE_PASSWORD",
+    "APPLE_ID",
+    "APPLE_PASSWORD",
+    "APPLE_TEAM_ID",
+  ];
+  const mock = `pnpm() {
+    [[ "$*" == "--filter @savia/companion exec tauri build --target aarch64-apple-darwin --bundles dmg -- --locked" ]] || return 1
+    echo build
+    for key in ${variables.join(" ")}; do
+      if printenv "$key" >/dev/null; then echo "$key"; fi
+    done
+  }`;
+  for (const signed of [false, true]) {
+    const result = spawnSync("bash", ["-c", mock + "\n" + script], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        ...Object.fromEntries(variables.map((name) => [name, "fixture"])),
+        APPLE_SIGNING_IDENTITY: signed ? "fixture" : "",
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      result.stdout.trim().split("\n"),
+      signed ? ["build", ...variables] : ["build"],
+    );
+  }
+});
+
 test("Pulumi helper tests install the API runtime dependencies from the frozen workspace", async () => {
   const pulumi = await workflow("pulumi.yml");
   const pullRequestPaths = pulumi.match(

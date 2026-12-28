@@ -51,8 +51,11 @@ To ship without this workaround, configure these repository secrets so the
 **Companion downloads** workflow can sign and notarize the macOS job with
 Tauri: `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`,
 `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`.
-When `APPLE_SIGNING_IDENTITY` is absent the workflow still publishes the
-unsigned preview and logs that Gatekeeper warnings are expected.
+When `APPLE_SIGNING_IDENTITY` is absent or empty, the build removes the
+Apple signing and notarization variables before invoking Tauri. This avoids
+a keychain lookup for an empty identity. The workflow publishes the unsigned
+preview and logs that Gatekeeper warnings are expected. If an identity is
+configured, signing errors still stop publication.
 
 The macOS app declares the microphone entitlement in
 `apps/companion/src-tauri/entitlements.plist`
