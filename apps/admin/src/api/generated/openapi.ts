@@ -1038,6 +1038,14 @@ export interface paths {
               /** Format: date-time */
               lastSeenAt: string | null;
               capabilities: string[];
+              credentialRenewal?: {
+                /** @enum {string} */
+                state: "available" | "pending" | "enabled";
+                /** Format: date-time */
+                expiresAt: string;
+                code?: string;
+                due?: boolean;
+              };
             };
           };
         };
@@ -1059,6 +1067,238 @@ export interface paths {
     };
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/credential/renewal/request": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Propose the next desktop key for approval by the signed-in owner */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            tokenHash: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Current device approval state */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              credentialRenewal: {
+                /** @enum {string} */
+                state: "available" | "pending" | "enabled";
+                /** Format: date-time */
+                expiresAt: string;
+                code?: string;
+                due?: boolean;
+              };
+            };
+          };
+        };
+        /** @description Invalid renewal request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description The credential or its renewal state changed, or renewal is not due */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/credential/renewal": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Approve or disable automatic renewal of the owner's desktop key */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            enabled: boolean;
+            code: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Current device approval state */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              credentialRenewal: {
+                /** @enum {string} */
+                state: "available" | "pending" | "enabled";
+                /** Format: date-time */
+                expiresAt: string;
+                code?: string;
+                due?: boolean;
+              };
+            };
+          };
+        };
+        /** @description Invalid renewal request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description The credential or its renewal state changed, or renewal is not due */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/companion/runner/credential/renew": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Activate a preapproved desktop key during the current key's last seven days */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            tokenHash: string;
+          };
+        };
+      };
+      responses: {
+        /** @description New key expiration */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** Format: date-time */
+              expiresAt: string;
+            };
+          };
+        };
+        /** @description Invalid renewal request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Authentication required */
+        401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Access denied */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description The credential or its renewal state changed, or renewal is not due */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
     delete?: never;
     options?: never;
     head?: never;
@@ -1368,6 +1608,14 @@ export interface paths {
               )[];
               /** Format: date-time */
               credentialExpiresAt?: string;
+              credentialRenewal?: {
+                /** @enum {string} */
+                state: "available" | "pending" | "enabled";
+                /** Format: date-time */
+                expiresAt: string;
+                code?: string;
+                due?: boolean;
+              };
             };
           };
         };

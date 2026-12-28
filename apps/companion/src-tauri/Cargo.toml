@@ -44,6 +44,8 @@ savia-runner-inference = { path = "../../runner/native" }
 rustix = { version = "=1.1.5", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Only the macOS menu bar needs a tray icon.
+tauri = { version = "=2.12.1", features = ["tray-icon"] }
 objc2 = "=0.6.4"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSApplication", "NSOpenPanel", "NSSavePanel", "NSWindow", "NSPanel", "NSResponder"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSURL", "NSString"] }

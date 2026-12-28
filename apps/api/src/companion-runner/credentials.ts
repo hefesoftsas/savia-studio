@@ -1,5 +1,10 @@
 import { HTTPException } from "hono/http-exception";
 import {
+  credentialLifetimeMs,
+  describeRenewal,
+  type RenewalRow,
+} from "./credential-renewal";
+import {
   AuthenticationError,
   type AppActor,
   type IdentityPrincipal,
@@ -7,8 +12,9 @@ import {
 
 const tokenPrefix = "savia_runner_";
 const tokenPattern = /^savia_runner_[A-Za-z0-9_-]{43}$/;
-const credentialLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 const runnerRoot = "/v1/companion/runner";
+const renewPath = runnerRoot + "/credential/renew";
+const proposePath = runnerRoot + "/credential/renewal/request";
 const uuidPattern =
   "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const denied = () =>
@@ -31,6 +37,16 @@ async function hashToken(token: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
+}
+
+function requestBearer(request: Request) {
+  return request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+}
+
+export function runnerBearerHash(request: Request) {
+  const token = requestBearer(request);
+  if (!token || !tokenPattern.test(token)) throw denied();
+  return hashToken(token);
 }
 
 function principalFromRow(row: PrincipalRow): IdentityPrincipal {
@@ -77,7 +93,10 @@ export async function createRunnerCredential(
        ON CONFLICT(principal_id) DO UPDATE SET
          token_hash = excluded.token_hash,
          expires_at = excluded.expires_at,
-         created_at = excluded.created_at`,
+         created_at = excluded.created_at,
+         renewal_token_hash = NULL,
+         renewal_requested_at = NULL,
+         renewal_approved_at = NULL`,
     )
     .bind(principalId, tokenHash, expiresAt, createdAt, principalId)
     .run();
@@ -197,7 +216,13 @@ function isAllowedRunnerExecutionRequest(request: Request): boolean {
   const method = request.method.toUpperCase();
   if ((method === "GET" || method === "POST") && path === `${runnerRoot}/jobs`)
     return true;
-  if (method === "POST" && path === `${runnerRoot}/claim`) return true;
+  if (
+    method === "POST" &&
+    (path === `${runnerRoot}/claim` ||
+      path === renewPath ||
+      path === proposePath)
+  )
+    return true;
   if (
     method === "POST" &&
     new RegExp(
@@ -227,33 +252,50 @@ export async function authenticateRunnerCredential(
   request: Request,
   db: D1Database,
 ): Promise<AppActor | undefined> {
-  const authorization = request.headers.get("authorization");
-  const bearer = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  const bearer = requestBearer(request);
   if (!bearer?.startsWith(tokenPrefix)) return undefined;
   if (!isAllowedRunnerExecutionRequest(request)) throw denied();
   if (!tokenPattern.test(bearer)) throw denied();
 
   const tokenHash = await hashToken(bearer);
   const now = new Date().toISOString();
+  const path = new URL(request.url).pathname;
+  const rotation = path === renewPath;
+  const desktopOnly = rotation || path === proposePath;
+  // A successor is usable only on the single promotion route. It has no
+  // worker permissions until the server commits the rotation.
+  const desktopPredicate = rotation
+    ? "renewal_token_hash = ? AND renewal_approved_at IS NOT NULL"
+    : "token_hash = ?";
+  const linux = desktopOnly
+    ? ""
+    : `UNION ALL
+       SELECT principal_id, expires_at, NULL, NULL, NULL, 0 FROM companion_runner_linux_credentials
+       WHERE token_hash = ? AND expires_at > ?`;
   const row = await db
     .prepare(
-      `SELECT c.expires_at, p.id, p.issuer, p.subject, p.email, p.display_name, p.is_active, p.created_at, p.updated_at
+      `SELECT c.expires_at, c.renewal_token_hash, c.renewal_requested_at, c.renewal_approved_at,
+              c.desktop, p.id, p.issuer, p.subject, p.email, p.display_name, p.is_active, p.created_at, p.updated_at
        FROM (
-         SELECT principal_id, expires_at FROM companion_runner_credentials
-         WHERE token_hash = ? AND expires_at > ?
-         UNION ALL
-         SELECT principal_id, expires_at FROM companion_runner_linux_credentials
-         WHERE token_hash = ? AND expires_at > ?
+         SELECT principal_id, expires_at, renewal_token_hash, renewal_requested_at, renewal_approved_at, 1 AS desktop
+         FROM companion_runner_credentials WHERE ${desktopPredicate} AND expires_at > ?
+         ${linux}
        ) c
        JOIN identity_principal p ON p.id = c.principal_id
        WHERE p.is_active = 1`,
     )
-    .bind(tokenHash, now, tokenHash, now)
-    .first<PrincipalRow & { expires_at: string }>();
+    .bind(tokenHash, now, ...(desktopOnly ? [] : [tokenHash, now]))
+    .first<PrincipalRow & RenewalRow & { desktop: number }>();
   if (!row) throw denied();
 
   return {
-    credential: { kind: "companion-runner", expiresAt: row.expires_at },
+    credential: {
+      kind: "companion-runner",
+      expiresAt: row.expires_at,
+      ...(row.desktop === 1 && !rotation
+        ? { renewal: describeRenewal(row) }
+        : {}),
+    },
     principal: principalFromRow(row),
     globalRoles: [],
     memberships: [],

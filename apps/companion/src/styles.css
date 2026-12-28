@@ -72,11 +72,11 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 480px;
+  max-width: 960px;
   min-height: 100vh;
   min-height: 100dvh;
   margin: 0 auto;
-  padding: 14px 18px 12px;
+  padding: 14px clamp(18px, 3.2vw, 32px) 12px;
   background: var(--surface);
 }
 

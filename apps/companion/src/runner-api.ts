@@ -169,6 +169,14 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 export function runnerWebOrigin(origin: string) {
   const url = new URL(origin);
+  // A desktop build can point to a forwarded API and admin on separate ports.
+  // This affects browser links only and never redirects Runner requests.
+  const web = import.meta.env.VITE_SAVIA_RUNNER_WEB_ORIGIN;
+  if (web && url.origin === import.meta.env.VITE_SAVIA_RUNNER_ORIGIN) {
+    const admin = new URL(apiOrigin(web));
+    if (admin.protocol === url.protocol && admin.hostname === url.hostname)
+      return admin.origin;
+  }
   if (
     url.port === "8787" &&
     ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
@@ -185,8 +193,28 @@ export const runnerSections = [
 ] as const;
 export type RunnerSection = (typeof runnerSections)[number];
 export type RunnerWorkspace = { origin: string; sections: RunnerSection[] };
+export type RunnerRenewal =
+  | { state: "available"; expiresAt: string }
+  | { state: "pending"; expiresAt: string; code: string }
+  | { state: "enabled"; expiresAt: string; code: string; due: boolean };
+
+// Copy only public metadata. Older hosts and invalid proposals cannot trigger
+// rotation, and a string such as "false" is never treated as authorization.
+function parseRenewal(value: unknown): RunnerRenewal | undefined {
+  if (!value || typeof value !== "object") return;
+  const { state, expiresAt, code, due } = value as Record<string, unknown>;
+  if (typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt)))
+    return;
+  if (state === "available") return { state, expiresAt };
+  if (typeof code !== "string" || !/^[a-f0-9]{16}$/.test(code)) return;
+  if (state === "pending") return { state, expiresAt, code };
+  if (state === "enabled" && typeof due === "boolean")
+    return { state, expiresAt, code, due };
+}
+
 type RunnerInventory = {
   credentialExpiresAt?: string;
+  credentialRenewal?: RunnerRenewal;
   data: RunnerJob[];
   sections?: RunnerSection[];
 };
@@ -204,16 +232,23 @@ export async function listRunnerJobs(
     send,
   );
   if (!Array.isArray(result.data)) throw new Error("Invalid Runner inventory");
-  if (result.sections === undefined) return { data: result.data };
-  if (!Array.isArray(result.sections))
+  if (result.sections !== undefined && !Array.isArray(result.sections))
     throw new Error("Invalid Runner sections");
+  const renewal = parseRenewal(result.credentialRenewal);
   return {
     data: result.data,
     ...(typeof result.credentialExpiresAt === "string" &&
     Number.isFinite(Date.parse(result.credentialExpiresAt))
       ? { credentialExpiresAt: result.credentialExpiresAt }
       : {}),
-    sections: runnerSections.filter((id) => result.sections?.includes(id)),
+    ...(renewal ? { credentialRenewal: renewal } : {}),
+    ...(result.sections !== undefined
+      ? {
+          sections: runnerSections.filter((id) =>
+            result.sections?.includes(id),
+          ),
+        }
+      : {}),
   };
 }
 

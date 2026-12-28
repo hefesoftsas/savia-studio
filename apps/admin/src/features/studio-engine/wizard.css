@@ -1,67 +1,6 @@
 .wizard-header {
   margin-bottom: 24px;
 }
-.wizard-steps {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 0 0 12px;
-  list-style: none;
-}
-.wizard-steps li {
-  flex: 1;
-  min-width: 120px;
-}
-.wizard-steps button,
-.wizard-steps .wizard-step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  padding: 9px 4px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-  border-bottom: 2px solid var(--border);
-  background: transparent;
-}
-.wizard-steps .wizard-step-current {
-  color: var(--foreground);
-  border-color: var(--primary);
-  font-weight: 600;
-}
-.wizard-steps .wizard-step-upcoming {
-  opacity: 0.72;
-}
-.wizard-steps button.wizard-step-complete {
-  cursor: pointer;
-}
-.wizard-steps button.wizard-step-complete:hover:not(:disabled) {
-  color: var(--foreground);
-}
-.wizard-steps button:disabled {
-  cursor: default;
-}
-.wizard-step-number {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--border);
-  color: var(--primary);
-  font-size: 11px;
-}
-.wizard-steps .wizard-step-current .wizard-step-number {
-  background: var(--primary);
-  color: white;
-}
-.wizard-steps button[aria-current="step"] .wizard-step-number {
-  background: var(--primary);
-  color: white;
-}
 .wizard-progress {
   font-size: 12px;
   color: var(--muted-foreground);
@@ -75,11 +14,6 @@
 }
 .wizard-title:focus {
   outline: none;
-}
-.wizard-steps button:focus-visible,
-.wizard-steps .wizard-step-current:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
 }
 .wizard-actions {
   margin-top: 20px;
@@ -216,13 +150,6 @@
   .wizard-step-editor,
   .wizard-assignments {
     grid-template-columns: 1fr;
-  }
-  .wizard-steps li {
-    min-width: 104px;
-  }
-  .wizard-steps button,
-  .wizard-steps .wizard-step {
-    font-size: 11px;
   }
   .wizard-header {
     margin-bottom: 18px;

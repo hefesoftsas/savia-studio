@@ -45,6 +45,24 @@ function activityApi(): RunnerTaskApi {
 
 describe("Runner API boundary", () => {
   afterEach(() => vi.useRealTimers());
+  it("uses the configured admin port only for its matching API origin", () => {
+    vi.stubEnv("VITE_SAVIA_RUNNER_ORIGIN", "http://127.0.0.1:28788");
+    vi.stubEnv("VITE_SAVIA_RUNNER_WEB_ORIGIN", "http://127.0.0.1:15174");
+    try {
+      expect(runnerWebOrigin("http://127.0.0.1:28788")).toBe(
+        "http://127.0.0.1:15174",
+      );
+      expect(runnerWebOrigin("http://127.0.0.1:28789")).toBe(
+        "http://127.0.0.1:28789",
+      );
+      vi.stubEnv("VITE_SAVIA_RUNNER_WEB_ORIGIN", "http://localhost:15174");
+      expect(runnerWebOrigin("http://127.0.0.1:28788")).toBe(
+        "http://127.0.0.1:28788",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("opens local development sections in the admin app and preserves hosted origins", () => {
     expect(runnerWebOrigin("http://127.0.0.1:8787")).toBe(
       "http://127.0.0.1:5173",
@@ -111,6 +129,40 @@ describe("Runner API boundary", () => {
 
     expect(inventory).toEqual({ data: [] });
     expect(inventory.sections).toBeUndefined();
+  });
+
+  it("accepts only well-formed public renewal state and an explicit due flag", async () => {
+    const expiresAt = "2027-02-01T00:00:00.000Z";
+    const code = "abcd1234abcd1234";
+    const read = async (credentialRenewal: unknown) =>
+      (
+        await listRunnerJobs("https://savia.example", "token", async () =>
+          Response.json({ data: [], credentialRenewal }),
+        )
+      ).credentialRenewal;
+    const enabled = { state: "enabled", expiresAt, code, due: false };
+    expect(await read({ ...enabled, privateField: "omit" })).toEqual(enabled);
+    expect(await read({ ...enabled, due: true })).toEqual({
+      ...enabled,
+      due: true,
+    });
+    expect(await read({ ...enabled, state: "pending", due: true })).toEqual({
+      state: "pending",
+      expiresAt,
+      code,
+    });
+    expect(await read({ ...enabled, state: "available" })).toEqual({
+      state: "available",
+      expiresAt,
+    });
+    for (const invalid of [
+      null,
+      { ...enabled, code: code.repeat(4) },
+      { ...enabled, expiresAt: "never" },
+      { ...enabled, due: "true" },
+      { ...enabled, state: "unknown" },
+    ])
+      expect(await read(invalid)).toBeUndefined();
   });
 
   it("rejects unsafe job identifiers before sending", async () => {

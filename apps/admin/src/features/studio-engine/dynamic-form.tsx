@@ -49,7 +49,8 @@ import {
 import { registry } from "./fields";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { ArrowLeft, ArrowRight, Check, LoaderCircle, Save } from "lucide-react";
+import { WizardSteps } from "@savia/plugin-ui/wizard";
+import { ArrowLeft, ArrowRight, LoaderCircle, Save } from "lucide-react";
 import {
   fieldEntries,
   FORM_HTML_TYPE,
@@ -891,48 +892,13 @@ function StepForm({
     >
       {activeStep && (
         <div className="wizard-header">
-          <nav aria-label={t("Pasos del formulario")}>
-            <ol className="wizard-steps">
-              {steps.map((step, index) => {
-                const label = (
-                  <>
-                    <span className="wizard-step-number" aria-hidden="true">
-                      {index < activeIndex ? <Check size={14} /> : index + 1}
-                    </span>
-                    <span>{step.title}</span>
-                  </>
-                );
-                return (
-                  <li key={step.id}>
-                    {index < activeIndex ? (
-                      <button
-                        type="button"
-                        className="wizard-step wizard-step-complete"
-                        disabled={busy}
-                        onClick={() => goBack(index)}
-                      >
-                        {label}
-                      </button>
-                    ) : index === activeIndex ? (
-                      <span
-                        className="wizard-step wizard-step-current"
-                        aria-current="step"
-                      >
-                        {label}
-                      </span>
-                    ) : (
-                      <span
-                        className="wizard-step wizard-step-upcoming"
-                        aria-disabled="true"
-                      >
-                        {label}
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          </nav>
+          <WizardSteps
+            steps={steps}
+            activeIndex={activeIndex}
+            onStepChange={goBack}
+            busy={busy}
+            label={t("Pasos del formulario")}
+          />
           <h3 ref={heading} tabIndex={-1} className="sr-only">
             {t("Paso")} {activeIndex + 1} {t("de")} {steps.length}:{" "}
             {activeStep.title}

@@ -112,12 +112,22 @@ export async function compilePluginSourceArchive(
         "/index.js",
       ].map((suffix) => path + suffix),
     ].find((candidate) => Object.hasOwn(files, candidate));
+    // Keep a retained UI module authoritative. Older projects can add a
+    // wizard without having to copy the current SDK sources into the archive.
+    if (
+      !result &&
+      specifier === "@savia/plugin-ui/wizard" &&
+      Object.hasOwn(bundles.vendorBundles, specifier)
+    ) {
+      vendors.add(specifier);
+      return specifier;
+    }
     if (!result)
       throw new Error(`${importer}: missing source module ${specifier}.`);
     return result;
   }
   function visit(name: string): void {
-    if (name === "@button-icons" || supported.has(name) || modules.has(name))
+    if (name === "@button-icons" || vendors.has(name) || modules.has(name))
       return;
     // Register before following imports to preserve CommonJS cycle semantics.
     modules.set(name, "");
@@ -205,6 +215,7 @@ export async function compilePluginSourceArchive(
     "react-dom/client": "{ createRoot: SaviaPluginReact.createRoot }",
     zod: "SaviaPluginZod",
     "pdf-lib": "SaviaPluginPdf",
+    "@savia/plugin-ui/wizard": "SaviaPluginUI",
   };
   const entryJs = [
     runtimeBundle,

@@ -42,6 +42,60 @@ describe("plugin IDE project", () => {
     });
   });
 
+  it("runs the localized wizard on the editor's React root without imports", async () => {
+    const compiled = await compilePluginProject(
+      withEntry(`
+      export function render(element) {
+        const root = createRoot(element);
+        function Setup() {
+          const [step, move] = React.useState(0);
+          return (
+            <SaviaPluginUI.PluginLocaleProvider locale="en">
+              <SaviaPluginUI.Wizard activeIndex={step} onStepChange={move}
+                steps={[{id:"name", title:"Name"}, {id:"confirm", title:"Review"}]}
+                finish={<button>Save project</button>}>
+                {step ? "Confirm project" : "Project name"}
+              </SaviaPluginUI.Wizard>
+            </SaviaPluginUI.PluginLocaleProvider>
+          );
+        }
+        root.render(<Setup />);
+        return () => root.unmount();
+      }
+    `),
+    );
+    const dom = new JSDOM("<div id='root'></div>", {
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+    });
+    const run = new dom.window.Function(
+      compiled.entryJs.replace("export function render", "function render") +
+        "; return render;",
+    )();
+    const document = dom.window.document;
+    const element = document.getElementById("root")!;
+    const dispose = run(element);
+    try {
+      await vi.waitFor(() =>
+        expect(element.textContent).toContain("Project name"),
+      );
+      expect(document.head.textContent).toContain(".savia-wizard-nav");
+      const next = element.querySelector("button")!;
+      expect(next.textContent).toBe("Next");
+      next.click();
+      await vi.waitFor(() =>
+        expect(element.textContent).toContain("Save project"),
+      );
+      expect(element.textContent).toContain("Confirm project");
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(
+        "Step 2 of 2: Review",
+      );
+    } finally {
+      dispose();
+      dom.window.close();
+    }
+  });
+
   it("opens and compiles a retained runtime bundle larger than the authoring limit", async () => {
     const source = `/*${"compiled".repeat(20_000)}*/
 export function render(element) { element.textContent = "Activities"; }`;
@@ -88,7 +142,9 @@ export function render(element) { element.textContent = "Activities"; }`;
         "es",
       );
       expect(html).toContain(".iw-table-scroll:has(td[data-label])");
-      expect(html).toContain("@container installed-records (34rem <= width < 64rem)");
+      expect(html).toContain(
+        "@container installed-records (34rem <= width < 64rem)",
+      );
       const dom = new JSDOM(html, {
         runScripts: "outside-only",
         pretendToBeVisual: true,

@@ -78,6 +78,11 @@ imports and generated TypeScript aliases without installing dependencies. If a
 release supplies its own tsconfig, preserve it and merge the `.savia/types` aliases
 as needed. Build errors appear in Problems.
 
+Use `SaviaPluginUI.Wizard` in a single-file project. In a multi-file project,
+import `Wizard` or `WizardSteps` from `@savia/plugin-ui/wizard`. The compiler
+uses the project's retained module when present and supplies the bundled
+version when absent. See the [step wizard example](plugin-development.md#step-wizards-in-react-plugins).
+
 Run **Savia: Build plugin** to save and validate the current files. Run **Savia:
 Publish a new version** to choose a workspace or shared-store destination and a
 new semantic version. Review the plugin, target, source base, included file changes

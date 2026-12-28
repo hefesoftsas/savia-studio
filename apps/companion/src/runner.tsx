@@ -14,6 +14,7 @@ import {
   listRunnerJobs,
   runnerWebOrigin,
   processNextRegisteredRunnerJob,
+  type RunnerRenewal,
   type RunnerWorkspace,
 } from "./runner-api";
 import { desktopTasks } from "./runner-desktop";
@@ -41,22 +42,26 @@ import {
   type RunnerHealthEvent,
 } from "./runner-health";
 
-const DEFAULT_RUNNER_ORIGIN =
+const DEFAULT_RUNNER_ORIGIN: string =
   import.meta.env.VITE_SAVIA_RUNNER_ORIGIN ||
   "https://savia-preview.hefesoft.com";
 const POLL_INTERVAL_MS = 10_000;
+const RENEWAL_RETRY_MS = 60_000;
+type SavedRunnerKey = {
+  origin: string;
+  token: string;
+  resume?: boolean;
+  models?: RunnerModels;
+  renewalCode?: string;
+  renewalPending?: boolean;
+};
 // An OS keychain dialog can outlive the window that requested it. Never let a
 // delayed read overwrite a connection the user has since entered manually.
 async function readRunnerKey(origin: string | null) {
   let timer: number | undefined;
   try {
     return await Promise.race([
-      native<{
-        origin: string;
-        token: string;
-        resume?: boolean;
-        models?: RunnerModels;
-      } | null>("runner_credential_load", { origin }),
+      native<SavedRunnerKey | null>("runner_credential_load", { origin }),
       new Promise<never>((_, reject) => {
         timer = window.setTimeout(
           () => reject(new Error("Keychain read timed out")),
@@ -99,6 +104,18 @@ export function RunnerPanel({
   const [storageError, setStorageError] = useState(false);
   const [offline, setOffline] = useState(false);
   const [expiresAt, setExpiresAt] = useState<string>();
+  const [renewal, setRenewal] = useState<RunnerRenewal>();
+  const [localCode, setLocalCode] = useState<string>();
+  const [renewalError, setRenewalError] = useState(false);
+  const [verification, setVerification] = useState(0);
+  const staged = useRef<{ code?: string; pending?: boolean }>({});
+  const renewalLock = useRef(false);
+  const retryAt = useRef(0);
+  const verifyImmediately = useRef(false);
+  const rememberStaging = (key?: SavedRunnerKey) => {
+    staged.current = { code: key?.renewalCode, pending: key?.renewalPending };
+    setLocalCode(key?.renewalCode);
+  };
   const [resume, setResume] = useState(false);
   const [modelSaving, setModelSaving] = useState(false);
   const [modelSaveFailed, setModelSaveFailed] = useState(false);
@@ -165,7 +182,7 @@ export function RunnerPanel({
     }
   };
   const changeModels = async (next: RunnerModels) => {
-    if (busy || modelSaving) return;
+    if (busy || modelSaving || renewalLock.current) return;
     setModelSaveFailed(false);
     if (connected && savedOrigin === origin) {
       setBusy(true);
@@ -189,7 +206,14 @@ export function RunnerPanel({
   };
 
   const toggleResume = async () => {
-    if (busy || offline || !connected || savedOrigin !== origin) return;
+    if (
+      busy ||
+      offline ||
+      !connected ||
+      savedOrigin !== origin ||
+      renewalLock.current
+    )
+      return;
     setBusy(true);
     try {
       await native("runner_credential_save", {
@@ -220,6 +244,11 @@ export function RunnerPanel({
     setModelSaveFailed(false);
     if (resetModels) setModels(defaultModels);
     setExpiresAt(undefined);
+    setRenewal(undefined);
+    rememberStaging();
+    setRenewalError(false);
+    verifyImmediately.current = false;
+    retryAt.current = 0;
     setResume(false);
     reachable.current = false;
     healthStatus.current = "unknown";
@@ -227,6 +256,23 @@ export function RunnerPanel({
     setConnected(false);
     setJobs([]);
     onWorkspace(null);
+  };
+  // After a successful or uncertain activation, authenticate the inventory
+  // before the polling loop may claim another job.
+  const verifyKey = (saved?: SavedRunnerKey) => {
+    revision.current++;
+    if (saved) {
+      rememberStaging(saved);
+      setToken(saved.token);
+      setRenewal(undefined);
+      setExpiresAt(undefined);
+      setRenewalError(false);
+      retryAt.current = 0;
+    }
+    reachable.current = false;
+    setOffline(true);
+    verifyImmediately.current = true;
+    setVerification((value) => value + 1);
   };
   const loadJobs = async (
     nextOrigin = origin,
@@ -245,6 +291,9 @@ export function RunnerPanel({
       setOffline(false);
       setJobs(inventoryRows(result.data));
       setExpiresAt(result.credentialExpiresAt);
+      setRenewal(result.credentialRenewal);
+      if (result.credentialRenewal?.state === "available")
+        setRenewalError(false);
       onWorkspace(
         result.sections === undefined
           ? null
@@ -254,6 +303,46 @@ export function RunnerPanel({
     } catch (error) {
       if (request === revision.current && apply()) {
         if (error === "RUNNER_CREDENTIAL_REJECTED") {
+          // A lost response can leave the server one key ahead of the
+          // keychain. Only a locally staged rotation may be recovered.
+          if (staged.current.pending && staged.current.code) {
+            const owner = session.current;
+            renewalLock.current = true;
+            reachable.current = false;
+            setBusy(true);
+            try {
+              const recovered = await native<SavedRunnerKey | null>(
+                "runner_credential_renewal",
+                {
+                  origin: nextOrigin,
+                  token: nextToken.trim(),
+                  action: "recover",
+                  code: staged.current.code,
+                },
+              );
+              if (session.current !== owner || request !== revision.current)
+                return;
+              if (recovered) {
+                if (
+                  recovered.origin !== nextOrigin ||
+                  !recovered.token ||
+                  recovered.token === nextToken.trim()
+                )
+                  throw new Error("Invalid Runner recovery");
+                verifyKey(recovered);
+                return;
+              }
+            } catch {
+              if (session.current === owner && request === revision.current) {
+                setOffline(true);
+                setRenewalError(true);
+              }
+              return;
+            } finally {
+              renewalLock.current = false;
+              setBusy(false);
+            }
+          }
           healthStatus.current = "rejected";
           noteHealth("credential_rejected");
           resetConnection();
@@ -296,6 +385,7 @@ export function RunnerPanel({
       setModels(readRunnerModels(saved.models));
       setOrigin(server);
       setSavedOrigin(server);
+      rememberStaging(saved);
       setRemember(true);
       setToken(saved.token);
       setResume(saved.resume === true);
@@ -334,7 +424,7 @@ export function RunnerPanel({
   };
 
   const forget = async () => {
-    if (busy || running || !savedOrigin) return;
+    if (busy || running || !savedOrigin || renewalLock.current) return;
     setBusy(true);
     try {
       await native("runner_credential_clear", { origin: savedOrigin });
@@ -353,7 +443,7 @@ export function RunnerPanel({
     let active = true;
     let pending = false;
     const refresh = async () => {
-      if (pending) return;
+      if (pending || renewalLock.current) return;
       pending = true;
       try {
         const loaded = await loadJobs(origin, token, () => active);
@@ -364,6 +454,10 @@ export function RunnerPanel({
         pending = false;
       }
     };
+    if (verifyImmediately.current) {
+      verifyImmediately.current = false;
+      void refresh();
+    }
     const interval = window.setInterval(refresh, POLL_INTERVAL_MS);
     window.addEventListener("focus", refresh);
     window.addEventListener("online", refresh);
@@ -373,11 +467,11 @@ export function RunnerPanel({
       window.removeEventListener("focus", refresh);
       window.removeEventListener("online", refresh);
     };
-  }, [connected, busy, origin, token, running]);
+  }, [connected, busy, origin, token, running, verification]);
 
   const connect = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy || running) return;
+    if (busy || running || renewalLock.current) return;
     setBusy(true);
     setError(null);
     setJobs([]);
@@ -394,8 +488,15 @@ export function RunnerPanel({
             token: token.trim(),
             resume: false,
             models,
+            replace: true,
           });
           setSavedOrigin(safeOrigin);
+          // Reconnecting with the same saved key preserves a previous pairing.
+          if (safeOrigin !== savedOrigin || !staged.current.code) {
+            const stored = await readRunnerKey(safeOrigin);
+            if (stored?.origin === safeOrigin && stored.token === token.trim())
+              rememberStaging(stored);
+          }
         } catch {
           setStorageError(true);
         }
@@ -407,6 +508,50 @@ export function RunnerPanel({
       resetConnection(false);
       setError("Runner connection failed");
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const requestRenewal = async () => {
+    if (
+      busy ||
+      offline ||
+      !connected ||
+      !renewal ||
+      savedOrigin !== origin ||
+      renewalLock.current
+    )
+      return;
+    renewalLock.current = true;
+    revision.current++;
+    setBusy(true);
+    setRenewalError(false);
+    try {
+      const proposed = await native<SavedRunnerKey | null>(
+        "runner_credential_renewal",
+        {
+          origin,
+          token: token.trim(),
+          action: "request",
+        },
+      );
+      if (
+        !proposed ||
+        proposed.origin !== origin ||
+        proposed.token !== token.trim() ||
+        !proposed.renewalCode
+      )
+        throw new Error("Invalid Runner proposal");
+      rememberStaging(proposed);
+      setRenewal({
+        state: "pending",
+        expiresAt: renewal.expiresAt,
+        code: proposed.renewalCode,
+      });
+    } catch {
+      setRenewalError(true);
+    } finally {
+      renewalLock.current = false;
       setBusy(false);
     }
   };
@@ -458,6 +603,53 @@ export function RunnerPanel({
 
   const getModels = useEffectEvent(() => models);
   const savingModels = useEffectEvent(() => modelSaving);
+  // Run between leases, including on startup and after reconnecting. Only the
+  // server decides when the window opens. A local clock cannot promote a key.
+  const rotateIfDue = useEffectEvent(async () => {
+    if (
+      busy ||
+      renewalLock.current ||
+      savedOrigin !== origin ||
+      renewal?.state !== "enabled" ||
+      !renewal.due ||
+      renewal.code !== staged.current.code ||
+      Date.now() < retryAt.current
+    )
+      return false;
+    renewalLock.current = true;
+    revision.current++;
+    reachable.current = false;
+    setBusy(true);
+    staged.current.pending = true;
+    try {
+      const saved = await native<SavedRunnerKey | null>(
+        "runner_credential_renewal",
+        {
+          origin,
+          token: token.trim(),
+          action: "rotate",
+          code: renewal.code,
+        },
+      );
+      if (
+        !saved ||
+        saved.origin !== origin ||
+        !saved.token ||
+        saved.token === token.trim() ||
+        !saved.renewalCode
+      )
+        throw new Error("Invalid Runner rotation");
+      verifyKey(saved);
+    } catch {
+      retryAt.current = Date.now() + RENEWAL_RETRY_MS;
+      setRenewalError(true);
+      verifyKey();
+    } finally {
+      renewalLock.current = false;
+      setBusy(false);
+    }
+    return true;
+  });
   useEffect(() => {
     if (!running || !connected || offline) return;
     let cancelled = false;
@@ -470,7 +662,12 @@ export function RunnerPanel({
     };
     const cycle = async () => {
       if (cancelled) return;
-      if (cycleInFlight.current || !reachable.current || savingModels()) {
+      if (
+        cycleInFlight.current ||
+        !reachable.current ||
+        savingModels() ||
+        renewalLock.current
+      ) {
         timer = window.setTimeout(
           cycle,
           !reachable.current ? POLL_INTERVAL_MS : 250,
@@ -480,6 +677,7 @@ export function RunnerPanel({
       cycleInFlight.current = true;
       let claimed = false;
       try {
+        if ((await rotateIfDue()) || cancelled || !reachable.current) return;
         const ready = await native<boolean>("runner_ai_ready").catch(
           () => false,
         );
@@ -533,6 +731,18 @@ export function RunnerPanel({
 
   const saved = Boolean(savedOrigin && origin === savedOrigin);
   const summary = connected && !connectionOpen;
+  const paired =
+    saved && renewal?.state === "enabled" && renewal.code === localCode;
+  const openConnections = () => {
+    try {
+      void native("open_savia", {
+        origin: runnerWebOrigin(apiOrigin(origin)),
+        section: "my-integrations",
+      }).catch(() => setError("Runner link failed"));
+    } catch {
+      setError("Runner link failed");
+    }
+  };
   const rows = activityRows(history, jobs);
   const canQueue =
     isTauri() &&
@@ -624,16 +834,7 @@ export function RunnerPanel({
                   type="button"
                   className="runner-get-key text-button"
                   disabled={!origin || busy}
-                  onClick={() => {
-                    try {
-                      void native("open_savia", {
-                        origin: runnerWebOrigin(apiOrigin(origin)),
-                        section: "my-integrations",
-                      }).catch(() => setError("Runner link failed"));
-                    } catch {
-                      setError("Runner link failed");
-                    }
-                  }}
+                  onClick={openConnections}
                 >
                   {t("Runner open connections")}
                   <ActionIcon kind="external" />
@@ -751,6 +952,7 @@ export function RunnerPanel({
       )}
       {summary &&
         expiresAt &&
+        (!paired || !running || offline || renewalError) &&
         Date.parse(expiresAt) - Date.now() <= 7 * 86400000 && (
           <p role="status" className="runner-expiration runner-warning">
             {t("Runner key expires")}{" "}
@@ -759,6 +961,15 @@ export function RunnerPanel({
             </time>
           </p>
         )}
+      {summary && renewalError && (
+        <p className="runner-warning" role="alert">
+          {t(
+            paired || staged.current.pending
+              ? "Runner renewal retry"
+              : "Runner renewal request failed",
+          )}
+        </p>
+      )}
       {loginError && (
         <p role="alert" className="notice is-error">
           {t("Login item failed")}
@@ -846,6 +1057,50 @@ export function RunnerPanel({
               />
               {t("Open at login")}
             </label>
+          )}
+          {summary && saved && renewal && (
+            <div className="runner-renewal">
+              {paired ? (
+                <>
+                  <strong>{t("Runner renewal enabled")}</strong>
+                  <p>{t("Runner renewal timing")}</p>
+                  <p>
+                    {t("Runner key expires")}{" "}
+                    <time dateTime={renewal.expiresAt}>
+                      {new Date(renewal.expiresAt).toLocaleString(locale)}
+                    </time>
+                  </p>
+                </>
+              ) : renewal.state === "pending" && renewal.code === localCode ? (
+                <>
+                  <p>{t("Runner renewal pending")}</p>
+                  <code>{localCode}</code>
+                </>
+              ) : renewal.state !== "available" ? (
+                <p>{t("Runner renewal mismatch")}</p>
+              ) : null}
+              {(renewal.state === "available" ||
+                (renewal.state === "pending" && !localCode)) && (
+                <button
+                  type="button"
+                  className="runner-change runner-request-renewal"
+                  disabled={busy || offline}
+                  onClick={() => void requestRenewal()}
+                >
+                  <ActionIcon kind="key" />
+                  {t("Runner request renewal")}
+                </button>
+              )}
+              {renewal.state !== "available" && (
+                <button
+                  type="button"
+                  className="runner-change"
+                  onClick={openConnections}
+                >
+                  {t("Runner manage renewal")} <ActionIcon kind="external" />
+                </button>
+              )}
+            </div>
           )}
           {summary && !saved && (
             <button

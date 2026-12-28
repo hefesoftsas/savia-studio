@@ -42,6 +42,15 @@ it("completes the IDE React hooks and createElement global from ambient declarat
   expect(pluginIdeDeclarations).toContain("declare const React");
 });
 
+it("suggests shared wizard components in single-file plugins", () => {
+  const languageService = service();
+  const source = "SaviaPluginUI.";
+  languageService.updateFiles({ "main.tsx": source });
+  expect(namesAtEnd(languageService, "main.tsx", source)).toEqual(
+    expect.arrayContaining(["Wizard", "WizardSteps", "PluginLocaleProvider"]),
+  );
+});
+
 it("completes render and unmount on createRoot's returned value", () => {
   const languageService = service();
   const source =
