@@ -40,6 +40,12 @@ function indexFields(metadata?: CollectionManifest) {
   return { names, relations };
 }
 
+function sameFieldNames(before: string[], after: string[]) {
+  if (before.length !== after.length) return false;
+  const names = new Set(before);
+  return after.every((name) => names.has(name));
+}
+
 export class LocalDeleteConflict extends Error {}
 
 type BundleReceiptObserver = {
@@ -367,18 +373,16 @@ export class LocalStore {
         );
         if (removed.length) await this.db.collections.bulkDelete(removed);
         if (updated.length) await this.db.collections.bulkPut(updated);
-        for (const collection of collections) {
+        for (const collection of updated) {
           const prior = priorCollections.get(collection.name);
-          const fields = Object.keys(collection.object?.config?.fields ?? {});
+          if (!prior || collection.capability === "remote") continue;
+          // Only field names and relation membership affect stored sort keys.
+          const before = indexFields(prior);
+          const { names: fields, relations } = indexFields(collection);
           if (
-            prior &&
-            collection.capability !== "remote" &&
-            (prior.schemaVersion !== collection.schemaVersion ||
-              JSON.stringify(
-                Object.keys(prior.object?.config?.fields ?? {}).sort(),
-              ) !== JSON.stringify([...fields].sort()))
+            !sameFieldNames(before.names, fields) ||
+            !sameFieldNames(before.relations, relations)
           ) {
-            const { relations } = indexFields(collection);
             const reindexed = await this.db.records
               .where("collection")
               .equals(collection.name)

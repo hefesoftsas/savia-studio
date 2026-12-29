@@ -29,7 +29,11 @@ afterEach(() => {
   setStudioRuntime({ embedded: false });
 });
 
-function mountDesigner(initial = object, firstPublication?: Promise<void>) {
+function mountDesigner(
+  initial = object,
+  firstPublication?: Promise<void>,
+  presentationOnly?: boolean,
+) {
   let stored = initial;
   const stale = (candidate: StudioObject) =>
     candidate.version !== stored.version ||
@@ -55,7 +59,9 @@ function mountDesigner(initial = object, firstPublication?: Promise<void>) {
           { status: 422 },
         );
       }
-      return Response.json({ data: { valid: true, changed: 0, total: 0 } });
+      return Response.json({
+        data: { valid: true, changed: 0, total: 250, presentationOnly },
+      });
     }
     if (path === "/api/objects/estimates" && init?.method === "PUT") {
       const { migration, ...body } = JSON.parse(String(init.body));
@@ -117,6 +123,28 @@ function addField(label: string, id: string) {
 function publish() {
   fireEvent.click(screen.getByRole("button", { name: "Publicar formulario" }));
 }
+
+it.each([true, false, undefined])(
+  "shows the presentation notice only for the reviewed draft when the server reports %s",
+  async (presentationOnly) => {
+    mountDesigner(object, undefined, presentationOnly);
+    fireEvent.click(screen.getByRole("button", { name: "Revisar impacto" }));
+    await screen.findByText(/Configuración válida/);
+    const notice = () => screen.queryByText(/Solo cambia la presentación/);
+    expect(Boolean(notice())).toBe(Boolean(presentationOnly));
+    expect(
+      Boolean(screen.queryByText(/0 de 250 registros. La migración/)),
+    ).toBe(presentationOnly === false);
+    expect(Boolean(screen.queryByText(/0 registros cambiarán/))).toBe(
+      presentationOnly === undefined,
+    );
+    addField("Número", "quantity");
+    expect(notice()).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/La migración actualizará/),
+    ).not.toBeInTheDocument();
+  },
+);
 
 it("publishes successive designs and keeps edits made during a save", async () => {
   const firstPublication = Promise.withResolvers<void>();

@@ -433,6 +433,10 @@
     {
       "filename": "0139_request_monitoring.sql",
       "sha256": "6b69efd0bb6feaac327c7cc1a7a307483b1986289d5a9f891cdb7ca19bbc9547"
+    },
+    {
+      "filename": "0139_studio_presentation_publication.sql",
+      "sha256": "f8443814c8b8dfb0c2b72797153239ebba3d3f21cd264d30db59836b94ef9b06"
     }
   ],
   "sqliteOnlyDerivedTables": [

@@ -84,6 +84,12 @@ edit. Deletion tombstones must remain until an explicit cursor reset/retention
 protocol is implemented. A cursor and its downloaded records commit together.
 Local pending edits are protected from incoming remote versions.
 
+A presentation-only form publication updates the collection metadata in the
+manifest without advancing the record journal. The browser refreshes that
+metadata and keeps its cursor and queued edits. It rebuilds local sort keys
+when the set of field names or relation fields changes. Reordering existing
+fields leaves the keys intact.
+
 When a pull overlaps a local form, Studio checks its parent and children
 before replacing any projections. A removal or redaction quarantines the
 affected mutation, including its related rows, and clears obsolete link
@@ -194,6 +200,12 @@ workspaces. Receipts and tombstones currently have no automatic retention policy
 do not delete them ad hoc because that breaks replay safety.
 
 ## Deployment and validation
+
+Apply core migration `0139_studio_presentation_publication.sql` for D1 or
+PostgreSQL before rolling out the new server. It keeps the permission revision
+stable for verified presentation changes. Older publishers and unverified
+configuration updates still invalidate the revision. Standalone Studio does
+not install the core access trigger.
 
 Apply `packages/db/migrations/0053_local_sync.sql` before deploying the API, and
 `packages/studio-server/migrations/0015_local_sync.sql` for standalone Studio databases.
@@ -354,6 +366,13 @@ not production latency guarantees. Unrestricted first-time text search still doe
 work proportional to the collection; its result is reused for later pages.
 
 ## Scoped permissions
+
+Each scoped pull checks row visibility and projects the allowed fields. The
+server tracks the visible IDs and checks prior deliveries for hidden or deleted
+IDs in one transaction per nonempty page. It verifies the permission revision
+inside that transaction. Replaying a page preserves journal order and produces
+removals only for IDs previously offered to that principal in the same scope,
+revision and collection.
 
 See [Roles and permissions](permissions.md) for policy revision binding, creator attribution, row removals, field redaction and quarantine behavior. Policy changes require clearing old projections before replay. An acknowledged mutation is reauthorized against the current record before its response is returned. The existing offline lease still bounds disconnected access.
 

@@ -446,6 +446,7 @@ export function createStudioApp(
     return c.json({
       data: {
         valid: preview.valid,
+        presentationOnly: preview.presentationOnly,
         changed: preview.changed,
         total: preview.total,
         errors: preview.errors.slice(0, 100),

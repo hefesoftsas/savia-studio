@@ -1322,6 +1322,29 @@ test("Preview components can retry independently without repeating runtime publi
   assert.match(promotion, /name: preview-release/);
 });
 
+test("Preview checks the frozen domain migration history before recording runtime success", async () => {
+  const preview = await workflow("deploy-preview.yml");
+  const step = "- name: Verify deployed Preview migration history";
+  const verify = preview.split(step)[1]?.split("- name:")[0] ?? "";
+  const apply = preview.indexOf("- name: Apply the exact managed runtime plan");
+  const proof = preview.indexOf("- name: Record verified runtime publication");
+  assert.ok(
+    apply >= 0 &&
+      apply < preview.indexOf(step) &&
+      preview.indexOf(step) < proof,
+  );
+  assert.match(verify, /steps\.managed_runtime\.outcome == 'success'/);
+  assert.match(
+    verify,
+    /CLOUDFLARE_DATABASE_ID: \$\{\{ env\.SAVIA_DOMAIN_D1_ID \}\}/,
+  );
+  assert.match(
+    verify,
+    /run: node scripts\/apply-d1-migrations\.mjs --check --migrations-dir "\$RUNNER_TEMP\/savia-release\/migrations"\s*$/m,
+  );
+  assert.doesNotMatch(verify, /continue-on-error:|--allow-pending|--dry-run/);
+});
+
 test("Preview skips store publication only when the successful runtime verified the live catalog", async () => {
   const preview = await workflow("deploy-preview.yml");
   const job = (name) =>
