@@ -325,7 +325,12 @@ URLs, state, tokens and cookies.
 
 Protected API requests without an `Authorization` header or any `Cookie` are
 rejected before the API calls the internal session service. Requests with
-cookies still validate their session with the auth worker.
+cookies still validate their session with the auth worker. A transport
+failure or an HTTP 500, 502, 503 or 504 without `Retry-After` can trigger
+one retry of the private session GET within a shared five-second budget.
+This also covers the first load of an embedded Store screen. A signed-out
+response, caller cancellation or an invalid response stops the lookup.
+The API never repeats the original plugin request or an OAuth exchange.
 
 ## Deployment preparation
 
