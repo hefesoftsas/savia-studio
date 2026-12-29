@@ -736,6 +736,16 @@ function EnrollmentContent({ branding }: { branding?: TenantBranding }) {
 }
 
 function AccountChoice({ account }: { account: McpConsentAccount }) {
+  if (account.status === "scope")
+    return (
+      <div className="oauth-account">
+        <p role="alert">
+          Los permisos solicitados ya no coinciden con este servidor MCP. Vuelve
+          a abrir la conexión desde la aplicación para solicitar los permisos
+          actuales.
+        </p>
+      </div>
+    );
   if (account.status === "unavailable")
     return (
       <div className="oauth-account">

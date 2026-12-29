@@ -1,4 +1,5 @@
 import { configureMcpResource, linkMcpResource } from "./tenant-mcp-resources";
+import { scopeTenantMcpAuthorization } from "./tenant-mcp-scopes";
 import { confirmMcpAccount, mcpConsentAccount } from "./tenant-mcp-consent";
 import { guardStorageEnvironment } from "../../../packages/backup-gate/index.mjs";
 import {
@@ -1367,6 +1368,13 @@ export function createAuthHandler(
         request.method === "GET"
       ) {
         const runtime = oauthRuntime(environment);
+        const scoped = await scopeTenantMcpAuthorization(
+          request,
+          runtime,
+          environment,
+        );
+        if (scoped instanceof Response) return scoped;
+        request = scoped;
         await linkMcpResource(
           environment.AUTH_DB,
           runtime,
@@ -1453,6 +1461,15 @@ export function createAuthHandler(
         mcpAccount.status !== "ready" &&
         mcpAccount.status !== "limited"
       ) {
+        if (mcpAccount.status === "scope")
+          return Response.json(
+            {
+              error: "invalid_scope",
+              error_description:
+                "Los permisos del servidor cambiaron. Vuelve a conectar desde la aplicación.",
+            },
+            { status: 400, headers: { "cache-control": "no-store" } },
+          );
         const unavailable = mcpAccount.status === "unavailable";
         return Response.json(
           {

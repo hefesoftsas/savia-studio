@@ -15,10 +15,18 @@ it("checks the account in workerd and refuses redirects from the identity bindin
     stdin: {
       resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
       contents: `
-        import { mcpConsentAccount } from "./tenant-mcp-consent";
+        import { confirmMcpAccount, mcpConsentAccount } from "./tenant-mcp-consent";
+        import { scopeTenantMcpAuthorization } from "./tenant-mcp-scopes";
         export default {
           async fetch(request, env) {
-            const runtime = { apiResource: new URL(request.url).origin };
+            const { origin, pathname } = new URL(request.url);
+            const runtime = { apiResource: origin, issuer: origin + "/api/auth" };
+            if (pathname === "/api/auth/oauth2/authorize") {
+              const scoped = await scopeTenantMcpAuthorization(request, runtime, env);
+              if (scoped instanceof Response) return scoped;
+              const params = new URL(confirmMcpAccount(scoped, runtime).url).searchParams;
+              return Response.json({ scope: params.get("scope"), prompt: params.get("prompt") });
+            }
             const session = async () => ({
               user: { id: "member", email: "member@example.test" },
               session: { id: "current" },
@@ -35,16 +43,19 @@ it("checks the account in workerd and refuses redirects from the identity bindin
   const address = "recordings/" + crypto.randomUUID();
   const query = new URLSearchParams({
     resource: origin + "/mcp/" + address,
+    scope: "savia.api.read",
     ba_param: "resource",
     sig: "fixture",
     ba_pl: "current",
   });
+  query.append("ba_param", "scope");
   const calls: Request[] = [];
   const account = {
     status: "ready",
     workspace: "Team",
     server: "Meetings",
     personal: true,
+    writeAccess: false,
   };
   const mf = new Miniflare(
     convertV4MiniflareOptions({
@@ -57,6 +68,15 @@ it("checks the account in workerd and refuses redirects from the identity bindin
       },
       serviceBindings: {
         SAVIA_IDENTITY(request: Request) {
+          if (
+            request.url ===
+            origin + "/.well-known/oauth-protected-resource/mcp/" + address
+          )
+            return Response.json({
+              resource: origin + "/mcp/" + address,
+              authorization_servers: [origin + "/api/auth"],
+              scopes_supported: ["savia.api.read", "offline_access"],
+            });
           calls.push(request.clone());
           if (calls.length === 2)
             return Response.redirect("https://unexpected.example/", 307);
@@ -66,9 +86,24 @@ it("checks the account in workerd and refuses redirects from the identity bindin
     }),
   );
   try {
+    const params = new URLSearchParams({
+      resource: origin + "/mcp/" + address,
+      client_id: "dcr-client",
+      scope: "savia.api.read savia.api.write recordings:read offline_access",
+    });
+    const authorize = await mf.dispatchFetch(
+      origin + "/api/auth/oauth2/authorize?" + params,
+    );
+    expect(await authorize.json()).toEqual({
+      scope: "savia.api.read offline_access",
+      prompt: "consent",
+    });
     const show = await mf.dispatchFetch(origin + "/api/auth/consent?" + query);
     expect(await show.json()).toEqual({
-      ...account,
+      status: account.status,
+      workspace: account.workspace,
+      server: account.server,
+      personal: account.personal,
       email: "member@example.test",
     });
     const approve = await mf.dispatchFetch(

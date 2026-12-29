@@ -438,6 +438,19 @@ async function requireOAuthAdministrator(
   }
 }
 
+// Omitted authorize scopes must still respect manually restricted clients.
+// A dynamic registration can have capabilities for several different resources.
+export async function registeredOAuthScopes(
+  database: D1Database,
+  clientId: string,
+): Promise<string[] | undefined> {
+  const row = await database
+    .prepare('SELECT scopes FROM "oauthClient" WHERE "clientId" = ? LIMIT 1')
+    .bind(clientId)
+    .first<{ scopes: unknown }>();
+  return row ? parseArray(row.scopes) : undefined;
+}
+
 async function findOAuthClient(
   database: D1Database,
   clientId: string,
