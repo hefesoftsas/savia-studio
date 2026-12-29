@@ -1,4 +1,5 @@
 export const pluginStoreMessages = {
+  Actualizar: ["Actualizar", "Update", "Atualizar"],
   "Actualizar %{label} a %{version}": [
     "Actualizar %{label} a %{version}",
     "Update %{label} to %{version}",

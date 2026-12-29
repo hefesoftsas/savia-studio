@@ -616,6 +616,40 @@ it("updates only the reviewed active application dependency and refreshes the ca
   expect(screen.queryByText("Demo")).toBeNull();
 });
 
+it.each([
+  { locale: "en", name: "Update Demo to 1.0.0", label: "Update" },
+  { locale: "pt", name: "Atualizar Demo para 1.0.0", label: "Atualizar" },
+] as const)(
+  "matches the visible and accessible update action in $locale",
+  async ({ locale, name, label }) => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/solutions")
+        return { data: [{ manifest: { requires: ["custom.demo"] } }] };
+      if (path === "/plugin-store")
+        return {
+          data: [
+            {
+              ...item,
+              sha256: "a".repeat(64),
+              installed: { enabled: true, version: "0.9.0" },
+            },
+          ],
+        };
+      throw new Error("Unexpected request");
+    });
+    render(
+      <MemoryRouter>
+        <PluginStoreManager hideBundledPlugins onChanged={vi.fn()} />
+      </MemoryRouter>,
+      { locale },
+    );
+    const update = await screen.findByRole("button", { name });
+    expect(update).toHaveTextContent(label);
+    update.focus();
+    expect(update).toHaveFocus();
+  },
+);
+
 it("keeps bundled updates out of bulk selection and deletion", async () => {
   vi.mocked(api).mockImplementation(async (path, method) => {
     if (path === "/solutions")

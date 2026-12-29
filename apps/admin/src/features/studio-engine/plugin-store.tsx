@@ -1397,7 +1397,7 @@ function PluginCatalog({
                       }
                     >
                       <ArrowUpCircle aria-hidden="true" />
-                      {t("Actualizar")}
+                      {settingsT("Actualizar")}
                     </Button>
                   </div>
                 );
@@ -1409,7 +1409,7 @@ function PluginCatalog({
               const active = isActive(item);
               const updateAvailable = hasUpdate(item);
               const updateLabel = active
-                ? t("Actualizar")
+                ? settingsT("Actualizar")
                 : settingsT("Actualizar y activar");
               const installed = group.versions.find(
                 (version) => version.version === item.installed?.version,
