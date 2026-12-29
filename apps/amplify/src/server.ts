@@ -1,3 +1,4 @@
+import { validateAmplifyOrigin } from "./origin";
 import { createDatabaseConnector } from "@aws-amplifygen3/db-js";
 import { createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -17,19 +18,7 @@ async function main() {
     SAVIA_DATA_DIR: "/tmp/savia",
     SAVIA_ADMIN_DIR: fileURLToPath(new URL("./shell", import.meta.url)),
   });
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(
-    config.canonicalHost,
-  );
-  if (
-    !local &&
-    (!env.AMPLIFY_BACKEND_BRANCH_ARN ||
-      !config.publicOrigin.startsWith("https://"))
-  )
-    throw new Error(
-      "Amplify requires a trusted HTTPS origin and a backend branch.",
-    );
-  if (env.AMPLIFY_BACKEND_BRANCH_ARN && local)
-    throw new Error("A deployed backend must use a public HTTPS origin.");
+  validateAmplifyOrigin(config, env.AMPLIFY_BACKEND_BRANCH_ARN);
 
   stage = "connecting to the Amplify database";
   const connector = createDatabaseConnector();

@@ -8,7 +8,13 @@ import { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { DOMParser, onErrorStopParsing } from "@xmldom/xmldom";
-import { apiOrigin } from "@savia/companion/runner-origin";
+import {
+  OperatorError,
+  originFor,
+  parseRunnerConfig,
+  tokenPattern,
+  type RunnerConfig,
+} from "./config";
 import {
   listRunnerJobs,
   processNextRegisteredRunnerJob,
@@ -21,7 +27,6 @@ import {
 } from "@savia/companion/runner-tasks";
 import { version } from "../package.json";
 
-const tokenPattern = /^savia_runner_[A-Za-z0-9_-]{43}$/;
 const configPath =
   process.env.SAVIA_RUNNER_CONFIG ||
   join(
@@ -36,20 +41,6 @@ const pollIntervalMs = 5_000;
 const retryIntervalMs = 15_000;
 const maxConfigBytes = 4096;
 const maxHelperResponseBytes = 3 * 1024 * 1024;
-
-type RunnerConfig = { origin: string; token: string };
-
-class OperatorError extends Error {}
-
-function originFor(input: string): string {
-  try {
-    return apiOrigin(input);
-  } catch {
-    throw new OperatorError(
-      "Use the Savia HTTPS origin, or HTTP on localhost for testing.",
-    );
-  }
-}
 
 async function loadConfig(): Promise<RunnerConfig> {
   try {
@@ -68,15 +59,7 @@ async function loadConfig(): Promise<RunnerConfig> {
       const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
       if (bytesRead > maxConfigBytes)
         throw new Error("Invalid configuration length");
-      const data = JSON.parse(buffer.subarray(0, bytesRead).toString("utf8"));
-      if (
-        typeof data?.origin !== "string" ||
-        typeof data?.token !== "string" ||
-        !tokenPattern.test(data.token)
-      ) {
-        throw new Error("Invalid configuration");
-      }
-      return { origin: originFor(data.origin), token: data.token };
+      return parseRunnerConfig(buffer.subarray(0, bytesRead).toString("utf8"));
     } finally {
       await file.close();
     }
