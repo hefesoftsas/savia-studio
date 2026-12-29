@@ -8,6 +8,7 @@ const operationalRoutes = [
   "/pwa/pwa-install-dialog.tsx",
   "/office/office-api.ts",
   "/office-suite/office-suite-page.tsx",
+  "/office-suite/office-share-panel.tsx",
   "/pages/page-archive.tsx",
   "/pages/pages-sidebar.tsx",
   "/pages/pages-page.tsx",

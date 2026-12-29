@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   FileText,
   Table2,
@@ -27,7 +34,6 @@ import { Label } from "@/components/ui/label";
 import { useMessages, useAppLocale } from "@/i18n/core";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { isReadAccessDenied } from "@/queries/read-state";
-import { OfficeSharePanel } from "./office-share-panel";
 import { officeSuiteMessages } from "./messages";
 import { StorageProviderIcon } from "./storage-provider-icon";
 import { createBlankOfficeFile } from "../office/new-office-file";
@@ -60,6 +66,12 @@ type ConnectedOfficeDocument = {
   createdAt: string;
 };
 type StorageChoice = "savia" | ConnectedOfficeProviderId;
+const OfficeSharePanel = lazy(() =>
+  import("./office-share-panel").then((module) => ({
+    default: module.OfficeSharePanel,
+  })),
+);
+
 const types = [
   {
     format: "docx",
@@ -1176,21 +1188,25 @@ export function OfficeSuitePage({
             </DialogDescription>
           </DialogHeader>
           {shareTarget ? (
-            <OfficeSharePanel
+            <Suspense
               key={shareTarget.id}
-              apiClient={services.apiClient}
-              documentId={shareTarget.id}
-              onDone={() => {
-                if (
-                  !mounted.current ||
-                  shareContext.current !== contextGeneration.current
-                )
-                  return;
-                setShareTarget(undefined);
-                setShareNotice(true);
-                void load();
-              }}
-            />
+              fallback={<p role="status">{t("Loading permissions…")}</p>}
+            >
+              <OfficeSharePanel
+                apiClient={services.apiClient}
+                documentId={shareTarget.id}
+                onDone={() => {
+                  if (
+                    !mounted.current ||
+                    shareContext.current !== contextGeneration.current
+                  )
+                    return;
+                  setShareTarget(undefined);
+                  setShareNotice(true);
+                  void load();
+                }}
+              />
+            </Suspense>
           ) : null}
         </DialogContent>
       </Dialog>

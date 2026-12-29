@@ -23,8 +23,14 @@ The build keeps initial router bindings and effectful initialization together.
 The full namespace is available to independent releases on demand. When
 updating React Router, check the package versions, initialization and API
 identity in `build/router-surface.ts` and `build/router-surface.test.ts`.
-The route stylesheet plugin scans core screens and attaches the additional
-utilities to deferred feature entries. The browser loads the notification
+The initial stylesheet includes the Office list and the storage icons used by
+My Day. Office loads sharing controls on demand and the service worker keeps
+the panel code available offline. Sharing permissions still require the API.
+
+Deferred features and independently released screens use one shared Tailwind
+utility sheet. Imported styles remain active after navigation. Both Admin
+build checks reject a utility sheet that could hide the desktop sidebar by
+overriding its responsive display rules. The browser loads the notification
 renderer with the first notice. The Request provider loads on the first
 Request visit and retains its workspace during later navigation.
 

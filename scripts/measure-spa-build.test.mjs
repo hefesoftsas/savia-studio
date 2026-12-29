@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { measureSpaBuild } from "./measure-spa-build.mjs";
+import {
+  checkResponsiveUtilities,
+  measureSpaBuild,
+} from "./measure-spa-build.mjs";
 
 test("measures static startup dependencies once and leaves optional routes out", async () => {
   const root = await mkdtemp(join(tmpdir(), "savia-build-metrics-"));
@@ -337,4 +340,31 @@ test("charges the exact compiled route, stylesheet and sidebar, or the complete 
     names((await measureSpaBuild(root)).pagesHome),
     [...shell, manifest, directory + "screen.js", "assets/legacy.js"].sort(),
   );
+});
+
+test("a lazy utility sheet must not override the desktop sidebar", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "savia-responsive-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = join(root, "assets");
+  await mkdir(directory);
+  const hidden = ".hidden{display:none}";
+  const desktop =
+    "@media (width>=48rem){.md\\:block{display:block}.md\\:flex{display:flex}}";
+  const sheet = (body) => "@layer utilities{" + body + "}";
+  for (const file of ["main-1.css", "feature-utilities-2.css"])
+    await writeFile(join(directory, file), sheet(hidden + desktop));
+  await writeFile(
+    join(directory, "editor.css"),
+    ".editor .hidden{display:none}",
+  );
+  const lazy = join(directory, "office-utilities-3.css");
+  for (const body of [hidden, desktop + hidden, hidden + desktop + hidden]) {
+    await writeFile(lazy, sheet(body));
+    await assert.rejects(
+      checkResponsiveUtilities(root),
+      /sidebar.*office-utilities-3/,
+    );
+  }
+  await writeFile(lazy, sheet(hidden + desktop));
+  await checkResponsiveUtilities(root);
 });
