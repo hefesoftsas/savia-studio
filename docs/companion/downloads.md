@@ -22,40 +22,28 @@ not a secret and must not contain a client secret. Without this variable, the
 Android job fails and no release is published. No provider API keys or other
 runtime credentials are embedded in these downloads.
 
-These are publicly downloadable preview artifacts, not qualified production releases. The
-Android APK uses a generated debug signing key. Each workflow runner may use a
-different key, so upgrades between previews are not guaranteed. A persistent
-release signing key is required before offering a stable update channel. The Windows installer is unsigned. The macOS Apple silicon DMG is
-signed and notarized only when Apple Developer ID secrets are configured; otherwise it is
-unsigned and not notarized. Expect operating-system security warnings; use
-organization-approved preview distribution and installation practices. Hardware and provider qualification remain separate release gates.
+These builds are public previews. The Android APK uses a generated debug
+signing key that can change between builds, so upgrades are not guaranteed.
+The Windows installer is unsigned. Without Apple Developer ID credentials,
+the macOS app uses an ad hoc signature and has no notarization. Expect
+operating system security warnings. Hardware and provider qualification
+remain separate release gates.
 
 ## macOS Gatekeeper and installer size
 
-An unsigned preview DMG downloaded from the internet carries the quarantine
-attribute, so macOS 14.2+ on Apple silicon reports
-“Savia Companion is damaged and can’t be opened” instead of a normal
-“unknown developer” warning. That message does not mean the DMG is corrupt.
+The fallback signature seals the app bundle and preserves its microphone
+entitlement. It does not identify a verified developer. Gatekeeper may
+block a downloaded preview. Follow your organization's installation policy.
 
-Supported preview workaround:
-
-1. Open the DMG and copy `Savia Companion` to `Applications`.
-2. Control-click the app in `Applications`, choose `Open`, and confirm; or
-   remove the quarantine flag and reopen it:
-
-   ```sh
-   xattr -cr "/Applications/Savia Companion.app"
-   ```
-
-To ship without this workaround, configure these repository secrets so the
+To distribute a Developer ID build, configure these repository secrets so the
 **Companion downloads** workflow can sign and notarize the macOS job with
 Tauri: `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`,
 `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`.
-When `APPLE_SIGNING_IDENTITY` is absent or empty, the build removes the
-Apple signing and notarization variables before invoking Tauri. This avoids
-a keychain lookup for an empty identity. The workflow publishes the unsigned
-preview and logs that Gatekeeper warnings are expected. If an identity is
-configured, signing errors still stop publication.
+When `APPLE_SIGNING_IDENTITY` is absent or empty, Tauri uses the ad hoc
+identity (`-`) and receives no Apple notarization credentials. A configured
+identity still has to sign successfully. Before publishing, the workflow
+mounts the finished DMG read-only, verifies the app signature and checks
+the embedded microphone entitlement.
 
 The macOS app declares the microphone entitlement in
 `apps/companion/src-tauri/entitlements.plist`

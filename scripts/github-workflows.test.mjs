@@ -36,7 +36,7 @@ function workflow(name) {
   );
 }
 
-test("Companion passes signing variables to Tauri only when an identity is configured", async () => {
+test("Companion uses ad hoc signing only when the Apple identity is missing", async () => {
   const workflowText = await workflow("companion-downloads.yml");
   const build = workflowText
     .split("      - name: Build Apple silicon DMG\n")[1]
@@ -52,6 +52,7 @@ test("Companion passes signing variables to Tauri only when an identity is confi
   ];
   const mock = `pnpm() {
     [[ "$*" == "--filter @savia/companion exec tauri build --target aarch64-apple-darwin --bundles dmg -- --locked" ]] || return 1
+    [[ "$APPLE_SIGNING_IDENTITY" == "$EXPECTED_IDENTITY" ]] || return 2
     echo build
     for key in ${variables.join(" ")}; do
       if printenv "$key" >/dev/null; then echo "$key"; fi
@@ -64,12 +65,13 @@ test("Companion passes signing variables to Tauri only when an identity is confi
         PATH: process.env.PATH,
         ...Object.fromEntries(variables.map((name) => [name, "fixture"])),
         APPLE_SIGNING_IDENTITY: signed ? "fixture" : "",
+        EXPECTED_IDENTITY: signed ? "fixture" : "-",
       },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(
       result.stdout.trim().split("\n"),
-      signed ? ["build", ...variables] : ["build"],
+      signed ? ["build", ...variables] : ["build", "APPLE_SIGNING_IDENTITY"],
     );
   }
 });
