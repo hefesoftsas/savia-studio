@@ -4025,3 +4025,111 @@ it("keeps admin options tenant scoped at install and exposes only the active pro
     ).toBe(true);
   }
 });
+
+it("projects My Day declarations through collection and field permissions", async () => {
+  const tenant = "tenant:912";
+  const store = {
+    format: "savia.store",
+    formatVersion: 1,
+    collections: [
+      {
+        object: {
+          name: "service_visits",
+          label: "Visits",
+          description: "",
+          config: makeConfig({
+            summary: { type: "Textbox", label: "Summary" },
+            deadline: { type: "DateControl", label: "Deadline" },
+            resolved: { type: "Toggle", label: "Resolved" },
+            asset: {
+              type: "Dropdown",
+              label: "Asset",
+              options: [],
+              config: { relation: "assets" },
+            },
+          }),
+        },
+      },
+      {
+        object: {
+          name: "assets",
+          label: "Assets",
+          description: "",
+          config: makeConfig({
+            name: { type: "Textbox", label: "Name" },
+          }),
+        },
+      },
+    ],
+    screens: [
+      {
+        object: "service_visits",
+        dayTask: {
+          titleField: "summary",
+          dueField: "deadline",
+          completedField: "resolved",
+          completion: "toggle",
+          parent: { collection: "assets", field: "asset" },
+        },
+      },
+      { object: "assets" },
+    ],
+  };
+  expect((await uploadZip(tenant, pluginZip({ store }))).status).toBe(200);
+  expect(
+    (await api(tenant, "/extensions/custom.demo/install", "POST")).status,
+  ).toBe(200);
+  const grant = (
+    resource: string,
+    action: "read" | "update",
+    fields: string[],
+  ) => ({
+    id: resource + action,
+    roleId: "role",
+    resource: resource as `collection:${string}` | `page:${string}`,
+    action,
+    fields,
+    predicate: { all: true as const },
+  });
+  const read = [
+    grant("page:service_visits", "read", []),
+    grant("collection:service_visits", "read", [
+      "summary",
+      "deadline",
+      "resolved",
+      "asset",
+    ]),
+  ];
+  async function screens(grants: typeof read) {
+    const response = await createStudioApp(tenant, {
+      accessPolicy: {
+        principalId: "reader",
+        scope: "tenant:912",
+        revision: 1,
+        grants,
+      },
+    }).request("http://localhost/api/extensions", {}, platform.env);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as any).data[0].screens;
+  }
+  const limited = await screens(read);
+  expect(limited).toHaveLength(1);
+  expect(limited[0].dayTask.parent).toBeUndefined();
+  expect(limited[0].dayTaskWritableFields).toEqual([]);
+  const full = await screens([
+    ...read,
+    grant("page:assets", "read", []),
+    grant("collection:assets", "read", ["name"]),
+    grant("collection:service_visits", "update", ["resolved"]),
+  ]);
+  expect(full[0].dayTask.parent).toEqual({
+    collection: "assets",
+    field: "asset",
+  });
+  expect(full[0].dayTaskWritableFields).toEqual(["resolved"]);
+  const missingField = await screens([
+    grant("page:service_visits", "read", []),
+    grant("collection:service_visits", "read", ["summary", "resolved"]),
+  ]);
+  expect(missingField[0].dayTask).toBeNull();
+});

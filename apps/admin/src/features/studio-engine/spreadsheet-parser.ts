@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { parseCsv } from "@savia/studio-shared/csv";
+import { parseCsvWithSourceRows } from "@savia/studio-shared/csv";
 
 export type ParsedSpreadsheet = {
   fileName: string;
@@ -7,6 +7,8 @@ export type ParsedSpreadsheet = {
   selectedSheet: string;
   headers: string[];
   rows: (string | number | boolean | Date | null)[][];
+  /** One-based physical row numbers in the selected sheet or CSV file. */
+  sourceRows: number[];
   totalRowsCount: number;
 };
 
@@ -45,13 +47,14 @@ export async function parseSpreadsheetFile(
 
   if (isCsv && !fileName.toLowerCase().endsWith(".xls")) {
     const text = await file.text();
-    const { headers, rows } = parseCsv(text, 5000);
+    const { headers, rows, sourceRows } = parseCsvWithSourceRows(text, 5000);
     return {
       fileName,
       sheetNames: ["CSV"],
       selectedSheet: "CSV",
       headers,
       rows,
+      sourceRows,
       totalRowsCount: rows.length,
     };
   }
@@ -114,7 +117,7 @@ export async function parseSpreadsheetFile(
 
   const rawGrid = XLSX.utils.sheet_to_json(worksheet, {
     header: 1,
-    blankrows: false,
+    blankrows: true,
     raw: true,
   }) as unknown[][];
 
@@ -124,12 +127,17 @@ export async function parseSpreadsheetFile(
 
   let width = 0;
   const populatedRows: unknown[][] = [];
-  for (const row of rawGrid) {
+  const sourceRows: number[] = [];
+  const firstRow = worksheet["!ref"]
+    ? XLSX.utils.decode_range(worksheet["!ref"]).s.r
+    : 0;
+  for (const [index, row] of rawGrid.entries()) {
     let end = row.length;
     while (end > 0 && String(row[end - 1] ?? "").trim() === "") end--;
     if (end === 0) continue;
     width = Math.max(width, end);
     populatedRows.push(row);
+    sourceRows.push(firstRow + index + 1);
   }
 
   const [headerRow, ...dataRows] = populatedRows;
@@ -157,6 +165,7 @@ export async function parseSpreadsheetFile(
     selectedSheet,
     headers,
     rows,
+    sourceRows: sourceRows.slice(1),
     totalRowsCount: rows.length,
   };
 }

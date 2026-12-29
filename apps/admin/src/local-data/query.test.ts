@@ -1387,3 +1387,26 @@ test("a summary can refine text before the table without changing sum order or l
   params.set("q", "sale π!");
   expect((await read()).data).toEqual([{ value: "A", count: 1, amount: 7 }]);
 });
+
+test("filters local records by the saved boolean false without matching null or absent values", async () => {
+  const db = await setup([
+    { id: "yes", active: true },
+    { id: "no", active: false },
+    { id: "unset", active: null },
+    { id: "missing" },
+  ]);
+  const filters = JSON.stringify({
+    logic: "and",
+    conditions: [{ field: "active", op: "eq", value: false }],
+  });
+  for (const sort of ["active", "name"]) {
+    const page = await queryRecords(
+      db,
+      "deals",
+      object,
+      new URLSearchParams({ sort, filters }),
+    );
+    expect(page.data.map((record) => record.id)).toEqual(["no"]);
+    expect(page.total).toBe(1);
+  }
+});

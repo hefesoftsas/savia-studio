@@ -97,6 +97,8 @@ Savia documentation hub. If you are new, follow the onboarding track in order.
 - [cookie-consent.md](cookie-consent.md) — mandatory once-per-user cookie consent banner for the SPA and public forms.
 - [permissions.md](permissions.md) — scoped roles, record and field permissions, revocation and rollout.
 
+- [Studio publishing and recovery](guides/studio-reliability.md) — review schema changes, recover imports and interpret filters and task dates.
+- [My Day task contributions](guides/plugin-my-day-tasks.md) — declare task fields, permissions, time zones and parent links.
 - [local-first-collections.md](local-first-collections.md) — local replicas, synchronization, recovery and deployment.
 
 - [realtime-cost-controls.md](realtime-cost-controls.md) — realtime limits, hibernation and cost controls.

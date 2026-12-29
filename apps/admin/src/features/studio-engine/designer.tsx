@@ -1,3 +1,8 @@
+import type { PublicationImpact } from "@savia/studio-shared/publication-impact";
+import {
+  PublicationReview,
+  PublicationReviewDialog,
+} from "./publication-review";
 import { LocalizedContentEditor } from "./localized-content-editor";
 import { resolveOptionLabel } from "@savia/studio-shared/field-labels";
 import {
@@ -1729,14 +1734,6 @@ type DesignerProps = {
   onSaved: () => void;
 };
 
-type PublicationImpact = {
-  valid: boolean;
-  changed: number;
-  total: number;
-  presentationOnly?: boolean;
-  errors?: { id: string; error: string }[];
-};
-
 type DesignerSessionProps = DesignerProps & {
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
@@ -1764,6 +1761,10 @@ function Editor({
   const [mode, setMode] = useState<EditorMode>("design");
   const [error, setError] = useState("");
   const [impact, setImpact] = useState<{
+    key: string;
+    result: PublicationImpact;
+  }>();
+  const [pendingReview, setPendingReview] = useState<{
     key: string;
     result: PublicationImpact;
   }>();
@@ -2146,7 +2147,7 @@ function Editor({
     setImpact(undefined);
     return saved.config;
   }
-  async function publish() {
+  async function publish(confirmed?: PublicationImpact) {
     setError("");
     setBusy(true);
     try {
@@ -2155,6 +2156,15 @@ function Editor({
         setError(
           t("La configuración necesita correcciones antes de publicarse."),
         );
+        return;
+      }
+      // Recheck after confirmation. A new workflow, changed field or record
+      // count requires a fresh review. The server still guards the write.
+      if (
+        (confirmed || result.nativeWorkflows?.total) &&
+        JSON.stringify(result) !== JSON.stringify(confirmed)
+      ) {
+        setPendingReview({ key: candidateKey, result });
         return;
       }
       const response = await request<{ data: StudioObject }>(
@@ -2189,6 +2199,16 @@ function Editor({
           : "studio-designer"
       }
     >
+      {pendingReview?.key === candidateKey && (
+        <PublicationReviewDialog
+          impact={pendingReview.result}
+          onCancel={() => setPendingReview(undefined)}
+          onConfirm={() => {
+            setPendingReview(undefined);
+            void publish(pendingReview.result);
+          }}
+        />
+      )}
       <div className="designer-toolbar">
         <div className="designer-toolbar-history">
           <Button
@@ -2247,7 +2267,7 @@ function Editor({
             disabled={busy}
             aria-label={t("Publicar formulario")}
             title={t("Publicar formulario")}
-            onClick={publish}
+            onClick={() => void publish()}
           >
             <Save size={14} aria-hidden="true" />
             {busy ? t("Publicando…") : t("Publicar")}
@@ -2592,6 +2612,7 @@ function Editor({
                   </>
                 )}
               </p>
+              <PublicationReview impact={checked} />
               {checked.valid && checked.presentationOnly && (
                 <p>
                   {t(

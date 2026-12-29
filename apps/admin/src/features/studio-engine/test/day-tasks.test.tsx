@@ -27,6 +27,26 @@ function mount(
       });
     }
     expect(init?.method).toBe("GET");
+    if (path === "/api/extensions")
+      return Response.json({
+        data: [
+          {
+            manifest: { id: pluginId },
+            store: true,
+            builtIn: false,
+            installed: { enabled: true },
+            screens: [
+              {
+                object:
+                  pluginId === "procurement.licitaciones"
+                    ? "procurement_project_tasks"
+                    : "example_tasks",
+                view: "records",
+              },
+            ],
+          },
+        ],
+      });
     if (path.startsWith("/api/tasks?"))
       return Response.json({ data: [], total: 0, overdue: 0 });
     return Response.json({
@@ -68,6 +88,19 @@ function mount(
                     title: { type: "Textbox", label: "Task" },
                   }),
                 },
+                ...(pluginId === "procurement.licitaciones"
+                  ? [
+                      {
+                        pluginId,
+                        name: "procurement_projects",
+                        label: "Projects",
+                        description: "",
+                        config: makeConfig({
+                          name: { type: "Textbox", label: "Name" },
+                        }),
+                      },
+                    ]
+                  : []),
               ]
             : []
         }

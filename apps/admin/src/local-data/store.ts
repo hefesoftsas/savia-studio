@@ -22,6 +22,7 @@ import Dexie, {
 import type { StudioRecord } from "@savia/studio-shared/metadata";
 import { createRecordSortKeys } from "./query";
 import { LocalDatabase } from "./database";
+import { SyncAuthorizationError, type SyncAccess } from "./contracts";
 import type {
   CollectionManifest,
   LocalStatus,
@@ -335,8 +336,38 @@ export class LocalStore {
       await linkSnapshots.where("collection").equals(name).delete();
     if (states.length) await syncState.bulkDelete(states);
   }
-  async refreshManifest(collections: CollectionManifest[]) {
-    await this.db.transaction(
+  async syncAccess(): Promise<SyncAccess> {
+    const [authorization, policy] = await this.db.syncState.bulkGet([
+      "$authorization",
+      "$policy",
+    ]);
+    if (authorization?.authorizationError)
+      throw new SyncAuthorizationError(authorization.authorizationError);
+    return {
+      generation: authorization?.dataRevision ?? policy?.dataRevision,
+      policyIdentity: policy?.policyIdentity,
+    };
+  }
+
+  private async checkSyncAccess(expected: SyncAccess) {
+    const current = await this.syncAccess();
+    if (
+      expected.generation !== current.generation ||
+      expected.policyIdentity !== current.policyIdentity
+    )
+      throw new Error(
+        "Local sync access changed while the request was in flight",
+      );
+  }
+
+  async refreshManifest(
+    collections: CollectionManifest[],
+    update?: {
+      expected: SyncAccess;
+      policyIdentity?: string;
+    },
+  ) {
+    return this.db.transaction(
       "rw",
       [
         this.db.collections,
@@ -347,6 +378,19 @@ export class LocalStore {
         this.db.linkSnapshots,
       ],
       async () => {
+        // The scope check, any policy reset and the replacement catalog
+        // must commit together. A late manifest must never clear a denial.
+        let access = update?.expected;
+        if (update) {
+          await this.checkSyncAccess(update.expected);
+          if (
+            update.policyIdentity !== undefined &&
+            update.policyIdentity !== update.expected.policyIdentity
+          ) {
+            await this.acceptPolicy(update.policyIdentity);
+            access = await this.syncAccess();
+          }
+        }
         const changed = new Set<string>();
         const priorCollections = new Map(
           (await this.db.collections.toArray()).map((c) => [c.name, c]),
@@ -405,6 +449,7 @@ export class LocalStore {
             changed,
           );
         for (const collection of changed) await this.touch(collection);
+        return access;
       },
     );
   }
@@ -615,7 +660,15 @@ export class LocalStore {
     }
     return idsFor(active);
   }
-  async applyPull(collection: string, batch: PullBatch) {
+  async applyPull(
+    collection: string,
+    batch: PullBatch,
+    source?: {
+      access: SyncAccess;
+      manifest: CollectionManifest;
+      cursor?: string;
+    },
+  ) {
     await this.db.transaction(
       "rw",
       [
@@ -627,6 +680,26 @@ export class LocalStore {
         this.db.linkSnapshots,
       ],
       async () => {
+        // Check the cursor and authorization in the same write transaction as
+        // the page. Local edits may change dataRevision during the request,
+        // so guard the remote cursor instead of rejecting those edits.
+        const [prior, metadata] = await Promise.all([
+          this.db.syncState.get(collection),
+          this.db.collections.get(collection),
+          source && this.checkSyncAccess(source.access),
+        ]);
+        if (
+          source &&
+          (!metadata ||
+            metadata.capability === "remote" ||
+            metadata.capability !== source.manifest.capability ||
+            metadata.schemaVersion !== source.manifest.schemaVersion ||
+            metadata.object.created_at !== source.manifest.object.created_at ||
+            prior?.cursor !== source.cursor)
+        )
+          throw new Error(
+            "Local sync collection or cursor changed during download",
+          );
         const removed = new Set(batch.removedIds ?? []);
         const queued = await this.db.outbox.count();
         const protectedIds = queued
@@ -655,7 +728,6 @@ export class LocalStore {
             !removed.has(document.id) && !protectedIds.has(document.id),
         );
         if (writable.length) {
-          const metadata = await this.db.collections.get(collection);
           const fields = indexFields(metadata);
           // Yield between IndexedDB requests so preparing a full page of
           // compound keys and cloning it cannot monopolize one browser task.
@@ -677,7 +749,6 @@ export class LocalStore {
         // Empty heartbeats keep the prior revision. A partial initial page
         // cannot serve local queries yet, so avoid refetching the online list
         // on every chunk. Any other write changes the revision independently.
-        const prior = await this.db.syncState.get(collection);
         const hydrated = (!batch.reset && prior?.hydrated) || !batch.hasMore;
         const dataRevision =
           changed || !prior?.dataRevision
@@ -916,6 +987,7 @@ export class LocalStore {
         await this.db.syncState.put({
           collection: "$policy",
           hydrated: false,
+          dataRevision: crypto.randomUUID(),
           policyIdentity: identity,
         });
       },
@@ -924,7 +996,11 @@ export class LocalStore {
   async authorizationError() {
     return (await this.db.syncState.get("$authorization"))?.authorizationError;
   }
-  async blockAuthorization(message: string, quarantine = true) {
+  async blockAuthorization(
+    message: string,
+    quarantine = true,
+    expected?: SyncAccess,
+  ) {
     await this.db.transaction(
       "rw",
       [
@@ -935,6 +1011,7 @@ export class LocalStore {
         this.db.linkSnapshots,
       ],
       async () => {
+        if (expected) await this.checkSyncAccess(expected);
         const policy = await this.db.syncState.get("$policy");
         const scopedPolicy = Boolean(policy);
         for (const mutation of await this.db.outbox.toArray()) {
@@ -962,6 +1039,7 @@ export class LocalStore {
         await this.db.syncState.put({
           collection: "$authorization",
           hydrated: false,
+          dataRevision: crypto.randomUUID(),
           authorizationError: message,
         });
       },
@@ -969,7 +1047,12 @@ export class LocalStore {
   }
   /** Call only after the session has authenticated this same principal and tenant again. */
   async resumeAuthorization() {
-    await this.db.syncState.delete("$authorization");
+    // Retain a generation after sign-in so old responses cannot reappear
+    // even when the same user returns with the same policy and empty cursor.
+    await this.db.syncState.update("$authorization", {
+      authorizationError: undefined,
+      dataRevision: crypto.randomUUID(),
+    });
   }
   async discardMutation(mutationId: string) {
     await this.db.transaction(

@@ -924,9 +924,12 @@ describe("App", () => {
       "/v1/savia-request/api/folders?tenant=tenant%3A42",
     );
     expect(screen.queryByTitle("Savia request")).not.toBeInTheDocument();
-    const flowNavigation = screen.getByRole("navigation", {
-      name: "Flows de Savia Request",
-    });
+    // The sidebar is a separate lazy import from the main Request page.
+    const flowNavigation = await screen.findByRole(
+      "navigation",
+      { name: "Flows de Savia Request" },
+      { timeout: 5000 },
+    );
     const saviaRequest = screen.getByRole("button", { name: "Savia request" });
     expect(flowNavigation).toBeVisible();
     expect(saviaRequest).toBeVisible();

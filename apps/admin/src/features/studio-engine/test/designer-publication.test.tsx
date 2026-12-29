@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
 import Designer from "../designer";
@@ -33,6 +39,7 @@ function mountDesigner(
   initial = object,
   firstPublication?: Promise<void>,
   presentationOnly?: boolean,
+  reviewDetails?: () => object,
 ) {
   let stored = initial;
   const stale = (candidate: StudioObject) =>
@@ -60,7 +67,13 @@ function mountDesigner(
         );
       }
       return Response.json({
-        data: { valid: true, changed: 0, total: 250, presentationOnly },
+        data: {
+          valid: true,
+          changed: 0,
+          total: 250,
+          presentationOnly,
+          ...reviewDetails?.(),
+        },
       });
     }
     if (path === "/api/objects/estimates" && init?.method === "PUT") {
@@ -311,3 +324,104 @@ it("keeps a restore tied to the original screen and reloads replacement history 
   ).not.toBeInTheDocument();
   expect(saved).not.toHaveBeenCalled();
 });
+
+it("reviews watched fields before publication and repeats the review if the impact has changed", async () => {
+  let count = 250;
+  const { saved, publications } = mountDesigner(
+    object,
+    undefined,
+    false,
+    () => ({
+      changed: count,
+      total: count,
+      syncRecords: count,
+      changedFields: ["name", "quantity"],
+      nativeWorkflows: {
+        total: 1,
+        items: [
+          {
+            name: "Notify owner",
+            watchedFields: ["name"],
+            removedFields: ["name"],
+          },
+        ],
+      },
+    }),
+  );
+  addField("Número", "quantity");
+  fireEvent.click(screen.getByRole("button", { name: "Eliminar Nombre" }));
+  fireEvent.change(screen.getByLabelText("Migrar name a"), {
+    target: { value: "quantity" },
+  });
+  publish();
+  const dialog = await screen.findByRole("dialog", {
+    name: "Revisar flujos antes de publicar",
+  });
+  expect(dialog).toHaveTextContent(
+    "Registros que se volverán a sincronizar · 250",
+  );
+  expect(dialog).toHaveTextContent(
+    "Campos con nuevos valores · name, quantity",
+  );
+  expect(dialog).toHaveTextContent("Notify owner · name");
+  expect(dialog).toHaveTextContent("campos ausentes en el nuevo diseño · name");
+  expect(publications).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(saved).not.toHaveBeenCalled();
+  publish();
+  const approve = () =>
+    screen.findByRole("button", { name: "Publicar sin ejecutar flujos" });
+  await approve();
+  count++;
+  fireEvent.click(await approve());
+  await waitFor(() =>
+    expect(screen.getByRole("dialog")).toHaveTextContent("sincronizar · 251"),
+  );
+  expect(publications).toHaveLength(0);
+  fireEvent.click(await approve());
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+  expect(publications).toHaveLength(1);
+});
+
+it.each(["disabled", "restricted"] as const)(
+  "asks again when the last visible listener is %s during confirmation",
+  async (reason) => {
+    let changed = false;
+    const { saved, publications } = mountDesigner(
+      object,
+      undefined,
+      false,
+      () => ({
+        total: changed ? 275 : 250,
+        syncRecords: changed ? 275 : 250,
+        nativeWorkflows: changed
+          ? reason === "disabled"
+            ? { total: 0, items: [] }
+            : undefined
+          : {
+              total: 1,
+              items: [
+                { name: "Notify owner", watchedFields: [], removedFields: [] },
+              ],
+            },
+      }),
+    );
+    addField("Número", "quantity");
+    publish();
+    const approve = await screen.findByRole("button", {
+      name: "Publicar sin ejecutar flujos",
+    });
+    changed = true;
+    fireEvent.click(approve);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Revisar cambios antes de publicar",
+    });
+    expect(dialog).toHaveTextContent("sincronizar · 275");
+    expect(dialog).not.toHaveTextContent("Notify owner");
+    expect(publications).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Publicar" }));
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    expect(publications).toHaveLength(1);
+  },
+);

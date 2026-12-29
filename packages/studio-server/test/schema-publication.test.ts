@@ -4,6 +4,7 @@ import { getPlatformProxy } from "wrangler";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { createStudioApp } from "../src/index";
 import { migrationStatements } from "./migration-statements";
+import { checkPublicationWorkflows } from "./publication-workflows";
 
 const tenant = "publisher";
 const app = createStudioApp(tenant, { principalId: "designer" });
@@ -126,6 +127,8 @@ it("publishes the designer's presentation changes without reading or rewriting r
   expect(preview).toMatchObject({
     valid: true,
     presentationOnly: true,
+    syncRecords: 0,
+    changedFields: [],
     total: 1,
     changed: 0,
     errors: [],
@@ -406,4 +409,8 @@ it("preserves a record edited concurrently with a visual publication", async () 
     stage: "open",
     _version: 2,
   });
+});
+
+it("keeps standalone workflow triggers quiet during publication, rollback and restore", async () => {
+  await checkPublicationWorkflows(platform.env.DB, false);
 });

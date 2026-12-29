@@ -684,3 +684,39 @@ it("persists wizard metadata, rejects invalid steps and still validates the whol
   const history = (await json("/objects/guided_request/versions")).data;
   expect(history[0].config.studio.wizard.steps[2].id).toBe("terms");
 });
+
+it("reopens a saved No filter and returns exactly the record with boolean false", async () => {
+  const name = "saved_toggle";
+  await json("/objects", "POST", {
+    name,
+    label: "Flags",
+    config: makeConfig({
+      title: { type: "Textbox", label: "Title" },
+      active: { type: "Toggle", label: "Active" },
+    }),
+  });
+  await json("/records/" + name, "POST", { title: "Yes", active: true });
+  const no = await json("/records/" + name, "POST", {
+    title: "No",
+    active: false,
+  });
+  const filters = {
+    logic: "and",
+    conditions: [{ field: "active", op: "eq", value: false }],
+  };
+  await json("/views/" + name, "POST", {
+    name: "Disabled",
+    config: { filters },
+  });
+  const saved = (await json("/views/" + name)).data[0].config.filters;
+  expect(saved).toEqual(filters);
+  const records = await json(
+    "/records/" +
+      name +
+      "?" +
+      new URLSearchParams({ filters: JSON.stringify(saved) }),
+  );
+  expect(records.data.map((record: { id: string }) => record.id)).toEqual([
+    no.data.id,
+  ]);
+});

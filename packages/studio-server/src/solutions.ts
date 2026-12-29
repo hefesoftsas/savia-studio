@@ -13,6 +13,11 @@ import type {
   ExtensionRegistry,
 } from "@savia/studio-shared/extension-package";
 import { type Env, fail } from "./context";
+import { policyFor, accessDenied } from "./access-authorization";
+import {
+  currentExportRequest,
+  currentSolutionExport,
+} from "./solution-current-export";
 import { audit, guard, transaction } from "./services";
 import { isExtensionAvailable } from "./extensions";
 import { storeObjectRequirements, storePluginManifest } from "./plugin-store";
@@ -344,7 +349,9 @@ async function activationPlan(
           .first<{ version: string; manifest: string }>();
         let label = id;
         try {
-          label = solutionPackageSchema.parse(JSON.parse(solution!.manifest)).label;
+          label = solutionPackageSchema.parse(
+            JSON.parse(solution!.manifest),
+          ).label;
         } catch {
           // The enabled solution remains usable even if its display metadata is invalid.
         }
@@ -469,7 +476,10 @@ export async function installSolution(
   for (const id of manifest.requires) {
     const storedExtension = await storePluginManifest(db, tenant, id);
     const registeredExtension = options.extensionRegistry?.get(id);
-    if (storedExtension || (registeredExtension && !registeredExtension.builtIn))
+    if (
+      storedExtension ||
+      (registeredExtension && !registeredExtension.builtIn)
+    )
       addGuard(
         "SELECT enabled=1 FROM studio_extension_installations WHERE tenant_id=? AND id=?",
         [tenant, id],
@@ -740,11 +750,17 @@ export function registerSolutions(
     if (!result.enabled) {
       try {
         const response = await app.request(
-          new Request(new URL(`/api/solutions/${encodeURIComponent(preview.id)}`, c.req.url), {
-            method: "PATCH",
-            headers: new Headers(c.req.raw.headers),
-            body: JSON.stringify({ enabled: true }),
-          }),
+          new Request(
+            new URL(
+              `/api/solutions/${encodeURIComponent(preview.id)}`,
+              c.req.url,
+            ),
+            {
+              method: "PATCH",
+              headers: new Headers(c.req.raw.headers),
+              body: JSON.stringify({ enabled: true }),
+            },
+          ),
           undefined,
           c.env,
         );
@@ -794,6 +810,19 @@ export function registerSolutions(
       ),
     }),
   );
+  // The current configuration export is a separate, read-only snapshot.
+  app.post("/api/solutions/:id/current-export", async (c) => {
+    if (policyFor(c.env.DB)) accessDenied();
+    const { version } = currentExportRequest.parse(await c.req.json());
+    const data = await currentSolutionExport(
+      c.env.DB,
+      c.get("tenant"),
+      c.req.param("id"),
+      version,
+    );
+    c.header("cache-control", "no-store");
+    return c.json({ data });
+  });
   app.get("/api/solutions/:id/export", async (c) => {
     const row = await c.env.DB.prepare(
       "SELECT manifest FROM studio_solution_installations WHERE tenant_id=? AND id=?",

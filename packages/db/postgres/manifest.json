@@ -437,6 +437,14 @@
     {
       "filename": "0139_studio_presentation_publication.sql",
       "sha256": "f8443814c8b8dfb0c2b72797153239ebba3d3f21cd264d30db59836b94ef9b06"
+    },
+    {
+      "filename": "0140_studio_workflow_publication.sql",
+      "sha256": "06d3b7972a7213162533f02e5fcdcbc55c81b3e2cb9c33bb0672b8a78b6f2123"
+    },
+    {
+      "filename": "0141_savia_flows_recovery.sql",
+      "sha256": "14ed83f61947b6334cd5fe2dca8bb01818dd048e59014541cd9d3880c92b252e"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -2259,6 +2267,11 @@
     },
     {
       "type": "index",
+      "name": "savia_flows_collection_events_diagnostics",
+      "table": "savia_flows_collection_event_outbox"
+    },
+    {
+      "type": "index",
       "name": "savia_flows_collection_events_ready",
       "table": "savia_flows_collection_event_outbox"
     },
@@ -2276,6 +2289,11 @@
       "type": "table",
       "name": "savia_flows_collection_receipts",
       "table": "savia_flows_collection_receipts"
+    },
+    {
+      "type": "table",
+      "name": "savia_flows_collection_recoveries",
+      "table": "savia_flows_collection_recoveries"
     },
     {
       "type": "table",
@@ -18564,6 +18582,76 @@
         }
       ],
       "checkCount": 1
+    },
+    {
+      "name": "savia_flows_collection_recoveries",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "event_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "tenant_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "operator_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "reason",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "outcome",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "created_at",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "finished_at",
+          "type": "INTEGER",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": ["event_id"],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 2
     },
     {
       "name": "savia_flows_ws_tickets",

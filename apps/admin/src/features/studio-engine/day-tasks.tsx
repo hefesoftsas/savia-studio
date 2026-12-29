@@ -1,9 +1,16 @@
 import { useState } from "react";
+import { getSessionGeneration } from "@/auth/session-scope";
+import { getSessionReadsPaused } from "@/auth/logout-progress";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useLoadingDelay } from "@/components/admin/use-loading-delay";
 import { Button } from "@/components/ui/button";
 import { ArrowUpRight, FolderOpen } from "lucide-react";
 import type { StudioObject, StudioRecord } from "@savia/studio-shared/metadata";
+import {
+  storeDayTaskSchema,
+  type StoreDayTask,
+} from "@savia/studio-shared/day-task-contract";
+import { isCivilDate, localTimeZone } from "@savia/studio-shared/civil-date";
 import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
 import { isReadAccessDenied, isReadMissing } from "@/queries/read-state";
 import { api, pluginApi } from "./api";
@@ -15,6 +22,7 @@ import { getStudioRuntime } from "./runtime";
 import { OperationError, OperationPager, TaskPanel } from "./operations";
 import { writePluginRoute } from "./plugin-route";
 import { DayMeetingTasks } from "./day-meeting-tasks";
+import { useTaskCivilDay } from "./use-task-civil-day";
 
 const messages = {
   complete: [
@@ -44,6 +52,11 @@ const messages = {
     "Abrir tarefas do plugin",
   ],
   project: ["Abrir proyecto", "Open project", "Abrir projeto"],
+  parent: [
+    "Abrir registro relacionado",
+    "Open related record",
+    "Abrir registro relacionado",
+  ],
   open: [
     "Ver tareas del proyecto",
     "View project tasks",
@@ -52,55 +65,218 @@ const messages = {
 } as const;
 
 type TaskSource = StudioObject & { pluginId: string };
+type Screen = {
+  object?: string;
+  view?: string;
+  dayTask?: unknown;
+  dayTaskWritableFields?: string[];
+};
+type Extension = {
+  manifest?: { id: string };
+  store?: boolean;
+  builtIn?: boolean;
+  installed?: { enabled: boolean } | null;
+  screens?: Screen[];
+};
+
+function validMapping(source: TaskSource, task: StoreDayTask): boolean {
+  const fields = source.config.fields;
+  const title = fields[task.titleField];
+  const due = fields[task.dueField];
+  const completed = fields[task.completedField];
+  return (
+    new Set([task.titleField, task.dueField, task.completedField]).size === 3 &&
+    Boolean(
+      title &&
+      ["Textbox", "Textarea"].includes(title.type) &&
+      due &&
+      due.type === "DateControl" &&
+      !due.config?.dateTime &&
+      completed &&
+      completed.type === "Toggle",
+    )
+  );
+}
+
+function mappingFor(
+  source: TaskSource,
+  screen: Screen,
+): StoreDayTask | undefined {
+  if (screen.dayTask !== undefined) {
+    const parsed = storeDayTaskSchema.safeParse(screen.dayTask);
+    return parsed.success && validMapping(source, parsed.data)
+      ? parsed.data
+      : undefined;
+  }
+  // Existing plugins keep their original conventions and procurement behavior.
+  if (!/(^|_)tasks$/.test(source.name)) return undefined;
+  const legacy: StoreDayTask = {
+    titleField: "title",
+    dueField: "due_date",
+    completedField: "completed",
+    ...(source.pluginId === "procurement.licitaciones" &&
+    source.name === "procurement_project_tasks"
+      ? { timeZone: "America/Bogota", completion: "toggle" as const }
+      : {}),
+  };
+  return validMapping(source, legacy) ? legacy : undefined;
+}
+
 export function DayTasks({ objects }: { objects: TaskSource[] }) {
   const [status, setStatus] = useState("pending");
-  const sources = objects.filter(
-    ({ name, config }) =>
-      /(^|_)tasks$/.test(name) &&
-      ["title", "due_date", "completed"].every((key) =>
-        Object.hasOwn(config.fields, key),
-      ),
-  );
+  const { tenantId, sessionGeneration } = getStudioRuntime();
+  // Share the screen catalog query used by Studio. Its contents come from the
+  // authenticated workspace and include field-level restrictions when scoped.
+  const extensions = useQuery({
+    queryKey: ["extension-client-screens", tenantId],
+    queryFn: () => api<{ data: Extension[] }>("/extensions"),
+    enabled: objects.length > 0,
+    staleTime: 60_000,
+  });
+  const entries = Array.isArray(extensions.data?.data)
+    ? extensions.data.data
+    : [];
+  const sources = objects.flatMap((source) => {
+    if (!collectionCapabilities(source).read) return [];
+    const extension = entries.find(
+      (entry) =>
+        entry.store === true &&
+        !entry.builtIn &&
+        entry.installed?.enabled === true &&
+        entry.manifest?.id === source.pluginId,
+    );
+    const matchingScreens = Array.isArray(extension?.screens)
+      ? extension.screens.filter(
+          (item) => item.object === source.name && item.view === "records",
+        )
+      : [];
+    if (matchingScreens.length !== 1) return [];
+    const screen = matchingScreens[0];
+    const task = mappingFor(source, screen);
+    if (!task) return [];
+    const parent =
+      task.parent &&
+      objects.find(
+        (candidate) =>
+          candidate.pluginId === source.pluginId &&
+          candidate.name === task.parent!.collection &&
+          collectionCapabilities(candidate).read,
+      );
+    const link = task.parent && source.config.fields[task.parent.field];
+    const safeParent =
+      parent &&
+      link?.type === "Dropdown" &&
+      link.config?.relation === parent.name &&
+      !link.config?.multiple
+        ? parent
+        : undefined;
+    const field = source.config.fields[task.completedField];
+    const canComplete = Boolean(
+      screen &&
+      task.completion === "toggle" &&
+      collectionCapabilities(source).update &&
+      field?.type === "Toggle" &&
+      !field.readOnly &&
+      !field.computedValue &&
+      !field.config?.formula &&
+      (screen.dayTaskWritableFields === undefined ||
+        screen.dayTaskWritableFields.includes(task.completedField)),
+    );
+    const legacyTenderParent =
+      screen.dayTask === undefined &&
+      source.pluginId === "procurement.licitaciones" &&
+      source.name === "procurement_project_tasks" &&
+      !task.parent &&
+      objects.some(
+        (candidate) =>
+          candidate.pluginId === source.pluginId &&
+          candidate.name === "procurement_projects" &&
+          collectionCapabilities(candidate).read,
+      );
+    return [
+      {
+        source,
+        task,
+        parent: safeParent,
+        canComplete,
+        declared: screen?.dayTask !== undefined,
+        legacyTenderParent,
+      },
+    ];
+  });
   return (
     <>
       <TaskPanel status={status} onStatusChange={setStatus} />
       <DayMeetingTasks status={status} />
-      {sources.map((source) => (
-        <PluginTasks
-          key={source.name + ":" + status}
-          status={status}
-          source={source}
-        />
-      ))}
+      {sources.map(
+        ({
+          source,
+          task,
+          parent,
+          canComplete,
+          declared,
+          legacyTenderParent,
+        }) => (
+          <PluginTasks
+            key={source.pluginId + ":" + source.name + ":" + status}
+            status={status}
+            source={source}
+            task={task}
+            parent={parent}
+            canComplete={canComplete}
+            declared={declared}
+            legacyTenderParent={legacyTenderParent}
+            sessionGeneration={sessionGeneration}
+          />
+        ),
+      )}
     </>
   );
 }
 
-function TenderCompletion({
+function TaskCompletion({
   row,
   collection,
+  field,
+  pluginId,
 }: {
   row: StudioRecord;
   collection: string;
+  field: string;
+  pluginId: string;
 }) {
   const t = useMessages(messages);
   const client = useQueryClient();
-  const { tenantId, sessionGeneration } = getStudioRuntime();
-  const completed = row.completed === true;
+  const runtime = getStudioRuntime();
+  const generation = getSessionGeneration();
+  const { tenantId, sessionGeneration, apiBasePath } = runtime;
+  const completed = row[field] === true;
   const change = useMutation({
     mutationFn: async (next: boolean) => {
+      if (
+        runtime !== getStudioRuntime() ||
+        generation !== getSessionGeneration() ||
+        getSessionReadsPaused()
+      )
+        throw new Error("The workspace session changed.");
       const result = await pluginApi<{ data: StudioRecord }>(
         recordPath(collection, row.id),
         "PATCH",
-        { completed: next, _version: row._version },
+        {
+          [field]: next,
+          _version: row._version,
+        },
       );
-      if (result.data?.id !== row.id || result.data.completed !== next)
+      if (
+        result.data?.id !== row.id ||
+        result.data[field] !== next ||
+        !Number.isSafeInteger(result.data._version) ||
+        (result.data._version ?? 0) <= (row._version ?? 0)
+      )
         throw new Error("Task update was not confirmed");
     },
     retry: false,
-    onError: () => {
-      toast.error(t("failed"));
-    },
+    onError: () => toast.error(t("failed")),
     onSettled: () =>
       client.invalidateQueries({
         queryKey: [
@@ -108,6 +284,8 @@ function TenderCompletion({
           tenantId,
           sessionGeneration,
           collection,
+          pluginId,
+          apiBasePath,
         ],
       }),
   });
@@ -118,7 +296,7 @@ function TenderCompletion({
       checked={completed}
       disabled={change.isPending}
       aria-busy={change.isPending}
-      aria-label={action + " · " + (row.title || t("task"))}
+      aria-label={action}
       title={action}
       onCheckedChange={(next) => {
         if (
@@ -132,58 +310,87 @@ function TenderCompletion({
   );
 }
 
+function recordUrl(base: URL, id: string): string {
+  const url = new URL(base);
+  if (url.hash.startsWith("#/")) {
+    const route = new URL(url.hash.slice(1), url.origin);
+    route.searchParams.set("view", "records");
+    route.searchParams.set("record", id);
+    url.hash = route.pathname + route.search;
+    return url.hash;
+  }
+  url.searchParams.set("view", "records");
+  url.searchParams.set("record", id);
+  return url.href;
+}
+
 function PluginTasks({
   status,
   source,
+  task,
+  parent,
+  canComplete,
+  declared,
+  legacyTenderParent,
+  sessionGeneration,
 }: {
   status: string;
   source: TaskSource;
+  task: StoreDayTask;
+  parent?: TaskSource;
+  canComplete: boolean;
+  declared: boolean;
+  legacyTenderParent: boolean;
+  sessionGeneration?: number;
 }) {
   const { name: taskObject, label, pluginId } = source;
   const tender =
+    !declared &&
     pluginId === "procurement.licitaciones" &&
-    taskObject === "procurement_project_tasks";
+    taskObject === "procurement_project_tasks" &&
+    !task.parent;
   const [page, setPage] = useState(1);
   const t = useMessages(messages);
   const locale = intlLocale(useAppLocale());
-  const { tenantId, sessionGeneration } = getStudioRuntime();
-  const today = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: tender ? "America/Bogota" : undefined,
-  }).format(new Date());
+  const { tenantId, apiBasePath } = getStudioRuntime();
+  const today = useTaskCivilDay(task.timeZone ?? localTimeZone());
   const params = new URLSearchParams({
     page: String(page),
     perPage: "20",
-    sort: "due_date",
+    sort: task.dueField,
     order: "ASC",
   });
-  if (status) {
+  if (status)
     params.set(
       "filters",
       JSON.stringify({
         logic: "and",
         conditions: [
-          { field: "completed", op: "eq", value: status === "done" },
+          { field: task.completedField, op: "eq", value: status === "done" },
           ...(status === "overdue"
             ? [
-                { field: "due_date", op: "lt", value: today },
-                { field: "due_date", op: "gt", value: "" },
+                { field: task.dueField, op: "lt", value: today },
+                { field: task.dueField, op: "gt", value: "" },
               ]
             : []),
         ],
       }),
     );
-  }
-  const readTasks = tender ? pluginApi : api;
   const query = useQuery({
     queryKey: [
       "operational-tasks",
       tenantId,
       sessionGeneration,
       taskObject,
+      pluginId,
+      apiBasePath,
       params.toString(),
     ],
     queryFn: ({ signal }) =>
-      readTasks<{ data: StudioRecord[]; total: number }>(
+      (tender || declared ? pluginApi : api)<{
+        data: StudioRecord[];
+        total: number;
+      }>(
         `/records/${encodeURIComponent(taskObject)}?${params}`,
         "GET",
         undefined,
@@ -215,32 +422,44 @@ function PluginTasks({
       ) : (
         <ul className="divide-y">
           {query.data.data.map((row) => {
-            const due =
-              typeof row.due_date === "string" &&
-              /^\d{4}-\d{2}-\d{2}$/.test(row.due_date) &&
-              Number.isFinite(Date.parse(row.due_date))
-                ? row.due_date
-                : undefined;
+            const due = isCivilDate(row[task.dueField])
+              ? (row[task.dueField] as string)
+              : undefined;
+            const completed = row[task.completedField];
             const state =
-              row.completed === true
+              completed === true
                 ? "done"
                 : due && due < today
                   ? "overdue"
                   : "pending";
+            const title =
+              typeof row[task.titleField] === "string"
+                ? String(row[task.titleField])
+                : t("task");
             const projectId =
               tender &&
+              legacyTenderParent &&
               typeof row.project_id === "string" &&
               /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(
                 row.project_id,
               )
                 ? row.project_id
                 : undefined;
+            const parentId =
+              parent &&
+              task.parent &&
+              typeof row[task.parent.field] === "string" &&
+              /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(
+                String(row[task.parent.field]),
+              )
+                ? String(row[task.parent.field])
+                : undefined;
             const href = writePluginRoute(
               url.href,
               pluginId,
               projectId ? { section: "tasks", projectId } : {},
               taskObject,
-            );
+            ).hash;
             const projectHref = projectId
               ? writePluginRoute(
                   url.href,
@@ -249,25 +468,36 @@ function PluginTasks({
                   "procurement_projects",
                 ).hash
               : undefined;
+            const parentHref =
+              parentId && parent
+                ? recordUrl(
+                    writePluginRoute(url.href, pluginId, {}, parent.name),
+                    parentId,
+                  )
+                : undefined;
             return (
               <li
                 key={row.id}
                 className="flex flex-wrap items-center gap-x-3 py-2"
               >
-                {projectId &&
-                  collectionCapabilities(source).update &&
+                {canComplete &&
+                  typeof completed === "boolean" &&
                   Number.isSafeInteger(row._version) &&
-                  (row._version ?? 0) > 0 &&
-                  typeof row.completed === "boolean" && (
-                    <TenderCompletion collection={taskObject} row={row} />
+                  (row._version ?? 0) > 0 && (
+                    <TaskCompletion
+                      row={row}
+                      collection={taskObject}
+                      field={task.completedField}
+                      pluginId={pluginId}
+                    />
                   )}
                 <a
-                  href={href.hash}
+                  href={href}
                   className="flex min-w-0 flex-[1_1_16rem] items-center gap-3 rounded-md px-2 py-2 hover:bg-muted"
                   title={t(projectId ? "open" : "source")}
                 >
                   <span className="min-w-0 flex-1 break-words font-medium">
-                    {(typeof row.title === "string" && row.title) || t("task")}
+                    {title}
                   </span>
                   <span className="text-right text-sm">
                     <span
@@ -289,16 +519,16 @@ function PluginTasks({
                   </span>
                   <ArrowUpRight size={16} aria-hidden />
                 </a>
-                {projectHref && (
+                {(projectHref || parentHref) && (
                   <Button
                     asChild
                     variant="outline"
                     size="sm"
                     className="ml-auto"
                   >
-                    <a href={projectHref}>
+                    <a href={projectHref ?? parentHref}>
                       <FolderOpen aria-hidden="true" />
-                      {t("project")}
+                      {t(projectHref ? "project" : "parent")}
                     </a>
                   </Button>
                 )}

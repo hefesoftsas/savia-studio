@@ -19,6 +19,7 @@ import {
   projectCrmRecord,
   accessRecord,
   accessDenied,
+  canReadCollectionPage,
   accessDatabase,
   requireRecordAccess,
   requireWriteAccess,
@@ -209,23 +210,11 @@ export function registerLocalSync(
         .all();
       for (const b of bindingResults) boundObjects.add(String(b.object_name));
     }
+    const policy = policyFor(db);
     const collections = results
       .map(parseObject)
       .filter((o) => !disabled.has(o.name))
-      .filter(
-        (o) =>
-          !policyFor(db) ||
-          policyFor(db)!.grants.some(
-            (g) => g.resource === `collection:${o.name}` && g.action === "read",
-          ),
-      )
-      .filter(
-        (o) =>
-          !policyFor(db) ||
-          policyFor(db)!.grants.some(
-            (g) => g.resource === `page:${o.name}` && g.action === "read",
-          ),
-      )
+      .filter((object) => !policy || canReadCollectionPage(policy, object.name))
       .map((object) => {
         const studio = object.config.studio;
         const isRemote = Boolean(
@@ -236,13 +225,11 @@ export function registerLocalSync(
         );
         return {
           name: object.name,
-          object: policyFor(db)
-            ? visibleAccessObject(policyFor(db)!, object)
-            : object,
+          object: policy ? visibleAccessObject(policy, object) : object,
           capability: isRemote
             ? ("remote" as const)
-            : policyFor(db) &&
-                !policyFor(db)!.grants.some(
+            : policy &&
+                !policy.grants.some(
                   (g) =>
                     g.resource === `collection:${object.name}` &&
                     ["create", "update", "delete"].includes(g.action),
@@ -256,25 +243,36 @@ export function registerLocalSync(
     return c.json({
       collections,
       principalId: c.get("principalId"),
-      policyRevision: policyFor(db)?.revision,
-      policyScope: policyFor(db)?.scope,
+      policyRevision: policy?.revision,
+      policyScope: policy?.scope,
     });
   });
   app.get("/api/local-sync/pull/:collection", async (c) => {
     const tenant = c.get("tenant"),
       db = c.env.DB,
       name = c.req.param("collection"),
-      object = await getObject(db, tenant, name);
-    if ((await capability(db, tenant, object)) === "remote")
-      return fail("This collection requires its source adapter.", 422);
-    const policy = policyFor(db);
+      policy = policyFor(db);
+    // Page grants control catalog visibility. A direct data client needs a
+    // collection read grant and still receives only its projected records.
     if (
       policy &&
       !policy.grants.some(
-        (g) => g.resource === `collection:${name}` && g.action === "read",
+        (grant) =>
+          grant.resource === `collection:${name}` && grant.action === "read",
       )
     )
       accessDenied();
+    // The first page has no cursor yet. Check the manifest revision there
+    // too, while retaining support for older clients without this header.
+    const revision = c.req.header("X-Savia-Policy-Revision");
+    if (
+      revision !== undefined &&
+      (!policy || revision !== String(policy.revision))
+    )
+      return fail("Permissions changed. Reset synchronization.", 409);
+    const object = await getObject(db, tenant, name);
+    if ((await capability(db, tenant, object)) === "remote")
+      return fail("This collection requires its source adapter.", 422);
     let sequence = 0;
     const cursor = c.req.query("cursor");
     if (cursor) {
@@ -344,18 +342,16 @@ export function registerLocalSync(
       principal = c.get("principalId"),
       db = c.env.DB,
       name = c.req.param("collection"),
-      object = await getObject(db, tenant, name);
-    if ((await capability(db, tenant, object)) === "remote")
-      return fail("This collection requires its source adapter.", 422);
-    const policy = policyFor(db);
-    if (
-      policy &&
-      c.req.header("X-Savia-Policy-Revision") !== String(policy.revision)
-    )
+      policy = policyFor(db);
+    const revision = c.req.header("X-Savia-Policy-Revision");
+    if (policy ? revision !== String(policy.revision) : revision !== undefined)
       return fail(
         "Permissions changed. Refresh the workspace before submitting pending work.",
         403,
       );
+    const object = await getObject(db, tenant, name);
+    if ((await capability(db, tenant, object)) === "remote")
+      return fail("This collection requires its source adapter.", 422);
     const mutation = mutationSchema.parse(await c.req.json()),
       fingerprint = JSON.stringify([name, mutation]);
     const replay = async () => {

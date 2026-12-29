@@ -32,6 +32,7 @@ import { Loading, Modal } from "./record-editor-surface";
 import type { CollectionCapabilities } from "./collection-capabilities";
 import {
   RecordsFiltersPanel,
+  hasIncompleteNumericFilter,
   type RecordsFilterCondition,
   type RecordsFilters,
 } from "./records-filters-panel";
@@ -419,7 +420,12 @@ export function RecordsCommandToolbar({
                 >
                   {t("Limpiar")}
                 </Button>
-                <Button type="button" size="sm" onClick={applyFilters}>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={hasIncompleteNumericFilter(object, draftFilters)}
+                  onClick={applyFilters}
+                >
                   {t("Aplicar")}
                 </Button>
               </div>

@@ -19,6 +19,7 @@ import {
   type FlowsTheme,
 } from "./bridge";
 import { isSaviaFlowsDisabled } from "./availability";
+import { CollectionOutboxDiagnostics } from "./collection-outbox-diagnostics";
 
 const forwardedTokens = [
   "--background",
@@ -230,6 +231,13 @@ function SaviaFlowsEditor({ services }: { services: AppServices }) {
           </label>
         ) : null}
       </header>
+      {selected && (
+        <CollectionOutboxDiagnostics
+          tenantId={selected.tenantId}
+          client={services.apiClient}
+          authSession={services.authSession}
+        />
+      )}
       {selected ? (
         <div
           key={saviaFlowsFrameKey(selected.tenantId)}

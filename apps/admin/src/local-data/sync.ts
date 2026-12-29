@@ -6,8 +6,15 @@ import {
   verifyOnlineStatus,
 } from "@/offline/connectivity-status";
 import type { StudioRecord } from "@savia/studio-shared/metadata";
-import type { CollectionManifest, PullBatch, SyncTransport } from "./contracts";
+import type { PullBatch, SyncTransport } from "./contracts";
 import type { LocalStore } from "./store";
+import {
+  validateAcknowledgement,
+  validateManifest,
+  validatePage,
+} from "./sync-validation";
+import { SyncAuthorizationError, type SyncAccess } from "./contracts";
+export { SyncAuthorizationError };
 async function json<T>(response: Response): Promise<T> {
   if (!response.ok)
     throw Object.assign(new Error(`Local sync HTTP ${response.status}`), {
@@ -15,7 +22,6 @@ async function json<T>(response: Response): Promise<T> {
     });
   return response.json() as Promise<T>;
 }
-export class SyncAuthorizationError extends Error {}
 function isStorageCapacityError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const detail = error as { name?: string; inner?: unknown; cause?: unknown };
@@ -36,8 +42,8 @@ function isStorageCapacityError(error: unknown): boolean {
 function authorizedTransport(
   store: LocalStore,
   transport: SyncTransport,
-  expectedPrincipalId?: string,
-  context: { policyRevision?: number } = {},
+  expectedPrincipalId: string | undefined,
+  context: { policyRevision?: number; access: SyncAccess },
 ): SyncTransport {
   const network = transport;
   return async (path, init) => {
@@ -53,35 +59,33 @@ function authorizedTransport(
       (response.status === 409 && path.includes("/pull/"))
     ) {
       const message = `Local sync HTTP ${response.status}: authorization required`;
-      await store.blockAuthorization(message, response.status !== 401);
+      await store.blockAuthorization(
+        message,
+        response.status !== 401,
+        context.access,
+      );
       throw new SyncAuthorizationError(message);
     }
     return response;
   };
 }
-/** One synchronization pass. Call under the coordinator's origin-wide scope lock. */
-export async function syncOnce(
+async function loadSyncManifest(
   store: LocalStore,
-  transport: SyncTransport,
+  network: SyncTransport,
   expectedPrincipalId?: string,
-  requestedCollection?: string,
-  onManifest?: () => Promise<void>,
 ) {
-  const blocked = await store.authorizationError();
-  if (blocked) throw new SyncAuthorizationError(blocked);
-  const context: { policyRevision?: number } = {};
-  transport = authorizedTransport(
+  const context: { policyRevision?: number; access: SyncAccess } = {
+    access: await store.syncAccess(),
+  };
+  const transport = authorizedTransport(
     store,
-    transport,
+    network,
     expectedPrincipalId,
     context,
   );
-  const manifest = await json<{
-    collections: CollectionManifest[];
-    principalId?: string;
-    policyRevision?: number;
-    policyScope?: string;
-  }>(await transport("/api/local-sync/manifest"));
+  const manifest = validateManifest(
+    await json(await transport("/api/local-sync/manifest")),
+  );
   context.policyRevision = manifest.policyRevision;
   if (
     expectedPrincipalId !== undefined &&
@@ -89,21 +93,39 @@ export async function syncOnce(
   ) {
     const message =
       "Local sync principal changed; authenticate the expected account";
-    await store.blockAuthorization(message);
+    await store.blockAuthorization(message, true, context.access);
     throw new SyncAuthorizationError(message);
   }
-  if (
+  const policyIdentity =
     manifest.policyRevision !== undefined ||
-    (await store.db.syncState.get("$policy"))
-  )
-    await store.acceptPolicy(
-      JSON.stringify([
-        manifest.principalId ?? expectedPrincipalId,
-        manifest.policyScope ?? "legacy",
-        manifest.policyRevision ?? 0,
-      ]),
-    );
-  await store.refreshManifest(manifest.collections);
+    context.access.policyIdentity !== undefined
+      ? JSON.stringify([
+          manifest.principalId ?? expectedPrincipalId,
+          manifest.policyScope ?? "legacy",
+          manifest.policyRevision ?? 0,
+        ])
+      : undefined;
+  context.access =
+    (await store.refreshManifest(manifest.collections, {
+      expected: context.access,
+      policyIdentity,
+    })) ?? context.access;
+  return { manifest, transport, access: context.access };
+}
+
+/** One synchronization pass. Call under the coordinator's origin-wide scope lock. */
+export async function syncOnce(
+  store: LocalStore,
+  network: SyncTransport,
+  expectedPrincipalId?: string,
+  requestedCollection?: string,
+  onManifest?: () => Promise<void>,
+) {
+  const { manifest, transport, access } = await loadSyncManifest(
+    store,
+    network,
+    expectedPrincipalId,
+  );
   await onManifest?.();
   const { touched: modifiedCollections, hadQueuedWrites } =
     await pushQueuedBundles(store, transport, requestedCollection);
@@ -148,6 +170,7 @@ export async function syncOnce(
         );
         if (response.ok) {
           const result = (await response.json()) as { data: StudioRecord };
+          validateAcknowledgement(result?.data, mutation.id);
           await store.acknowledge(mutation, result.data);
         } else if (response.status === 409) {
           const result = (await response.json()) as {
@@ -221,9 +244,14 @@ export async function syncOnce(
           `/api/local-sync/pull/${encodeURIComponent(collection.name)}?${query}`,
         ),
       );
+      validatePage(batch);
       if (batch.hasMore && batch.cursor === currentState?.cursor)
         throw new Error("Local sync cursor did not advance");
-      await store.applyPull(collection.name, batch);
+      await store.applyPull(collection.name, batch, {
+        access,
+        manifest: collection,
+        cursor: currentState?.cursor,
+      });
       more = batch.hasMore;
     }
   }
@@ -236,43 +264,11 @@ export async function resolveQueuedBundle(
   mutationId: string,
   mode: "server" | "local",
 ) {
-  const blocked = await store.authorizationError();
-  if (blocked) throw new SyncAuthorizationError(blocked);
-  const context: { policyRevision?: number } = {};
-  const transport = authorizedTransport(
+  const { transport } = await loadSyncManifest(
     store,
     network,
     expectedPrincipalId,
-    context,
   );
-  const manifest = await json<{
-    collections: CollectionManifest[];
-    principalId?: string;
-    policyRevision?: number;
-    policyScope?: string;
-  }>(await transport("/api/local-sync/manifest"));
-  if (
-    expectedPrincipalId !== undefined &&
-    manifest.principalId !== expectedPrincipalId
-  ) {
-    await store.blockAuthorization(
-      "Local sync principal changed; authenticate the expected account",
-    );
-    throw new SyncAuthorizationError("Local sync principal changed");
-  }
-  context.policyRevision = manifest.policyRevision;
-  if (
-    manifest.policyRevision !== undefined ||
-    (await store.db.syncState.get("$policy"))
-  )
-    await store.acceptPolicy(
-      JSON.stringify([
-        manifest.principalId ?? expectedPrincipalId,
-        manifest.policyScope ?? "legacy",
-        manifest.policyRevision ?? 0,
-      ]),
-    );
-  await store.refreshManifest(manifest.collections);
   await resolveBundleFromServer(store, transport, mutationId, mode);
 }
 export function createSyncCoordinator(

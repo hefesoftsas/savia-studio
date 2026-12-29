@@ -45,6 +45,8 @@ import { toast } from "@/components/admin/toast";
 import { api } from "./api";
 import { fieldEntries, type StudioObject } from "@savia/studio-shared/metadata";
 import { parseCsv } from "@savia/studio-shared/csv";
+import { localTimeZone } from "@savia/studio-shared/civil-date";
+import { useTaskCivilDay } from "./use-task-civil-day";
 import "./operations.css";
 import { StudioFlowsEntry } from "@/features/savia-flows/studio-entry";
 
@@ -139,6 +141,8 @@ export function TaskPanel({
 }) {
   const t = useMessages(automationMessages);
   const locale = useAppLocale();
+  const timeZone = localTimeZone();
+  const today = useTaskCivilDay(timeZone);
 
   const [page, setPage] = useState(1),
     [localStatus, setLocalStatus] = useState("pending"),
@@ -147,10 +151,18 @@ export function TaskPanel({
   const status = controlledStatus ?? localStatus;
   const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: ["operational-tasks", objectName, recordId, page, status],
+    queryKey: [
+      "operational-tasks",
+      objectName,
+      recordId,
+      page,
+      status,
+      timeZone,
+      today,
+    ],
     queryFn: () =>
       api<{ data: Task[]; total: number; overdue: number }>(
-        `/tasks?${new URLSearchParams({ page: String(page), status, ...(objectName ? { object: objectName } : {}), ...(recordId ? { record: recordId } : {}) })}`,
+        `/tasks?${new URLSearchParams({ page: String(page), status, timeZone, ...(objectName ? { object: objectName } : {}), ...(recordId ? { record: recordId } : {}) })}`,
       ),
   });
   const showLoading = useLoadingDelay(query.isPending);
@@ -216,7 +228,7 @@ export function TaskPanel({
               setEditing({
                 title: "",
                 owner: "",
-                due_at: new Date().toISOString().slice(0, 10),
+                due_at: today,
                 status: "pending",
                 object_name: objectName,
                 record_id: recordId,
@@ -316,8 +328,7 @@ export function TaskPanel({
                 <p>
                   <span
                     className={
-                      task.status === "pending" &&
-                      task.due_at < new Date().toISOString().slice(0, 10)
+                      task.status === "pending" && task.due_at < today
                         ? "op-overdue"
                         : ""
                     }
