@@ -16,6 +16,7 @@ import { operationCatalog } from "./catalog";
 import type { TenantMcpFeatures } from "./plugin-tools";
 import { mcpWorkspaceActor } from "./scope";
 import { serveTenantMcp } from "./server";
+import { toolDisplayTitle } from "./tool-title";
 
 const config = z
   .object({
@@ -39,6 +40,7 @@ const listSchema = z.object({
     z.object({
       id: z.string(),
       name: z.string(),
+      title: z.string(),
       description: z.string(),
       group: z.string(),
       write: z.boolean(),
@@ -252,8 +254,8 @@ export function registerTenantMcpRoutes(
             revision: row.revision,
             url: base + "/mcp/" + mcpAddress(row.id, row.handle),
           })),
-          operations: tools.map(
-            ({
+          operations: tools.map((tool) => {
+            const {
               id,
               name,
               description,
@@ -262,17 +264,19 @@ export function registerTenantMcpRoutes(
               plugin,
               coreOperationId,
               public: anonymous,
-            }) => ({
+            } = tool;
+            return {
               id,
               name,
+              title: toolDisplayTitle(tool),
               description,
               group,
               write,
               plugin,
               coreOperationId,
               public: anonymous === true,
-            }),
-          ),
+            };
+          }),
           presets,
         },
       });

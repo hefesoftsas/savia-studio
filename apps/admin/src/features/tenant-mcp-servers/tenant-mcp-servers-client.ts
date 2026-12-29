@@ -14,6 +14,7 @@ export type TenantMcpServer = {
 export type TenantMcpOperation = {
   id: string;
   name: string;
+  title?: string;
   description: string;
   group: string;
   write: boolean;

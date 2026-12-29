@@ -1019,6 +1019,7 @@ function validateStoreJson(allowPublicHttpMonitors: boolean) {
       checkText(["label"], server.label);
       checkText(["description"], server.description);
       for (const [toolIndex, tool] of server.tools.entries()) {
+        if (tool.title) checkText(["tools", toolIndex, "title"], tool.title);
         checkText(["tools", toolIndex, "description"], tool.description);
         for (const [name, property] of Object.entries(
           tool.inputSchema.properties,

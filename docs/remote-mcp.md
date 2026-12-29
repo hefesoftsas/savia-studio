@@ -42,6 +42,22 @@ using Savia's existing employee settings. That operation cannot delegate
 tools. A tenant tool that relies on the connecting model can instead accept
 draft text through a trusted solution operation.
 
+### Tool names in the editor and in chat
+
+Savia sends a display title with each entry in `tools/list`. A recording
+search appears as **Listar mis reuniones grabadas** and the calendar query
+as **Ver mis citas**. The editor accepts these titles, localized summaries
+and technical names in the search field. Use **Show technical details** to
+inspect the identifier. Tools with the same title retain their descriptions
+in the editor so you can distinguish the resources they use.
+
+The display text is separate from the operation grant and the `name` used
+by `tools/call`. Existing links, OAuth scopes and calls continue to work.
+Refresh the client's tool list to pick up a new title. Clients can display
+`title` or `annotations.title`, and some interfaces still show the identifier.
+ChatGPT also receives short activity labels. Check the tool result for the
+outcome of an action.
+
 ### Connect a personal workspace plugin
 
 Enable the plugin in **Plugins** and allow the intended roles in workspace
@@ -75,6 +91,13 @@ in that workspace, choose **Use another account** (**Usar otra cuenta**).
 Sign in to Savia, check the workspace and server names, then authorize
 the client. Use the original server URL. You can leave its operation
 selection unchanged.
+
+Savia verifies the current membership before showing the workspace and
+again when the user approves access. The identity check stays on the
+internal service binding. If that service is unavailable or responds with a
+redirect, authorization stops. Use **Volver a comprobar** to check the same
+signed request again without approving it. If the request has expired,
+reopen the connection in the client.
 
 Personal plugin tools in a commercial workspace require an active membership
 there. A platform administrator without that membership can still authorize
@@ -257,6 +280,10 @@ For [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), run
    tool call fails. Never log bearer tokens, form tokens or comparison codes.
 
 ## General MCP endpoint
+
+The general server also publishes Spanish display titles. A legacy CRM
+alias and the corresponding Studio operation share the same display title.
+Use the existing technical name when calling either version directly.
 
 Savia also exposes the general Streamable HTTP endpoint at
 `<SAVIA_API_RESOURCE>/mcp`. The following sections describe that endpoint

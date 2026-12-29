@@ -973,7 +973,15 @@ remains a separate, explicit choice.
 
 A plugin can declare named server presets in `store.json` through
 `mcpServers`. Each tool refers to a local action and declares its input schema
-and whether it writes. An example for an existing `tasks` collection follows.
+and whether it writes. Give each tool an optional `title` for the editor and
+MCP clients. Use a short action phrase that identifies the resource, up to
+63 characters on one line. Plain text is required. Savia checks the title
+with the same assistant text rules used for descriptions. If omitted, a
+valid action-level `mcp.label` can supply the display name. The technical
+`name` remains the dispatch identifier within the preset. Changing the title
+does not grant access to an operation or change the plugin version checks.
+
+An example for an existing `tasks` collection follows.
 
 ```json
 {
@@ -993,6 +1001,7 @@ and whether it writes. An example for an existing `tasks` collection follows.
     "description": "Read task information.",
     "tools": [{
       "name": "task_status",
+      "title": "Check a task’s status",
       "actionId": "task-status",
       "description": "Read a task by its ID.",
       "write": false,

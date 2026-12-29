@@ -448,7 +448,10 @@ it("finds tenant plugins in Spanish, adds only the requested reads and excludes 
   });
   const day = personal("my-day", "read_my_day_widgets");
   const save = personal("my-day", "save_my_day_widgets", true);
-  const sessions = personal("companion-recordings", "list_companion_sessions");
+  const sessions = {
+    ...personal("companion-recordings", "list_companion_sessions"),
+    title: "Listar mis reuniones grabadas",
+  };
   const detail = personal("companion-recordings", "read_companion_session");
   const rename = personal(
     "companion-recordings",
@@ -502,6 +505,19 @@ it("finds tenant plugins in Spanish, adds only the requested reads and excludes 
   expect(headings[1]).toHaveTextContent("Grabaciones");
   expect(headings[2]).toHaveTextContent("Formularios públicos");
   const search = screen.getByLabelText("Buscar herramientas");
+  await user.type(search, "reuniones grabadas");
+  expect(
+    screen.getByRole("checkbox", { name: /Listar mis reuniones grabadas/ }),
+  ).not.toBeChecked();
+  expect(screen.queryByText(sessions.name)).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: "Mostrar detalles técnicos" }),
+  );
+  expect(screen.getByText(sessions.name)).toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", { name: "Ocultar detalles técnicos" }),
+  );
+  await user.clear(search);
   await user.type(search, "mi dia");
   expect(
     screen.getByRole("checkbox", { name: /Consultar los widgets/ }),
@@ -536,6 +552,58 @@ it("finds tenant plugins in Spanish, adds only the requested reads and excludes 
   expect(screen.queryByText("Grabaciones")).toBeNull();
   expect(screen.queryByText("Mi día")).toBeNull();
   expect(screen.getByText("0 seleccionadas")).toBeInTheDocument();
+});
+
+it("distinguishes forms that share a display title, including in filtered results", async () => {
+  const user = userEvent.setup();
+  const forms = ["Homes", "Vehicles"].map((form) => ({
+    id: "public:form:" + form + ":read",
+    name: "savia_form_" + form,
+    title: "Abrir un formulario publicado",
+    group: "Published forms",
+    description: "Open the published form — " + form,
+    public: true,
+    write: false,
+  }));
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async () =>
+      Response.json({
+        data: { servers: [], operations: forms, presets: [] },
+      }),
+  });
+  const view = render(
+    <StoreContextProvider value={memoryStore({ locale: "es" })}>
+      <TenantMcpServersPanel api={api} tenantId={12} />
+    </StoreContextProvider>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Nuevo servidor" }),
+  );
+  await user.selectOptions(screen.getByLabelText("Acceso"), "public");
+  const search = screen.getByLabelText("Buscar herramientas");
+  await user.type(search, "abrir un formulario");
+  expect(screen.getAllByText(forms[0].title)).toHaveLength(2);
+  await user.clear(search);
+  await user.type(search, "vehicles");
+  const match = screen.getByRole("checkbox", {
+    name: /Abrir un formulario publicado.*Vehicles/,
+  });
+  await user.click(match);
+  expect(match).toBeChecked();
+  expect(screen.queryByText(forms[0].description)).toBeNull();
+  view.unmount();
+  render(panel(api, 12));
+  await user.click(await screen.findByRole("button", { name: "New server" }));
+  await user.selectOptions(screen.getByLabelText("Access"), "public");
+  await user.type(screen.getByLabelText("Search tools"), "vehicles");
+  expect(screen.getByText(forms[1].description)).toBeInTheDocument();
+  expect(screen.queryByText(forms[1].title)).toBeNull();
 });
 
 it("offers the plugin grant first while keeping existing Core selections reviewable", async () => {

@@ -5,6 +5,7 @@ import {
   AUTH,
   base,
   fixture,
+  mcpResult,
   publicMcp,
   testLimiter,
 } from "./tenant-mcp-fixture";
@@ -41,7 +42,9 @@ async function install(tenant: number, reply: string) {
           actionId: name,
           write: false,
           description: "Greet " + name,
-          ...(name === "greet" ? { public: true } : {}),
+          ...(name === "greet"
+            ? { public: true, title: "Saludar al visitante" }
+            : {}),
           inputSchema: {
             type: "object",
             properties: { name: { type: "string" } },
@@ -138,6 +141,21 @@ it("publishes only explicit public templates, without OAuth, admin credentials, 
   expect(list.text).toContain("noauth");
   expect(list.text).not.toContain(privateTool.name);
   expect(list.text).not.toContain("Agent 9471");
+  expect(mcpResult(list.text).tools).toContainEqual(
+    expect.objectContaining({
+      name: tool.name,
+      title: "Saludar al visitante",
+      _meta: expect.objectContaining({
+        "openai/toolInvocation/invoking": "Saludar al visitante…",
+        "openai/toolInvocation/invoked": "Saludar al visitante",
+        securitySchemes: [{ type: "noauth" }],
+      }),
+      annotations: expect.objectContaining({
+        title: "Saludar al visitante",
+        readOnlyHint: true,
+      }),
+    }),
+  );
   const call = { name: tool.name, arguments: { name: "Ada" } };
   for (const modern of [true, false]) {
     const result = await publicMcp(url, "tools/call", call, modern);

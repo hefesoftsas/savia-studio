@@ -118,6 +118,11 @@ it("binds only visible tenant collections to selected versioned OAuth operations
   const data = await catalog(admin);
   const operations = data.operations.filter((op) => op.plugin === plugin);
   expect(operations.length).toBeGreaterThan(1);
+  expect(
+    operations
+      .filter((op) => /información del complemento/.test(op.title))
+      .map((op) => op.id),
+  ).toEqual([]);
   expect(operations.every((op) => op.id.includes("1.0.0") && !op.public)).toBe(
     true,
   );
@@ -131,6 +136,7 @@ it("binds only visible tenant collections to selected versioned OAuth operations
     op.id.endsWith("POST /v1/studio/9471/api/records/projects"),
   )!;
   expect(read).toMatchObject({
+    title: "Listar registros",
     coreOperationId: "GET /v1/studio/9471/api/records/projects",
   });
   expect(write).toBeDefined();

@@ -8,7 +8,7 @@ import {
 import type { SaviaApiClient } from "./savia-api";
 
 export function registerAgentTools(
-  server: FastMCP,
+  server: Pick<FastMCP, "tool">,
   clientForRequest: () => SaviaApiClient,
 ): void {
   const context = z.strictObject({});

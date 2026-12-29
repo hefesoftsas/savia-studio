@@ -51,6 +51,45 @@ async function startApi(
 }
 
 describe("Savia FastMCP server", () => {
+  it("publishes readable titles for every tool and preserves legacy aliases", async () => {
+    const client = await Client.connect(
+      createSaviaMcpServer(new SaviaApiClient("https://api.test")),
+    );
+    try {
+      const tools = await client.listTools();
+      expect(tools.length).toBeGreaterThan(20);
+      for (const tool of tools) {
+        expect(tool.title, tool.name).toBeTruthy();
+        expect(tool.title!.length).toBeLessThanOrEqual(64);
+        if (!tool.name.startsWith("savia_extension_"))
+          expect(tool.title, tool.name).not.toBe(
+            "Consultar una herramienta del complemento",
+          );
+        expect(tool.annotations?.title, tool.name).toBe(tool.title);
+      }
+      const find = (name: string) => tools.find((tool) => tool.name === name);
+      expect(find("savia_list_studio_records")?.title).toBe(
+        "Listar registros de Studio",
+      );
+      expect(find("savia_list_crm_records")?.title).toBe(
+        find("savia_list_studio_records")?.title,
+      );
+      expect(find("savia_write_operation")?.annotations).toMatchObject({
+        title: "Ejecutar una operación de escritura",
+        readOnlyHint: false,
+        destructiveHint: true,
+      });
+      expect(find("savia_search_personal_messages")?.annotations).toMatchObject(
+        {
+          title: "Buscar mis mensajes conectados",
+          readOnlyHint: true,
+        },
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
   it("does not expose optional release tools in the standalone server", async () => {
     const server = createSaviaMcpServer(
       new SaviaApiClient("https://api.test", "caller", async () =>

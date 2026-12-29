@@ -21,7 +21,7 @@ export type TrustedAssistantExtension = {
 };
 
 export function registerTrustedAssistantExtensions(
-  server: FastMCP,
+  server: Pick<FastMCP, "tool">,
   clientForRequest: () => SaviaApiClient,
 ): void {
   const registerReadOnlyTool: ExtensionReadOnlyToolRegistrar = (

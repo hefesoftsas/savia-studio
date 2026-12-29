@@ -409,6 +409,7 @@ export interface paths {
                 operations: {
                   id: string;
                   name: string;
+                  title: string;
                   description: string;
                   group: string;
                   write: boolean;

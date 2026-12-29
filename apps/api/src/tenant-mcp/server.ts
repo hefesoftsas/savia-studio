@@ -7,11 +7,52 @@ import {
 import type { Tool } from "./catalog";
 import { invokeOperation, type Dispatch } from "./invoke";
 import { needsWorkspaceMember } from "./scope";
+import { toolDisplayTitle } from "./tool-title";
 
 const failure = (text: string): CallToolResult => ({
   isError: true,
   content: [{ type: "text", text }],
 });
+
+// ChatGPT can render activity copy separately from the MCP tool title. Keep
+// the end label neutral: the actual result determines success or failure.
+const activity = new Map<string, [string, string]>([
+  [
+    "Listar mis reuniones grabadas",
+    ["Buscando tus reuniones grabadas…", "Tus reuniones grabadas"],
+  ],
+  [
+    "Consultar una reunión grabada",
+    ["Consultando la reunión grabada…", "Detalles de la reunión"],
+  ],
+  [
+    "Renombrar una reunión grabada",
+    ["Cambiando el nombre de la reunión…", "Nombre de la reunión"],
+  ],
+  ["Listar mis grabaciones", ["Buscando tus grabaciones…", "Tus grabaciones"]],
+  [
+    "Consultar las notas de una grabación",
+    ["Buscando las notas de la grabación…", "Notas de la grabación"],
+  ],
+  ["Ver mis citas", ["Consultando tus citas…", "Tus citas"]],
+  [
+    "Consultar formularios públicos",
+    ["Buscando formularios públicos…", "Formularios públicos"],
+  ],
+  [
+    "Publicar un formulario",
+    ["Publicando el formulario…", "Publicación del formulario"],
+  ],
+]);
+
+function activityMetadata(title: string) {
+  const [invoking, invoked] = activity.get(title) ?? [title + "…", title];
+  if (invoking.length > 64 || invoked.length > 64) return {};
+  return {
+    "openai/toolInvocation/invoking": invoking,
+    "openai/toolInvocation/invoked": invoked,
+  };
+}
 
 function reconnect(request: Request, write: boolean): CallToolResult {
   // The gateway has already validated the canonical origin and full audience.
@@ -63,7 +104,9 @@ export function serveTenantMcp(
       { capabilities: { tools: {} } },
     );
     server.setRequestHandler("tools/list", async () => ({
-      tools: available.map(({ name, description, inputSchema, write }) => {
+      tools: available.map((tool) => {
+        const { name, description, inputSchema, write } = tool;
+        const title = toolDisplayTitle(tool);
         const securitySchemes = anonymous
           ? [{ type: "noauth" }]
           : [
@@ -77,11 +120,13 @@ export function serveTenantMcp(
             ];
         return {
           name,
+          title,
           description,
           inputSchema: inputSchema as McpTool["inputSchema"],
           securitySchemes,
-          _meta: { securitySchemes },
+          _meta: { securitySchemes, ...activityMetadata(title) },
           annotations: {
+            title,
             readOnlyHint: !write,
             destructiveHint: write,
             openWorldHint: !anonymous,
