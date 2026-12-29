@@ -75,22 +75,6 @@ const saviaEnglish = {
       hidden: "Hidden",
       visible: "Visible",
     },
-    appearance: {
-      title: "Appearance",
-      show: "Show appearance",
-      hide: "Hide appearance",
-      palette: "Palette",
-      paletteCurrent: "Current palette: %{name}",
-      changePalette: "Change color palette: %{name}",
-      choosePalette: "Choose a palette",
-      paletteCurrentShort: "current: %{name}",
-      lightMode: "Light mode",
-      darkMode: "Dark mode",
-      enableLightMode: "Enable light mode",
-      enableDarkMode: "Enable dark mode",
-      themeCurrentLight: "Current theme: light",
-      themeCurrentDark: "Current theme: dark",
-    },
     layout: {
       back: "Back",
       forward: "Forward",
@@ -148,13 +132,6 @@ const saviaEnglish = {
       bannerDismiss: "Not now",
       installApp: "Install application",
       installAppShort: "Install app",
-      dialogTitle: "Install Savia on your device",
-      dialogSubtitle:
-        "Install Savia as an application for quick access from your desktop or home screen and full-screen experience.",
-      iosTitle: "Install Savia on your device",
-      iosSubtitle:
-        "Install Savia as an application for quick access from your home screen and full-screen experience.",
-      gotIt: "Got it",
     },
     auth: {
       signingIn: "Signing in to Savia…",
@@ -291,22 +268,6 @@ const saviaSpanish = {
       hidden: "Oculto",
       visible: "Visible",
     },
-    appearance: {
-      title: "Apariencia",
-      show: "Mostrar apariencia",
-      hide: "Ocultar apariencia",
-      palette: "Paleta",
-      paletteCurrent: "Paleta actual: %{name}",
-      changePalette: "Cambiar paleta de color: %{name}",
-      choosePalette: "Elige una paleta",
-      paletteCurrentShort: "actual: %{name}",
-      lightMode: "Modo claro",
-      darkMode: "Modo oscuro",
-      enableLightMode: "Activar modo claro",
-      enableDarkMode: "Activar modo oscuro",
-      themeCurrentLight: "Tema actual: claro",
-      themeCurrentDark: "Tema actual: oscuro",
-    },
     layout: {
       back: "Volver",
       forward: "Adelante",
@@ -365,13 +326,6 @@ const saviaSpanish = {
       bannerDismiss: "Ahora no",
       installApp: "Instalar aplicación",
       installAppShort: "Instalar app",
-      dialogTitle: "Instalar Savia en tu dispositivo",
-      dialogSubtitle:
-        "Instala Savia como aplicación para acceder rápidamente desde tu escritorio o pantalla de inicio y utilizarla a pantalla completa.",
-      iosTitle: "Instalar Savia en tu dispositivo",
-      iosSubtitle:
-        "Instala Savia como aplicación para acceder rápidamente desde tu pantalla de inicio y utilizarla a pantalla completa.",
-      gotIt: "Entendido",
     },
     auth: {
       signingIn: "Iniciando sesión con Savia…",
@@ -508,22 +462,6 @@ const saviaPortuguese = {
       hidden: "Oculto",
       visible: "Visível",
     },
-    appearance: {
-      title: "Aparência",
-      show: "Mostrar aparência",
-      hide: "Ocultar aparência",
-      palette: "Paleta",
-      paletteCurrent: "Paleta atual: %{name}",
-      changePalette: "Alterar paleta de cores: %{name}",
-      choosePalette: "Escolha uma paleta",
-      paletteCurrentShort: "atual: %{name}",
-      lightMode: "Modo claro",
-      darkMode: "Modo escuro",
-      enableLightMode: "Ativar modo claro",
-      enableDarkMode: "Ativar modo escuro",
-      themeCurrentLight: "Tema atual: claro",
-      themeCurrentDark: "Tema atual: escuro",
-    },
     layout: {
       back: "Voltar",
       forward: "Avançar",
@@ -582,13 +520,6 @@ const saviaPortuguese = {
       bannerDismiss: "Agora não",
       installApp: "Instalar aplicativo",
       installAppShort: "Instalar app",
-      dialogTitle: "Instalar o Savia no seu dispositivo",
-      dialogSubtitle:
-        "Instale o Savia como aplicativo para acessar rapidamente da sua área de trabalho ou tela inicial e usar em tela cheia.",
-      iosTitle: "Instalar o Savia no seu dispositivo",
-      iosSubtitle:
-        "Instale o Savia como aplicativo para acessar rapidamente da sua tela inicial e usar em tela cheia.",
-      gotIt: "Entendido",
     },
     auth: {
       signingIn: "Iniciando sessão com Savia…",
@@ -660,7 +591,7 @@ export type SaviaMessageKey =
   | `savia.sidebar.sections.${keyof typeof saviaEnglish.savia.sidebar.sections}`
   | `savia.sidebar.items.${keyof typeof saviaEnglish.savia.sidebar.items}`
   | `savia.sidebar.${Exclude<keyof typeof saviaEnglish.savia.sidebar, "sections" | "items">}`
-  | `savia.appearance.${keyof typeof saviaEnglish.savia.appearance}`
+  | `savia.appearance.${keyof typeof import("./appearance").appearanceMessagesByLocale.en.appearance}`
   | `savia.layout.${keyof typeof saviaEnglish.savia.layout}`
   | `savia.account.${keyof typeof saviaEnglish.savia.account | keyof AdminMessages["account"]}`
   | `savia.tenants.${keyof AdminMessages["tenants"]}`

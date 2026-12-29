@@ -86,3 +86,29 @@ it("keeps the bell usable before the notification inbox loads", async () => {
     "Send administrator message",
   );
 });
+
+it("keeps the install banner available and registers preferences and install instructions on demand", async () => {
+  const provider = createAppI18nProvider("es");
+  const palette = "savia.appearance.paletteCurrent";
+  const dialog = "savia.pwa.dialogTitle";
+  expect(provider.translate("savia.pwa.installAppShort")).toBe("Instalar app");
+  expect(routePhrase("es", palette)).toBeUndefined();
+  expect(routePhrase("es", dialog)).toBeUndefined();
+  await import("@/components/admin/appearance-panel");
+  expect(provider.translate(palette, { name: "Mar" })).toBe(
+    "Paleta actual: Mar",
+  );
+  expect(routePhrase("es", dialog)).toBeUndefined();
+  await import("@/pwa/pwa-install-dialog");
+  expect(provider.translate(dialog)).toBe("Instalar Savia en tu dispositivo");
+  await provider.changeLocale("pt");
+  expect(provider.translate("savia.appearance.title")).toBe("Aparência");
+  expect(provider.translate(dialog)).toBe(
+    "Instalar o Savia no seu dispositivo",
+  );
+  const english = createAppI18nProvider("en");
+  expect(english.translate(palette, { name: "Sea" })).toBe(
+    "Current palette: Sea",
+  );
+  expect(english.translate("savia.pwa.gotIt")).toBe("Got it");
+});

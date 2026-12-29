@@ -1,3 +1,4 @@
+import "@/i18n/locales/appearance";
 import {
   colorThemeLabel,
   colorThemeSwatches,

@@ -71,6 +71,8 @@ schema.
   from that account. Pending writes remain in the original scoped outbox.
 - The records list defers editor-only actions, attachments and screen management.
   Page deletion, menu drag handlers and diagnostic validation load on demand.
+  Appearance controls and the app installation dialog register their own
+  translations when requested. The install banner keeps its labels at boot.
   Keep operational panels and their static CSS and script dependencies in
   `apps/admin/build/offline-shell-assets.ts`. A retry entry must stay distinct
   from its primary route. Avoid grouping shared guide controls and icons with
