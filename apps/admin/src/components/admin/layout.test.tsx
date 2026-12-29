@@ -8,7 +8,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import {
+  HashRouter,
+  MemoryRouter,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { COOKIE_CONSENT_STORAGE_KEY } from "@/consent/cookie-consent-storage";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import type { ApiClient } from "@/api/api-client";
@@ -590,6 +595,78 @@ describe("admin layout", () => {
       screen.queryByRole("button", { name: /Instalar|Install/i }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Volver" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Adelante" })).toBeDisabled();
+  });
+
+  it("traverses real plugin entries without replaying replaced tabs or adding history", async () => {
+    const original = window.location.href;
+    const initial = "/studio?tenantId=0&object=tenders";
+    window.history.replaceState(null, "", "/#" + initial);
+    let go!: ReturnType<typeof useNavigate>;
+    function PluginNavigation() {
+      go = useNavigate();
+      return <output>{useLocation().search}</output>;
+    }
+    const view = render(
+      <HashRouter>
+        <Layout>
+          <PluginNavigation />
+        </Layout>
+      </HashRouter>,
+    );
+    try {
+      const back = screen.getByRole("button", { name: "Volver" });
+      const forward = screen.getByRole("button", { name: "Adelante" });
+      await act(async () => go(initial + "&plugin.demo.tab=files"));
+      await act(async () =>
+        go(initial + "&plugin.demo.tab=chat", { replace: true }),
+      );
+      const length = window.history.length;
+      fireEvent.click(back);
+      await waitFor(() => expect(window.location.hash).toBe("#" + initial));
+      await waitFor(() => expect(forward).toBeEnabled());
+      expect(back).toBeDisabled();
+      expect(window.history.length).toBe(length);
+      fireEvent.click(forward);
+      await waitFor(() =>
+        expect(window.location.hash).toBe(
+          "#" + initial + "&plugin.demo.tab=chat",
+        ),
+      );
+      await waitFor(() => expect(forward).toBeDisabled());
+      await act(async () => window.history.back());
+      await waitFor(() => expect(forward).toBeEnabled());
+      await act(async () => go("/plugins"));
+      expect(forward).toBeDisabled();
+    } finally {
+      view.unmount();
+      window.history.replaceState(null, "", original);
+    }
+  });
+
+  it("skips duplicate URLs and keeps replacements inside the current entry", async () => {
+    let go!: ReturnType<typeof useNavigate>;
+    function Navigation() {
+      go = useNavigate();
+      return <output>{useLocation().pathname}</output>;
+    }
+    render(
+      <MemoryRouter initialEntries={["/plugins"]}>
+        <Layout>
+          <Navigation />
+        </Layout>
+      </MemoryRouter>,
+    );
+    const back = screen.getByRole("button", { name: "Volver" });
+    await act(async () => go("/plugins?tenantId=0", { replace: true }));
+    expect(back).toBeDisabled();
+    await act(async () => go("/studio"));
+    await act(async () => go("/studio"));
+    fireEvent.click(back);
+    await waitFor(() => expect(screen.getByText("/plugins")).toBeVisible());
+    expect(back).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Adelante" }));
+    await waitFor(() => expect(screen.getByText("/studio")).toBeVisible());
     expect(screen.getByRole("button", { name: "Adelante" })).toBeDisabled();
   });
 
