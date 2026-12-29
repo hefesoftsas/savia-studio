@@ -30,6 +30,18 @@ In Assistant Configuration, retrying a failed background read preserves unsaved
 fields. Once a save returns, older background results and temporary errors
 cannot replace its state. An authorization failure still clears the settings.
 
+In **Connections → Accounts and Connections**, Savia reads the provider catalog
+and the signed-in user's connections separately. If the catalog fails, saved
+accounts stay visible. If the account list fails, enabled services show an
+unverified status until the read succeeds. Retry repeats only the failed reads.
+A successful empty account list lets the user start connecting services.
+
+During deployment maintenance, the page shows a maintenance notice and pauses
+connection actions. It retries each affected read once after the server's
+`Retry-After` delay, or after one minute if the header is missing. If maintenance
+continues, the user can retry manually. The retry never opens an authorization
+window or repeats a disconnect. A 401 or 403 clears both lists for the session.
+
 When disabling MFA in **My account** succeeds, the account page cancels
 any earlier account read before showing the saved MFA status.
 

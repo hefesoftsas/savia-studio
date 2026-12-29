@@ -1,10 +1,11 @@
 import { useRealtimeQuery } from "@/realtime/use-realtime-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { useCallback, useMemo, useState, type ElementType } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState, type ElementType } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useSessionGeneration } from "@/auth/session-scope";
 import { readKey } from "@/queries/query-keys";
-import { isReadAccessDenied } from "@/queries/read-state";
+import { isReadAccessDenied, isReadNotFound } from "@/queries/read-state";
+import { ApiClientError } from "@/api/api-client";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";
 import Nango from "@nangohq/frontend";
 import GoogleCalendar from "@thesvg/react/google-calendar";
@@ -59,80 +60,41 @@ export type PersonalNangoConnectFactory = () => {
 
 const browserNangoFactory: PersonalNangoConnectFactory = () => new Nango();
 
-const unavailableProviders: PersonalIntegrationProvider[] = [
-  {
-    id: "zoom",
-    displayName: "Zoom",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "google_drive",
-    displayName: "Google Drive",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "gmail",
-    displayName: "Gmail",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "google_calendar",
-    displayName: "Google Calendar",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "outlook",
-    displayName: "Outlook",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "onedrive_personal",
-    displayName: "OneDrive Personal",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "onedrive_business",
-    displayName: "OneDrive for Business",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "jira",
-    displayName: "Jira Cloud",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "linear",
-    displayName: "Linear",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "github",
-    displayName: "GitHub",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "slack",
-    displayName: "Slack",
-    availability: "unavailable",
-    capabilities: [],
-  },
-  {
-    id: "microsoft_teams",
-    displayName: "Microsoft Teams",
-    availability: "unavailable",
-    capabilities: [],
-  },
+type ProviderRow = Pick<PersonalIntegrationProvider, "id" | "displayName"> &
+  Partial<Pick<PersonalIntegrationProvider, "availability">>;
+
+// A name lets us show a saved account even if the provider registry is offline.
+const providerNames: ProviderRow[] = [
+  { id: "zoom", displayName: "Zoom" },
+  { id: "google_drive", displayName: "Google Drive" },
+  { id: "gmail", displayName: "Gmail" },
+  { id: "google_calendar", displayName: "Google Calendar" },
+  { id: "outlook", displayName: "Outlook" },
+  { id: "onedrive_personal", displayName: "OneDrive Personal" },
+  { id: "onedrive_business", displayName: "OneDrive for Business" },
+  { id: "jira", displayName: "Jira Cloud" },
+  { id: "linear", displayName: "Linear" },
+  { id: "github", displayName: "GitHub" },
+  { id: "slack", displayName: "Slack" },
+  { id: "microsoft_teams", displayName: "Microsoft Teams" },
 ];
+
+function isMaintenance(error: unknown): error is ApiClientError {
+  return (
+    error instanceof ApiClientError &&
+    error.status === 503 &&
+    error.code === "MAINTENANCE"
+  );
+}
+
+function integrationRetryDelay(attempt: number, error: Error) {
+  if (isMaintenance(error)) {
+    return error.retryAt === undefined
+      ? 60_000
+      : Math.max(0, error.retryAt - Date.now());
+  }
+  return Math.min(1000 * 2 ** attempt, 30_000);
+}
 
 function eventType(event: unknown): string | undefined {
   return event &&
@@ -177,9 +139,10 @@ function providerHint(
     key: keyof typeof personalIntegrationsMessages & string,
     params?: Record<string, string | number>,
   ) => string,
-  provider: PersonalIntegrationProvider,
+  provider: ProviderRow,
   connection: PersonalIntegrationConnection | undefined,
 ): string {
+  if (!provider.availability && !connection) return "";
   if (provider.availability === "unavailable") {
     if (provider.id === "jira")
       return t(
@@ -258,7 +221,7 @@ function connectionStatusLabel(
 
 function providerStatusLabel(
   t: (key: keyof typeof personalIntegrationsMessages & string) => string,
-  provider: PersonalIntegrationProvider,
+  provider: ProviderRow,
   connection: PersonalIntegrationConnection | undefined,
 ): string | undefined {
   if (provider.availability === "unavailable")
@@ -290,10 +253,14 @@ function connectionStatusTone(
 
 function actionLabel(
   t: (key: keyof typeof personalIntegrationsMessages & string) => string,
-  provider: PersonalIntegrationProvider,
+  provider: ProviderRow,
   connection: PersonalIntegrationConnection | undefined,
 ): string {
-  if (provider.availability !== "enabled") return t("No disponible");
+  if (
+    provider.availability === "unavailable" ||
+    (!provider.availability && !connection)
+  )
+    return t("No disponible");
   if (connection?.status === "connected") return t("Desconectar");
   if (
     connection?.status === "reconnect_required" ||
@@ -308,23 +275,14 @@ function feedbackFrom(
   t: (key: keyof typeof personalIntegrationsMessages & string) => string,
   error: unknown,
 ): string {
+  if (isMaintenance(error))
+    return t(
+      "Savia está en mantenimiento. Inténtalo de nuevo en unos minutos.",
+    );
   if (error && typeof error === "object" && "message" in error) {
     return String((error as { message?: unknown }).message);
   }
   return t("Ocurrió un error inesperado al gestionar la integración.");
-}
-
-function providerLoadFeedback(
-  t: (key: keyof typeof personalIntegrationsMessages & string) => string,
-  error: unknown,
-): string {
-  return error &&
-    typeof error === "object" &&
-    (error as { status?: unknown }).status === 404
-    ? t(
-        "La API que está en ejecución aún no incluye las integraciones personales. Reinicia Savia desde la versión actual.",
-      )
-    : t("No pudimos cargar el estado de las integraciones.");
 }
 
 export function PersonalIntegrationsPage({
@@ -366,56 +324,97 @@ export function PersonalIntegrationsPage({
   const [actionProvider, setActionProvider] =
     useState<PersonalIntegrationProviderId>();
   const [feedback, setFeedback] = useState<string | null>(null);
-  const queryClient = useQueryClient();
   const sessionGeneration = useSessionGeneration();
-  const queryKey = useMemo(
-    () =>
-      readKey(
-        { sessionGeneration, kind: "principal", id: "current" },
-        "personal-integrations",
-      ),
-    [sessionGeneration],
-  );
-  const read = useQuery({
-    queryKey,
+  const scope = {
+    sessionGeneration,
+    kind: "principal",
+    id: "current",
+  } as const;
+  const providersKey = readKey(scope, "personal-integrations", {
+    list: "providers",
+  });
+  const connectionsKey = readKey(scope, "personal-integrations", {
+    list: "connections",
+  });
+  const meta = {
+    discardGroupOnAccessDenied: `personal-integrations:${sessionGeneration}`,
+  };
+  const registry = useQuery({
+    queryKey: providersKey,
+    meta,
+    retryDelay: integrationRetryDelay,
     queryFn: async ({ signal }) => {
-      const [nextProviders, nextConnections] = await Promise.all([
-        services.personalIntegrations.listProviders(),
-        services.personalIntegrations.listConnections(true),
-      ]);
-      if (signal.aborted)
-        throw new DOMException("Read cancelled", "AbortError");
-      return { providers: nextProviders, connections: nextConnections };
+      const result = await services.personalIntegrations.listProviders();
+      signal.throwIfAborted();
+      return result;
     },
   });
-  const loading = read.isPending;
-  const accessDenied = isReadAccessDenied(read.error);
-  const providerLoadFailed =
-    read.isError && (read.data === undefined || accessDenied);
-  const providers =
-    read.data?.providers ??
-    (providerLoadFailed && !accessDenied ? unavailableProviders : []);
-  const connections = accessDenied ? [] : (read.data?.connections ?? []);
-  const loadError = read.error
-    ? providerLoadFeedback(t, read.error)
-    : undefined;
-  const refresh = useCallback(
-    () => queryClient.invalidateQueries({ queryKey, exact: true }),
-    [queryClient, queryKey],
-  );
-
-  useRealtimeQuery({
-    topics: ["personal-integrations"],
-    queryKeys: [queryKey],
+  const accounts = useQuery({
+    queryKey: connectionsKey,
+    meta,
+    retryDelay: integrationRetryDelay,
+    queryFn: async ({ signal }) => {
+      const result = await services.personalIntegrations.listConnections(true);
+      signal.throwIfAborted();
+      return result;
+    },
   });
+  const { reload: refresh } = useRealtimeQuery({
+    topics: ["personal-integrations"],
+    queryKeys: [providersKey, connectionsKey],
+  });
+  const accessDenied =
+    isReadAccessDenied(registry.error) || isReadAccessDenied(accounts.error);
+  const maintenance =
+    !accessDenied &&
+    (isMaintenance(registry.failureReason ?? registry.error) ||
+      isMaintenance(accounts.failureReason ?? accounts.error));
+  const fetching = registry.isFetching || accounts.isFetching;
+  const hasData = registry.data !== undefined && accounts.data !== undefined;
+  const failed = registry.isError || accounts.isError;
+  const missingApi =
+    isReadNotFound(registry.error) && isReadNotFound(accounts.error);
+  const loading =
+    !failed &&
+    !maintenance &&
+    ((registry.isPending && !accounts.data?.length) ||
+      (accounts.isPending && !accounts.isFetched));
+  function loadFeedback() {
+    if (maintenance)
+      return fetching
+        ? t(
+            "Savia está en mantenimiento. Volveremos a consultar tus conexiones automáticamente.",
+          )
+        : t("Savia está en mantenimiento. Inténtalo de nuevo en unos minutos.");
+    if (missingApi)
+      return t(
+        "La API que está en ejecución aún no incluye las integraciones personales. Reinicia Savia desde la versión actual.",
+      );
+    if (registry.isError && accounts.isSuccess && !accessDenied)
+      return t("No pudimos comprobar qué servicios están disponibles.");
+    if (failed) return t("No pudimos cargar el estado de las integraciones.");
+  }
+  const loadError = loadFeedback();
+  const showLoadAlert = maintenance || accessDenied || (!hasData && failed);
+  const alert = showLoadAlert ? loadError : feedback;
+  const retry = () => {
+    if (registry.isError) void registry.refetch();
+    if (accounts.isError) void accounts.refetch();
+  };
 
   const connectionsByProvider = useMemo(
     () =>
       new Map(
-        connections.map((connection) => [connection.provider, connection]),
+        accounts.data?.map((connection) => [connection.provider, connection]),
       ),
-    [connections],
+    [accounts.data],
   );
+  const providers: ProviderRow[] =
+    registry.data ??
+    (missingApi
+      ? providerNames
+      : providerNames.filter(({ id }) => connectionsByProvider.has(id)));
+  const canManage = hasData && !failed && !maintenance;
 
   async function complete(
     provider: PersonalIntegrationProviderId,
@@ -433,10 +432,10 @@ export function PersonalIntegrationsPage({
   }
 
   async function begin(
-    provider: PersonalIntegrationProvider,
+    provider: ProviderRow,
     connection: PersonalIntegrationConnection | undefined,
   ) {
-    if (provider.availability !== "enabled") return;
+    if (!canManage || provider.availability !== "enabled") return;
     setActionProvider(provider.id);
     setFeedback(null);
     if (connection?.status === "connected") {
@@ -572,23 +571,20 @@ export function PersonalIntegrationsPage({
         </TabsList>
 
         <TabsContent value="connections" className="space-y-6">
-          {feedback || providerLoadFailed ? (
+          {alert ? (
             <div
               className="integrations-feedback flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3 text-sm"
               role="alert"
-              aria-label={accessDenied ? loadError : (feedback ?? loadError)}
+              aria-label={alert}
             >
               <CircleAlert className="mt-0.5 size-4 shrink-0 text-primary" />
-              <p className="flex-1 leading-6">
-                {accessDenied ? loadError : (feedback ?? loadError)}
-              </p>
-              {providerLoadFailed && !accessDenied ? (
+              <p className="flex-1 leading-6">{alert}</p>
+              {showLoadAlert && !accessDenied && !fetching ? (
                 <Button
                   size="sm"
                   className="max-sm:h-11"
                   variant="outline"
-                  disabled={read.isFetching}
-                  onClick={() => void read.refetch()}
+                  onClick={retry}
                 >
                   {t("Reintentar")}
                 </Button>
@@ -596,11 +592,11 @@ export function PersonalIntegrationsPage({
             </div>
           ) : null}
 
-          {read.data && !feedback && !accessDenied ? (
+          {!loading && !showLoadAlert ? (
             <ReadRefreshStatus
-              refreshing={read.isFetching}
-              error={read.isError ? loadError : undefined}
-              onRetry={() => void read.refetch()}
+              refreshing={fetching}
+              error={loadError}
+              onRetry={retry}
             />
           ) : null}
 
@@ -608,11 +604,22 @@ export function PersonalIntegrationsPage({
             <IntegrationGroupsSkeleton groups={3} />
           ) : accessDenied ? null : (
             <div className="integrations-groups">
-              {!groups.length && !read.isError && (
+              {!groups.length && hasData && !loadError && (
                 <p role="status" className="text-sm text-muted-foreground">
                   {t("No hay cuentas disponibles para conectar.")}
                 </p>
               )}
+              {canManage &&
+                accounts.data?.length === 0 &&
+                providers.some(
+                  (provider) => provider.availability === "enabled",
+                ) && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {t(
+                      "Aún no hay cuentas conectadas. Elige un servicio para empezar.",
+                    )}
+                  </p>
+                )}
               {groups.map((group) => (
                 <IntegrationGroup
                   key={group.id}
@@ -623,7 +630,10 @@ export function PersonalIntegrationsPage({
                     const Icon = providerIcon(provider.id) as ElementType;
                     const connection = connectionsByProvider.get(provider.id);
                     const busy = actionProvider === provider.id;
-                    const enabled = provider.availability === "enabled";
+                    const enabled =
+                      canManage && provider.availability === "enabled";
+                    const unverified =
+                      !accounts.data && provider.availability === "enabled";
                     const connected = connection?.status === "connected";
                     const showStatus =
                       provider.availability === "unavailable" &&
@@ -642,7 +652,11 @@ export function PersonalIntegrationsPage({
                       <IntegrationProviderRow
                         key={provider.id}
                         name={provider.displayName}
-                        hint={providerHint(t, provider, connection)}
+                        hint={
+                          unverified
+                            ? ""
+                            : providerHint(t, provider, connection)
+                        }
                         statusLabel={providerStatusLabel(
                           t,
                           provider,
@@ -656,7 +670,11 @@ export function PersonalIntegrationsPage({
                               : "neutral"
                         }
                         showStatus={showStatus}
-                        actionLabel={actionLabel(t, provider, connection)}
+                        actionLabel={
+                          unverified
+                            ? t("Sin verificar")
+                            : actionLabel(t, provider, connection)
+                        }
                         actionVariant={connected ? "outline" : "default"}
                         busy={busy}
                         disabled={!enabled}
