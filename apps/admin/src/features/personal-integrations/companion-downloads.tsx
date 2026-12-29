@@ -134,12 +134,12 @@ export function CompanionDownloads() {
         </p>
         <p className="text-sm leading-6 text-muted-foreground">
           {t(
-            "Versiones de preview para pruebas. Android usa firma de prueba; los instaladores de escritorio pueden no tener firma de distribución ni notarización.",
+            "Estas versiones son para pruebas. El APK de Android usa una clave de depuración y el instalador de Windows se distribuye sin firma.",
           )}
         </p>
         <p className="text-sm leading-6 text-muted-foreground">
           {t(
-            'En macOS, las previews sin firma muestran el aviso de app dañada. Si es tu caso, copia la app a Aplicaciones, haz Control + clic en ella y elige Abrir, o ejecuta xattr -cr "/Applications/Savia Companion.app" y vuelve a abrirla.',
+            "macOS puede bloquear Companion si no puede verificar al desarrollador. Consulta las notas de la versión antes de instalarlo.",
           )}
         </p>
         <p className="text-sm leading-6 text-muted-foreground">
@@ -222,7 +222,14 @@ export function CompanionDownloads() {
       </IntegrationGroup>
       {release && (
         <p className="text-xs text-muted-foreground">
-          {t("Versión")}: {release.tag}
+          <a
+            className="text-primary underline underline-offset-4"
+            href={`${repository}/releases/tag/${release.tag}`}
+            rel="noreferrer"
+            target="_blank"
+          >
+            {t("Notas de la versión")} · {release.tag}
+          </a>
         </p>
       )}
       <p className="text-sm leading-6 text-muted-foreground">
