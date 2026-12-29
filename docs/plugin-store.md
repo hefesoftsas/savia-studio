@@ -1,5 +1,30 @@
 # Store de plugins por tenant
 
+## Finding plugins by category
+
+In **My plugins → Filters → Categories**, select one or more categories.
+The list shows a plugin once if it belongs to any selected category and
+matches both the search and the status filter. Counts reflect the current
+search and status, using the latest available version of each visible plugin.
+Use the **×** beside a selected category to remove just that filter.
+**Clear filters** keeps the search text. **Clear search and filters** in
+the empty state resets both.
+
+Search accepts category names and IDs as well as plugin names, descriptions,
+IDs, and versions. It ignores case and accents. The URL stores one
+`category` parameter per selection, so a link such as
+`/plugins?tenantId=12&category=laborapp&category=licitaciones` can reopen the
+same category selection. The existing `category=bi` link from Connections
+still opens analytics plugins.
+
+The latest manifest's [categories](guides/plugin-development.md#catalog-categories)
+take precedence. Older ZIPs remain usable. The Store recognizes the existing
+LaborApp, insurance (**Aseguradoras**), procurement (**Licitaciones**),
+analytics and personal plugins. For insurance and other plugins without a
+dedicated category, it also uses the localized navigation sections declared
+in `store.json`. Plugins with no category information appear under
+**Uncategorized**. The filters do not change installation or activation.
+
 ## Personal screen plugins
 
 Under **Manage screens → Packages and extensions → Mis plugins**, each commercial
@@ -321,7 +346,7 @@ activas del mismo espacio).
 mkdir -p /tmp/store-hola/dist
 cp docs/examples/plugin-store-hola/src-plugin.js /tmp/store-hola/dist/plugin.js
 cp docs/examples/plugin-store-hola/savia-extension.json /tmp/store-hola/
-zip -q -X -r hola-plugin.zip savia-extension.json dist/plugin.js
+(cd /tmp/store-hola && zip -q -X hola-plugin.zip savia-extension.json dist/plugin.js)
 ```
 
 Para código con JSX/TS o dependencias, usa el empaquetador (compila a

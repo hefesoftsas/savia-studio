@@ -80,9 +80,44 @@ builds use a timestamp patch version in the local database. Do not distribute
 those development artifacts. Returning a local installation to a lower release
 version requires the normal explicit rollback flow.
 
+## Catalog categories
+
+Set `categories` in `savia-extension.json` so people can find the plugin in
+[My plugins](../plugin-store.md#finding-plugins-by-category). New CLI and
+Plugin Studio projects start with `["General"]`. Replace it with the names
+that describe your plugin. Use a plain string for a shared name or an
+object for a stable ID with translated labels.
+
+```json
+{
+  "categories": [
+    "LaborApp",
+    {
+      "id": "payroll",
+      "label": "Payroll",
+      "labels": { "es": "Nómina", "pt": "Folha de pagamento" }
+    }
+  ]
+}
+```
+
+Declare 1 to 12 distinct entries. Names and labels must be 1 to 60 characters
+after trimming and cannot contain control characters. Object IDs use 1 to 48
+lowercase letters, digits, underscores or hyphens. Optional translations use
+`es`, `en` and `pt`. The base label is the fallback for missing translations.
+A plain name doubles as its ID after normalizing case, whitespace and Unicode.
+Use the same ID across plugins and releases that belong in the same filter.
+The existing family IDs include `laborapp`, `aseguradoras`, `licitaciones` and
+`bi`.
+
+Earlier v1 manifests can omit the field. An empty array is invalid. To change
+categories on a published plugin, increment its version and publish the new ZIP.
+The catalog uses the latest available manifest even when the installed version
+is older.
+
 ## Files and public packages
 
-- `savia-extension.json`: plugin identity, release version, and dependencies.
+- `savia-extension.json`: plugin identity, release version, categories, and dependencies.
 - `store.json`: collections, screens, actions, and configurable lookup fields.
 - `entry.tsx`: the renderer mounted by the host.
 - `test/`: plugin unit tests using the mock SDK.

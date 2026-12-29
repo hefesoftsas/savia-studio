@@ -402,6 +402,126 @@ describe("plugin store file attachments", () => {
 
 });
 
+describe("plugin catalog categories", () => {
+  it("preserves declared categories in both catalogs before installation", async () => {
+    const tenant = "store-category-catalog";
+    const categories = [
+      "Operations",
+      {
+        id: "finance",
+        label: "Finance",
+        labels: { es: "Finanzas", pt: "Finanças" },
+      },
+    ];
+    const uploaded = await uploadZip(
+      tenant,
+      pluginZip({
+        manifest: { categories },
+        store: {
+          format: "savia.store",
+          formatVersion: 1,
+          navigation: {
+            sections: [
+              {
+                id: "workspace",
+                label: "Workspace",
+                labels: { es: "Espacio" },
+                order: 10,
+                screens: ["accounts"],
+                submenus: [
+                  { id: "reports", label: "Reports", screens: ["reports"] },
+                ],
+              },
+              { id: "other", label: "Other", screens: ["other"] },
+            ],
+          },
+        },
+      }),
+    );
+    expect(uploaded.status, await uploaded.text()).toBe(200);
+
+    const counted = countPreparedStatements(platform.env.DB);
+    const listed = await app(tenant).request(
+      "http://localhost/api/plugin-store",
+      {},
+      { ...platform.env, DB: counted.database },
+    );
+    expect(listed.status).toBe(200);
+    const catalog = (await listed.json()) as any;
+    expect(catalog.data).toHaveLength(1);
+    expect(catalog.data[0].manifest.categories).toEqual(categories);
+    expect(catalog.data[0].installed).toBeNull();
+    expect(catalog.data[0].declarations.navigationSections).toEqual([
+      { id: "workspace", label: "Workspace", labels: { es: "Espacio" } },
+      { id: "other", label: "Other" },
+    ]);
+    expect(counted.statements).toHaveLength(3);
+
+    const extensions = await api(tenant, "/extensions");
+    expect(extensions.status).toBe(200);
+    const extension = extensions.json.data.find(
+      (entry: any) => entry.manifest.id === "custom.demo",
+    );
+    expect(extension).toMatchObject({
+      manifest: { categories },
+      store: true,
+      installed: null,
+    });
+  });
+
+  it("exposes legacy navigation sections without categories or installation", async () => {
+    const tenant = "store-legacy-categories";
+    const uploaded = await uploadZip(
+      tenant,
+      pluginZip({
+        store: {
+          format: "savia.store",
+          formatVersion: 1,
+          navigation: {
+            sections: [{ id: "sales", label: "Sales", screens: ["orders"] }],
+          },
+        },
+      }),
+    );
+    expect(uploaded.status, await uploaded.text()).toBe(200);
+    const listed = await api(tenant, "/plugin-store");
+    expect(listed.status).toBe(200);
+    expect(listed.json.data[0].manifest).not.toHaveProperty("categories");
+    expect(listed.json.data[0].installed).toBeNull();
+    expect(listed.json.data[0].declarations.navigationSections).toEqual([
+      { id: "sales", label: "Sales" },
+    ]);
+
+    const withoutNavigation = await uploadZip(
+      tenant,
+      pluginZip({ manifest: { id: "custom.no-navigation" } }),
+    );
+    expect(withoutNavigation.status, await withoutNavigation.text()).toBe(200);
+    const updated = await api(tenant, "/plugin-store");
+    const entry = updated.json.data.find(
+      (row: any) => row.manifest.id === "custom.no-navigation",
+    );
+    expect(entry.declarations).not.toHaveProperty("navigationSections");
+  });
+
+  it.each([
+    "Operations",
+    [],
+    [""],
+    [{ id: "finance", label: 42 }],
+    [{ id: "finance", label: "Finance", labels: { fr: "Finance" } }],
+    ["Operations", "operations"],
+  ])("rejects malformed categories %j", async (categories) => {
+    const tenant = "store-invalid-categories";
+    const uploaded = await uploadZip(
+      tenant,
+      pluginZip({ manifest: { categories } }),
+    );
+    expect(uploaded.status).toBe(422);
+    expect((await api(tenant, "/plugin-store")).json.data).toEqual([]);
+  });
+});
+
 describe("plugin store por tenant", () => {
   it("genera un bootstrap parseable como módulo (sin ejecutar UI).", async () => {
     const url = `data:text/javascript,${encodeURIComponent(shellBootstrapJs())}`;

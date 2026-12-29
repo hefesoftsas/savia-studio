@@ -1,15 +1,7 @@
 /**
- * Ejemplo mínimo de plugin del store (sin build: este archivo YA es
- * dist/plugin.js, cópialo a dist/ y comprímelo con el manifiesto).
- *
- * Contrato:
- * - Debe exportar `render(element, savia)`.
- * - `savia.collections.list()` → colecciones visibles del tenant y usuario.
- * - `savia.collections.collection(name)` → { list, get, create, update,
- *   remove, describe } con los mismos permisos que el usuario actual.
- * - Prohibido: fetch/XMLHttpRequest/WebSocket directos, eval, require,
- *   imports externos, localStorage, acceso a D1/tokens/otros tenants.
- *   El host rechaza el ZIP si detecta estos patrones.
+ * Copy this self-contained entry to dist/plugin.js and zip it with
+ * savia-extension.json. Use the host's collection API for all data access.
+ * It applies the current user's workspace permissions.
  */
 
 export async function render(el, savia) {

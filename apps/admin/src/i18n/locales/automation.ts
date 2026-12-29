@@ -3613,10 +3613,10 @@ export const automationMessages = {
   productos: ["productos", "products", "produtos"],
   finalizado: ["finalizado", "finished", "finalizado"],
   "Buscar plugins": ["Buscar plugins", "Search plugins", "Pesquisar plugins"],
-  "Buscar por nombre, descripción o ID…": [
-    "Buscar por nombre, descripción o ID…",
-    "Search by name, description, or ID…",
-    "Pesquisar por nome, descrição ou ID…",
+  "Buscar por nombre, categoría, descripción o ID…": [
+    "Buscar por nombre, categoría, descripción o ID…",
+    "Search by name, category, description, or ID…",
+    "Pesquisar por nome, categoria, descrição ou ID…",
   ],
   "Limpiar búsqueda": ["Limpiar búsqueda", "Clear search", "Limpar pesquisa"],
   "Filtrar por estado": [

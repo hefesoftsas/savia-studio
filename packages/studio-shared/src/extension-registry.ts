@@ -5,6 +5,7 @@ import {
   validateExtensionRuntime,
   type ExtensionRuntimeContribution,
 } from "./extension-runtime";
+import { pluginCategoriesSchema } from "./plugin-categories";
 
 const semanticVersionSchema = z
   .string()
@@ -19,6 +20,7 @@ export const extensionManifestSchema = z
     version: semanticVersionSchema,
     label: z.string().trim().min(1).max(100),
     description: z.string().max(1000),
+    categories: pluginCategoriesSchema.optional(),
     labels: z
       .object({
         es: z.string().trim().min(1).max(100).optional(),

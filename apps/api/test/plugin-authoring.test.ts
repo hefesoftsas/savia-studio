@@ -174,6 +174,9 @@ describe("plugin authoring service", () => {
     expect(generate.mock.calls[0]?.[0].system).toContain(
       "There is no toast method",
     );
+    expect(generate.mock.calls[0]?.[0].system).toContain(
+      "Preserve existing categories and their localized labels",
+    );
     expect(generate.mock.calls[0]?.[0].abortSignal).toBeInstanceOf(AbortSignal);
     expect(configuration.assertTenantAdministrator).toHaveBeenCalledWith(
       "author-1",
