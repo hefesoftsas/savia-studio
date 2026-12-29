@@ -108,8 +108,22 @@ export async function invokeOperation(
           409,
         );
       if (error.status === 403) return failure("Access denied.", 403);
-      if (error.status === 422 || error.status === 400)
+      if (error.status === 422 || error.status === 400) {
+        // Only name a declared field. Never forward exception text, provider
+        // diagnostics or an applicant's value to the client.
+        if (
+          "inputField" in error &&
+          typeof error.inputField === "string" &&
+          /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(error.inputField) &&
+          Object.hasOwn(tool.inputSchema.properties, error.inputField)
+        )
+          return failure(
+            "Invalid input for " +
+              error.inputField +
+              ". Ask the user to correct this field.",
+          );
         return failure("Invalid input or incomplete record.");
+      }
     }
     return failure("Could not complete the Savia operation.", 502);
   }

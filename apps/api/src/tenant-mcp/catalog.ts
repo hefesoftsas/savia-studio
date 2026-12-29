@@ -19,6 +19,8 @@ import {
 import { catalogSources } from "./selection";
 import { tenantPluginTools, type TenantMcpFeatures } from "./plugin-tools";
 import {
+  bindSolutionAction,
+  bindSolutionTargets,
   canDiscoverOperation,
   executeSolutionOperation,
   solutionMcp,
@@ -732,11 +734,19 @@ export async function operationCatalog(
       const solution = await solutionMcp(plugin, version);
       if (!solution) continue;
       const grouped = new Map<string, string[]>();
+      const availableOperations = new Set<string>();
       const aiEnabled =
         solution.operations.some((op) => op.clientDraft) &&
         (await aiChannelEnabled(db, scope, plugin));
       for (const op of solution.operations) {
+        const executeAction = bindSolutionAction(
+          context,
+          plugin,
+          op,
+          features.releaseAction,
+        );
         if (
+          (op.externalAction && !executeAction) ||
           !canDiscoverOperation(context, op) ||
           (op.clientDraft && (!op.write || !aiEnabled))
         )
@@ -751,6 +761,13 @@ export async function operationCatalog(
           op.id,
           op.write ? "write" : "read",
         ].join(":");
+        if (
+          (!allowed || allowed.has(id)) &&
+          (!op.write ||
+            actor.credential?.kind !== "oauth" ||
+            actor.credential.scopes.includes(SAVIA_WRITE_SCOPE))
+        )
+          availableOperations.add(op.id);
         tools.push({
           id,
           plugin,
@@ -774,7 +791,22 @@ export async function operationCatalog(
                 : context;
             if (op.clientDraft && input.consent !== true)
               throw Object.assign(new Error("Access denied"), { status: 403 });
-            return executeSolutionOperation(current, op, input);
+            return executeSolutionOperation(
+              {
+                ...current,
+                availableOperations,
+                availableTargets: bindSolutionTargets(
+                  current,
+                  solution,
+                  availableOperations,
+                  features.releaseAction,
+                ),
+                executeAction,
+                waitUntil: executeAction ? features.waitUntil : undefined,
+              },
+              op,
+              input,
+            );
           },
         });
         operations.push(id);

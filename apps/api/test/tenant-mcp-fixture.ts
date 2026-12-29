@@ -72,7 +72,11 @@ function fixture(
   write = false,
   additionalTenant?: number,
   companion?: CompanionOptions,
-  options: { platform?: boolean; interactive?: boolean } = {},
+  options: {
+    platform?: boolean;
+    interactive?: boolean;
+    saviaRequest?: Parameters<typeof createApp>[14];
+  } = {},
 ) {
   const actor = {
     principal: { id, isActive: true },
@@ -118,6 +122,7 @@ function fixture(
     undefined,
     { chat, confirmAction: vi.fn(), cancelAction: vi.fn() },
   ];
+  if (options.saviaRequest) args[14] = options.saviaRequest;
   if (companion) args[25] = companion;
   const app = createApp(...args);
   const admin = (method = "GET", body?: unknown, suffix = "") =>

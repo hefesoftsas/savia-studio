@@ -89,13 +89,11 @@ stay the same. Only managers who can edit that server can change these names.
 | Seguros | Cotizar mi vehículo | `cotizar_mi_vehiculo` | Open one published quote form |
 | Seguros | Comparar mis seguros | `comparar_mis_seguros` | Compare an explicitly shared report |
 
-To use Seguros privately, choose **Savia account (OAuth)** and the installed
-insurance plugin's **Listar cotizaciones de seguros** action. This reads
-existing records within the caller's permissions. It does not need a public
-form, call an insurer or calculate a new premium. Opening an application form
-and comparing an explicitly shared result require the corresponding separate
-published resources. The catalog also distinguishes LaborApp case summaries
-from complete records and guided proposals from raw project records.
+For history alone, choose **Savia account (OAuth)** and the installed
+insurance plugin's **Listar cotizaciones de seguros** action. Opening a
+public application form and comparing an explicitly shared report require
+the corresponding published resources. [Private quotes in chat](#private-auto-quotes-in-chat)
+have separate operations and permissions.
 
 Start with a Latin letter and use up to 64 characters. Supported letters
 include Spanish accents and ñ. Spaces, hyphens, underscores and periods
@@ -120,6 +118,55 @@ catalog. If ChatGPT requests sign-in, choose **Reconnect** beside the
 account under **Connected accounts** and verify the workspace before
 authorizing. You can keep the existing server URL. ChatGPT also receives
 short activity labels. Check the tool result for the outcome of an action.
+
+### Private auto quotes in chat
+
+The hosted release includes a private workflow with **Seguros** 2.7.0 and
+the **Cotizador** solution. Install and enable both in the intended tenant.
+Under **Tenant settings → MCP servers**, edit that tenant's OAuth server.
+Keep history selected if the assistant needs to find an existing quote.
+Choose individual actions under **Seguros · Cotizar un auto**. There is no
+public form, sharing code, AI runner or external model key to configure.
+
+| Display name | Default call name | Access and effect |
+| --- | --- | --- |
+| Preparar una cotización de auto | `preparar_cotizacion_de_auto` | Read products and missing fields. Review a saved draft by ID. |
+| Guardar cotización de auto | `guardar_cotizacion_de_auto` | Write a private draft, including partial or example data. |
+| Solicitar ofertas de seguro | `solicitar_ofertas_de_seguro` | Write a confirmed request and send real applicant data to the approved products. |
+| Comparar ofertas de seguro | `comparar_ofertas_de_seguro` | Read verified offers from a private request without contacting providers. |
+
+After an upgrade, review the **versioned** selections and aliases. Reconnect
+the client if it only has `savia.api.read`. Both write actions require
+`savia.api.write` and matching Studio access. The server allowlist, caller
+permissions and ownership are enforced on every call, including retries.
+A draft-only server may omit **Solicitar ofertas de seguro**.
+
+1. Start with preparation. It checks the tenant's live configuration without
+   disclosing secrets or contacting an insurer. If the provider is unavailable,
+   offer a draft and avoid collecting sensitive details for pricing.
+2. Ask for permission to save. Start with a name or plate. If any values are
+   fictional, pass `example: true`. Examples stay private, can be edited in
+   chat, and cannot be dispatched. Use a new request key for each edit and
+   the same key for an identical retry. Save the returned reference, ID and
+   revision. A saved draft has no premium.
+3. For a real request, collect only missing facts. Preparation with the saved
+   ID returns the review and recipients. Confirm the actual risk and obtain
+   explicit permission to share the applicant's data **after** this review.
+   A review expires in ten minutes. Replacing it or changing the draft,
+   enabled products or settings invalidates the prior confirmation.
+4. Request the approved products once. If a response is uncertain, compare by
+   ID and check Savia history before considering a new request. Never retry
+   with a new reference automatically. No tool purchases or issues a policy.
+5. Compare only returned offers. Several plans from one carrier count as one
+   insurer. Missing coverage is unknown. When the carrier supplies no expiry,
+   Savia stops comparing the observation after 15 minutes. That window is
+   local to Savia and does not establish the carrier's validity period.
+
+The current verified live mapping covers private vehicles without special
+risk conditions, with the supported SBS products and applicant codes CC and
+F. Other profiles require review in Savia. Never substitute identity or risk
+data to fit a mapping. The assistant must not fabricate premiums, savings,
+coverage or additional insurers.
 
 ### Connect a personal workspace plugin
 
