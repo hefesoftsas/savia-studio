@@ -22,6 +22,15 @@ Delivery pumps and in-flight ticket summaries belong to the triggering invocatio
 See the [Cloudflare binding lifecycle](https://developers.cloudflare.com/workers/runtime-apis/bindings/)
 and [Workers best practices](https://developers.cloudflare.com/workers/best-practices/).
 
+Each Studio request still creates its own handlers and policy. The public and
+hosted Studio layouts both have overlapping static and parameterized routes.
+Hono already selects its trie for those layouts. Studio starts with that router
+and retains Hono's registration lock. The route parity test replays all current
+registrations into the default matcher and compares middleware order, handlers
+and parameters for both admin and restricted access. View, table, task and CSV
+validators are defined once. Validation input, access checks, menu revisions
+and database reads stay scoped to the request.
+
 The root OpenAPI contract is generated lazily from registered definitions and
 serialized once per registration count. Each request receives a fresh response.
 Scalar resolves the current OAuth client on each visit. Keep tenant-specific
@@ -36,6 +45,9 @@ schema.
   Entry grants, installation versions, plugin code, route parameters and offline
   payloads are resolved separately. Named screens still come from the selected
   tenant's current installation and its declared paths.
+  The collection gateway checks disabled packages for object-specific adapter
+  paths. The catalog applies its own live visibility filter, so the gateway
+  avoids a duplicate solution and Store lookup on unscoped routes.
 - A public page or form resolves the requested token and checks availability on
   every visit. Publishing an edit or revoking a link takes effect without a
   Worker restart. The gateway keeps public navigation separate from session
@@ -77,6 +89,7 @@ headers and release-catalog fallback.
 ```sh
 bun install --frozen-lockfile
 bun run --cwd apps/api test ./test/runtime-router.test.ts ./test/lazy-crypto-key.test.ts ./test/warm-contract.test.ts ./test/warm-public-routes.test.ts
+bun run --cwd packages/studio-server test ./test/studio-router.test.ts
 bun run --cwd apps/admin test ./src/edge-gateway.test.ts ./build/release-ui.test.ts ./build/offline-shell-assets.test.ts ./src/features/studio-engine/test/extension-screens.test.tsx
 bun run --cwd apps/admin test ./src/features/public-forms/public-form-page.test.tsx ./src/features/savia-request/savia-request-workspace.test.tsx
 bun run --cwd apps/flows/app test

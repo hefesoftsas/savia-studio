@@ -400,8 +400,14 @@ export function createCollectionGateway(context: CollectionGatewayContext) {
         /^\/api\/(?:objects|records|views|record-detail|record-links|record-notes|record-activity|collection-options|collection-bindings|files|import|export)\/([^/]+)/.exec(
           path,
         );
-      const disabled = await disabledSolutionObjects(db, tenant);
-      if (match && disabled.has(decodeURIComponent(match[1])))
+      // Only object-specific routes need an adapter check. The catalog
+      // reads its own live solution and plugin visibility in Studio.
+      if (
+        match &&
+        (await disabledSolutionObjects(db, tenant)).has(
+          decodeURIComponent(match[1]),
+        )
+      )
         return Response.json(
           { error: "El paquete está desactivado." },
           { status: 404 },
