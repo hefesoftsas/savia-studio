@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useMessages } from "@/i18n/core";
 import { tenantMcpMessages } from "./messages";
+import { displayGroup, operationTitle, searchText } from "./operation-labels";
 import {
   TenantMcpServersClient,
   type TenantMcpOperation,
@@ -90,13 +91,18 @@ export function TenantMcpServersPanel({
   const presets = useMemo(() => {
     const eligible = new Set(available.map((op) => op.id));
     return (
-      data?.presets.filter(
-        (preset) =>
-          preset.operations.length > 0 &&
-          preset.operations.every((op) => eligible.has(op)),
-      ) ?? []
+      data?.presets
+        .filter(
+          (preset) =>
+            preset.operations.length > 0 &&
+            preset.operations.every((op) => eligible.has(op)),
+        )
+        .map((preset) => ({
+          ...preset,
+          name: displayGroup(preset.name, preset.plugin, t),
+        })) ?? []
     );
-  }, [available, data]);
+  }, [available, data, t]);
   const validHandle = !draft?.handle || mcpHandlePattern.test(draft.handle);
   const canSave = Boolean(
     draft &&
@@ -570,32 +576,91 @@ function OperationPicker({
   const [hiddenMatches, setHiddenMatches] = useState<string[]>([]);
   const [technical, setTechnical] = useState(false);
   const searching = Boolean(search.trim());
-  const groups = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
-    const matching = operations.filter((operation) =>
-      [
-        operation.id,
-        operation.name,
-        operation.description,
-        operation.group,
-        operation.plugin,
-      ].some((value) => value?.toLocaleLowerCase().includes(query)),
-    );
-    const grouped = new Map<string, TenantMcpOperation[]>();
-    for (const operation of matching) {
-      const group = grouped.get(operation.group) ?? [];
-      group.push(operation);
-      grouped.set(operation.group, group);
+  const selectedIds = useMemo(() => new Set(selected), [selected]);
+  const { aliases, availableIds } = useMemo(() => {
+    const aliases = new Set<string>();
+    const availableIds = new Set<string>();
+    for (const operation of operations) {
+      availableIds.add(operation.id);
+      if (operation.coreOperationId) aliases.add(operation.coreOperationId);
     }
-    return grouped;
-  }, [operations, search]);
-  const unavailable = selected.filter(
-    (value) => !operations.some((op) => op.id === value),
-  );
+    return { aliases, availableIds };
+  }, [operations]);
+  const groups = useMemo(() => {
+    const query = searchText(search);
+    const grouped = new Map<
+      string,
+      {
+        key: string;
+        label: string;
+        plugin?: string;
+        items: TenantMcpOperation[];
+      }
+    >();
+    for (const operation of operations) {
+      // Prefer the installed plugin's versioned grant. Keep existing Core
+      // grants visible and let administrators inspect both in technical mode.
+      if (
+        !technical &&
+        aliases.has(operation.id) &&
+        !selectedIds.has(operation.id)
+      )
+        continue;
+      const { plugin, group } = operation;
+      const key = plugin ? "plugin:" + plugin : "core:" + group;
+      const entry = grouped.get(key) ?? {
+        key,
+        label: displayGroup(group, plugin, t),
+        plugin,
+        items: [],
+      };
+      if (operation.id.startsWith("plugin-record:")) entry.label = group;
+      entry.items.push(operation);
+      grouped.set(key, entry);
+    }
+    const rank = (plugin?: string) =>
+      plugin === "custom.personal-my-day"
+        ? 0
+        : plugin === "custom.personal-companion-recordings"
+          ? 1
+          : plugin?.startsWith("custom.personal-")
+            ? 2
+            : plugin
+              ? 3
+              : 4;
+    const result = [...grouped.values()].sort(
+      (a, b) => rank(a.plugin) - rank(b.plugin),
+    );
+    if (!query) return result;
+    return result.flatMap((entry) => {
+      const items = entry.items.filter((operation) =>
+        [
+          entry.label,
+          operation.id,
+          operation.name,
+          operation.description,
+          operation.group,
+          operation.plugin,
+          operationTitle(operation, t),
+        ].some((value) => value && searchText(value).includes(query)),
+      );
+      return items.length ? [{ ...entry, items }] : [];
+    });
+  }, [operations, search, t, aliases, technical, selectedIds]);
+  const unavailable = selected.filter((value) => !availableIds.has(value));
+  const duplicateLabels = useMemo(() => {
+    const labels = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const { label } of groups) {
+      if (labels.has(label)) duplicates.add(label);
+      labels.add(label);
+    }
+    return duplicates;
+  }, [groups]);
   const toggle = (value: string, checked: boolean) =>
     onChange(
       checked
-        ? selected.includes(value)
+        ? selectedIds.has(value)
           ? selected
           : [...selected, value]
         : selected.filter((item) => item !== value),
@@ -638,25 +703,36 @@ function OperationPicker({
           </button>
         </div>
       </div>
-      {groups.size === 0 && (
+      {groups.length === 0 && (
         <p className="text-sm text-muted-foreground">
           {anonymous && !operations.length
             ? t("No public tools")
             : t("No tools match your search.")}
         </p>
       )}
-      {groups.size > 0 && (
+      {groups.length > 0 && (
         <div className="min-w-0 divide-y overflow-hidden rounded-lg border bg-background">
-          {[...groups].map(([group, items], index) => {
+          {groups.map(({ key: group, label, plugin, items }, index) => {
+            const section =
+              index === 0 ||
+              Boolean(plugin) !== Boolean(groups[index - 1].plugin);
+            const reads = items.filter(
+              (item) => !item.write && !selectedIds.has(item.id),
+            );
             const open = searching
               ? !hiddenMatches.includes(group)
               : expanded === group;
             const count = items.filter((item) =>
-              selected.includes(item.id),
+              selectedIds.has(item.id),
             ).length;
             const panelId = `${id}-group-${index}`;
             return (
               <section key={group}>
+                {section && (
+                  <h4 className="border-b bg-muted/40 px-4 py-2 text-xs font-semibold text-muted-foreground">
+                    {plugin ? t("Plugins") : t("Savia Core")}
+                  </h4>
+                )}
                 <button
                   type="button"
                   className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
@@ -676,7 +752,14 @@ function OperationPicker({
                     aria-hidden
                     className={`size-4 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
                   />
-                  <span className="flex-1 break-words">{group}</span>
+                  <span className="min-w-0 flex-1 break-words">
+                    {label}
+                    {plugin && (technical || duplicateLabels.has(label)) && (
+                      <span className="block break-all font-mono text-xs font-normal text-muted-foreground">
+                        {plugin}
+                      </span>
+                    )}
+                  </span>
                   <Badge
                     variant={count ? "secondary" : "outline"}
                     className="tabular-nums"
@@ -690,13 +773,37 @@ function OperationPicker({
                 <div id={panelId} hidden={!open}>
                   {open && (
                     <div className="divide-y border-t">
+                      {plugin &&
+                        (plugin === "custom.personal-companion-recordings" ||
+                          (!searching && reads.length > 1)) && (
+                          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs sm:pl-11">
+                            {plugin ===
+                              "custom.personal-companion-recordings" && (
+                              <p className="min-w-48 flex-1 text-muted-foreground">
+                                {t("Recordings privacy")}
+                              </p>
+                            )}
+                            {!searching && reads.length > 1 && (
+                              <button
+                                type="button"
+                                disabled={disabled}
+                                className="cursor-pointer font-medium text-primary hover:underline"
+                                onClick={() =>
+                                  onChange([
+                                    ...selected,
+                                    ...reads.map((op) => op.id),
+                                  ])
+                                }
+                              >
+                                {t("Select read tools")}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       {items.map((operation) => {
                         const description =
                           operation.description || operation.name;
-                        const title = description.replace(
-                          /\s+\((GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/[^)]*\)$/,
-                          "",
-                        );
+                        const title = operationTitle(operation, t);
                         return (
                           <label
                             key={operation.id}
@@ -705,7 +812,7 @@ function OperationPicker({
                             <input
                               type="checkbox"
                               className="mt-0.5 size-4 shrink-0 accent-primary"
-                              checked={selected.includes(operation.id)}
+                              checked={selectedIds.has(operation.id)}
                               disabled={disabled}
                               onChange={(event) =>
                                 toggle(operation.id, event.target.checked)
@@ -735,10 +842,12 @@ function OperationPicker({
                                 <span className="grid gap-1 break-all font-mono text-xs text-muted-foreground">
                                   {title !== description && (
                                     <span>
-                                      {description
-                                        .slice(title.length)
-                                        .trim()
-                                        .slice(1, -1)}
+                                      {description.startsWith(title + " (")
+                                        ? description
+                                            .slice(title.length)
+                                            .trim()
+                                            .slice(1, -1)
+                                        : description}
                                     </span>
                                   )}
                                   {operation.description && (

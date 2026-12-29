@@ -16,9 +16,13 @@ A connection to the general `/mcp` endpoint has its own tool set and audience.
    service in a commercial tenant. Changing the mode clears the selection.
    A public link can be used by anyone. Never use the URL as a password.
 3. Start with a [plugin preset](plugin-store.md#tenant-mcp-server-presets) or
-   an empty selection. Add individual tools from Core and installed plugins.
-   Search by collection, operation or plugin. Check the write badges and
-   **Show technical details** before enabling. Each public tool must be
+   an empty selection. The editor groups enabled **Plugins** above **Savia Core**.
+   Search by collection, operation or translated plugin name. For example,
+   in Spanish, `mi dia` finds **Mi día** and `transcripciones` finds the
+   session reader under **Grabaciones**. Check the write badges and
+   **Show technical details** before enabling. The editor shows versioned
+   plugin tools first. Technical details also reveal equivalent Core tools.
+   Previously selected Core grants remain visible. Each public tool must be
    explicitly selected. Adding a plugin never expands a live server.
 4. Save and copy the complete URL. It ends in `/mcp/<alias>/<uuid>` or
    `/mcp/<uuid>`. The unique ID, tenant, access mode and address are fixed.
@@ -37,6 +41,31 @@ enabled features. An active AI employee may expose a text-only operation
 using Savia's existing employee settings. That operation cannot delegate
 tools. A tenant tool that relies on the connecting model can instead accept
 draft text through a trusted solution operation.
+
+### Connect a personal workspace plugin
+
+Enable the plugin in **Plugins** and allow the intended roles in workspace
+settings. Use an OAuth server. Select a plugin in **Start from** to create
+a separate URL for it, or edit an existing OAuth server and expand a plugin
+to add individual operations. **Select read tools** adds the remaining reads
+in that plugin and leaves existing selections intact. The generated personal
+presets contain reads only. Review write access separately before saving.
+
+| Plugin | Available to the signed-in person |
+| --- | --- |
+| My Day | Inspect this workspace's widgets and list confirmed Savia appointments in a time range with explicit UTC offsets. A request covers up to 62 days and returns up to 100 appointments with a truncation flag. Saving a layout requires a current revision and a layout confined to this workspace. |
+| Recordings | List one's sessions and imported recordings, read existing transcripts and notes, or rename a session with write access. Recording support and storage must be configured. Audio, storage keys and processing controls stay private. |
+| My pages | Use permitted page and sharing operations in this workspace. |
+| My appointments | Access the enabled workspace booking service with the caller's permissions. |
+| Office suite | Use permitted workspace documents and inspect connected document references. Removing a reference leaves the file in the external drive. |
+
+My Day grants do not include email, external calendars or records behind
+a collection widget. Grant the appropriate collection tools separately.
+Each user connects with their own Savia account. After saving, refresh the
+client's tool list and authorize any new scopes. A version change, removal,
+disabled feature or lost permission can make selected operations unavailable.
+Review the new plugin version in the editor before enabling its replacement
+operations.
 
 Tenant discovery includes the server title, a description, the Savia website
 and an icon on the configured resource origin. A client may maintain separate
@@ -57,8 +86,8 @@ Savia verifies the exact audience, current account, membership or platform
 authority, OAuth scopes, server grants and target operation permissions.
 A read-only token omits mutations. Versioned plugin grants require review
 after an upgrade. Disabled plugins, inactive employees and revoked or
-expired links drop out of discovery. Personal and platform-wide APIs, secret
-management, arbitrary routing and binary transfers are excluded.
+expired links drop out of discovery. Account-wide data, platform administration,
+secret management, arbitrary routing and binary transfers are excluded.
 
 ### Public tools and quote comparisons
 

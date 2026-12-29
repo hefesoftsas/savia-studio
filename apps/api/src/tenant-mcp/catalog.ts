@@ -17,6 +17,7 @@ import {
   type AgentFocus,
 } from "./agent-screens";
 import { catalogSources } from "./selection";
+import { tenantPluginTools, type TenantMcpFeatures } from "./plugin-tools";
 import {
   canDiscoverOperation,
   executeSolutionOperation,
@@ -29,7 +30,10 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { AppActor } from "../auth/types";
 import { loadAccessPolicy } from "../auth/access-repository";
 import { dynamicOpenApi } from "../studio/dynamic-openapi";
-import { loadPluginMcpCatalog } from "../studio/plugin-mcp-catalog";
+import {
+  loadPluginMcpCatalog,
+  type PluginMcpProfile,
+} from "../studio/plugin-mcp-catalog";
 import { requiredOAuthScope, SAVIA_WRITE_SCOPE } from "../auth/oauth-resource";
 
 type Operation = {
@@ -54,6 +58,7 @@ export type Tool = {
   description: string;
   group: string;
   plugin?: string;
+  coreOperationId?: string;
   pluginRecord?: true;
   collection?: string;
   write: boolean;
@@ -219,9 +224,13 @@ export async function operationCatalog(
   origin: string,
   allowed?: ReadonlySet<string>,
   agent?: AgentFocus,
+  features: TenantMcpFeatures = {},
 ) {
   const sources = agent ? agentCatalogSources(agent) : catalogSources(allowed);
-  const screenObjects = needsPluginRecords(agent)
+  const profiles = agent ? undefined : new Map<string, PluginMcpProfile>();
+  const screenObjects = (
+    agent ? needsPluginRecords(agent) : sources.pluginRecords
+  )
     ? new Map<string, Set<string>>()
     : undefined;
   const scope = `tenant:${tenantId}` as const;
@@ -235,7 +244,14 @@ export async function operationCatalog(
     canEditWidgets,
   ] = await Promise.all([
     sources.studio ? dynamicOpenApi(db, tenantId) : undefined,
-    loadPluginMcpCatalog(db, scope, policy, sources.plugins, screenObjects),
+    loadPluginMcpCatalog(
+      db,
+      scope,
+      policy,
+      sources.plugins,
+      screenObjects,
+      profiles,
+    ),
     sources.employees
       ? db
           .prepare(
@@ -253,10 +269,11 @@ export async function operationCatalog(
           .bind(scope, tenantId)
           .first()
       : null,
-    agent &&
     sources.core &&
-    (!agent.screen || agent.screen === "my-day") &&
-    (!agent.name || agent.name === "savia_save_my_day_widgets")
+    (agent
+      ? (!agent.screen || agent.screen === "my-day") &&
+        (!agent.name || agent.name === "savia_save_my_day_widgets")
+      : !sources.plugins || sources.plugins.has("custom.personal-my-day"))
       ? canEditMyDayWidgets(db, actor.principal.id, tenantId)
       : false,
   ]);
@@ -354,6 +371,10 @@ export async function operationCatalog(
         );
         if (!tool) continue;
         if (boundCollection) tool.collection = boundCollection;
+        if (!agent && boundCollection && !collection) {
+          tool.group = "Record bundles";
+          tool.description = boundCollection + " · " + tool.description;
+        }
         if (agent && (collection || route.startsWith("/record-links/"))) {
           const path = tool.inputSchema.properties.path as Schema | undefined;
           if (path?.properties.id) path.properties.id = recordId;
@@ -444,7 +465,7 @@ export async function operationCatalog(
         ),
       );
     }
-  if (screenObjects?.size)
+  if (agent && screenObjects?.size)
     tools.push(...pluginRecords(tools, installed, screenObjects));
   if (availability) {
     if (agent)
@@ -796,6 +817,24 @@ export async function operationCatalog(
       preset.operations.push(id);
     }
     presets.push(preset);
+  }
+  if (profiles?.size) {
+    const generated = tenantPluginTools(tools, {
+      db,
+      tenantId,
+      principalId: actor.principal.id,
+      manager,
+      features,
+      availability,
+      office: Boolean(office),
+      canEditWidgets,
+      installed,
+      profiles,
+      screenObjects,
+      includeInfo: sources.pluginInfo,
+    });
+    tools.push(...generated.tools);
+    presets.push(...generated.presets);
   }
   if (agent !== undefined || !sources.anonymous) return { tools, presets };
   const anonymous = await publicCatalog(

@@ -1,6 +1,31 @@
 import type { MessageCatalog } from "@/i18n/core";
+import {
+  coreGroups,
+  personalOperations,
+  personalPlugins,
+} from "./operation-labels";
 
 export const tenantMcpMessages = {
+  ...personalPlugins,
+  ...personalOperations,
+  ...coreGroups,
+  Plugins: ["Plugins", "Plugins", "Plugins"],
+  "Savia Core": ["Savia Core", "Savia Core", "Savia Core"],
+  "Inspect plugin": [
+    "Consultar la versión instalada y las pantallas visibles",
+    "View the installed version and visible screens",
+    "Consultar a versão instalada e as telas visíveis",
+  ],
+  "Recordings privacy": [
+    "Cada persona puede consultar sus propias sesiones, notas y transcripciones de este espacio. El audio queda privado.",
+    "Each person can access their own sessions, notes and transcripts in this workspace. Audio stays private.",
+    "Cada pessoa pode consultar suas próprias sessões, notas e transcrições neste espaço. O áudio permanece privado.",
+  ],
+  "Select read tools": [
+    "Seleccionar lecturas",
+    "Select read tools",
+    "Selecionar leituras",
+  ],
   "MCP servers": ["Servidores MCP", "MCP servers", "Servidores MCP"],
   "Manage remote MCP servers and the tools they expose.": [
     "Administra los servidores MCP remotos y las herramientas que exponen.",

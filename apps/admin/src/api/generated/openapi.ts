@@ -414,6 +414,7 @@ export interface paths {
                   write: boolean;
                   public: boolean;
                   plugin?: string;
+                  coreOperationId?: string;
                 }[];
                 presets: {
                   name: string;

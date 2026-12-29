@@ -196,6 +196,9 @@ export function createApp(
 ): OpenAPIHono {
   const resolvedAuthService = serviceBinding ?? authService;
   const canonicalHost = canonicalHostForApi(oauthUrls.authorizationUrl);
+  const companionAvailable = Boolean(
+    companion?.enabled && companion.configuration && companion.storage,
+  );
   const app = createApiShell(
     db,
     authenticator,
@@ -204,7 +207,7 @@ export function createApp(
     oauthUrls,
     undefined,
     undefined,
-    undefined,
+    { tenantMcp: { companion: companionAvailable } },
     identityBridgeKey,
     publicForms,
   );
@@ -328,9 +331,7 @@ export function createApp(
   registerAgentToolRoutes(app, db, new URL(oauthUrls.authorizationUrl).origin, {
     assistantConfiguration: Boolean(assistantConfiguration),
     externalCollections: Boolean(externalCollections),
-    companion: Boolean(
-      companion?.enabled && companion.configuration && companion.storage,
-    ),
+    companion: companionAvailable,
     flows: Boolean(
       saviaFlows?.service &&
       new TextEncoder().encode(saviaFlows.bridgeSecret?.trim() ?? "")

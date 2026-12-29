@@ -19,6 +19,7 @@ export type TenantMcpOperation = {
   write: boolean;
   public: boolean;
   plugin?: string;
+  coreOperationId?: string;
 };
 
 export type TenantMcpPreset = {

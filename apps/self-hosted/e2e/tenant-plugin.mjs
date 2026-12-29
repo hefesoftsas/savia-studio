@@ -3,7 +3,7 @@ import {
   verifyDelegatedWrite,
   verifyWebMcp,
 } from "./agent-tools.mjs";
-import { verifyNativeMcp } from "./native-mcp-client.mjs";
+import { verifyNativeMcp, withNativeMcpClient } from "./native-mcp-client.mjs";
 import { openMemberSession } from "./chrome-devtools.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -259,6 +259,18 @@ export async function verifyTenantPlugin({
     expect(
       (await member.request.get("/v1/tenants/0/mcp-servers")).status(),
     ).toBe(403);
+    for (const id of [
+      "custom.personal-my-day",
+      "custom.personal-companion-recordings",
+    ]) {
+      const enabled = await member.request.patch(api + "/extensions/" + id, {
+        headers,
+        data: { enabled: true },
+      });
+      expect(enabled.status(), "Enable " + id + " for this workspace").toBe(
+        200,
+      );
+    }
     const ownCatalog = await member.request.get(path);
     expect(ownCatalog.status()).toBe(200);
     const servers = (await ownCatalog.json()).data.servers;
@@ -298,9 +310,80 @@ export async function verifyTenantPlugin({
       rpcBody,
       visitor,
     });
+    const personal = await publishPersonalServer(member, section, origin);
     if (process.env.SAVIA_E2E_WEBMCP === "1")
       await verifyWebMcp({ member, tenant, task, recordId, api });
     await session.verify?.({ tenant, task, recordId });
+    const personalToken = await authorize(
+      clientId,
+      personal.href,
+      "openid savia.api.read offline_access",
+    );
+    const personalRpc = (method, args) =>
+      rpc(request, personalToken, method, args, personal.pathname).then(
+        rpcBody,
+      );
+    const personalTools = await personalRpc("tools/list", {});
+    expect(personalTools.tools.map((tool) => tool.name).sort()).toEqual([
+      "savia_list_companion_sessions",
+      "savia_list_my_day_bookings",
+      "savia_read_my_day_widgets",
+    ]);
+    for (const [name, args] of [
+      ["savia_read_my_day_widgets", {}],
+      [
+        "savia_list_my_day_bookings",
+        {
+          from: "2026-01-01T00:00:00Z",
+          to: "2026-01-02T00:00:00Z",
+        },
+      ],
+      ["savia_list_companion_sessions", {}],
+    ]) {
+      const call = await personalRpc("tools/call", { name, arguments: args });
+      expect(call.isError, name).not.toBe(true);
+      const result = JSON.parse(call.content[0].text);
+      if (name === "savia_read_my_day_widgets")
+        expect(result.data.version).toBe(1);
+      else if (name === "savia_list_my_day_bookings")
+        expect(result.data).toEqual([]);
+      else expect(result.sessions).toEqual([]);
+    }
+    expect(
+      (
+        await personalRpc("tools/call", {
+          name: "savia_rename_companion_session",
+        })
+      ).isError,
+    ).toBe(true);
+    expect(
+      (await rpc(request, token, "tools/list", {}, personal.pathname)).status(),
+    ).toBe(401);
+    console.log(
+      "Verified My Day and Recordings with a separate OAuth grant and a tenant-created URL.",
+    );
+    await withNativeMcpClient(
+      { member, origin, endpoint: personal.pathname, publicPath },
+      async ({ privateTools, authenticated }) => {
+        expect(privateTools.sort()).toEqual(
+          personalTools.tools.map((tool) => tool.name).sort(),
+        );
+        for (const name of [
+          "savia_read_my_day_widgets",
+          "savia_list_companion_sessions",
+        ]) {
+          const result = await authenticated(name, {});
+          expect(result.isError, name).not.toBe(true);
+          const data = JSON.parse(result.content[0].text);
+          if (name === "savia_read_my_day_widgets")
+            expect(data.data.version).toBe(1);
+          else expect(data.sessions).toEqual([]);
+        }
+        console.log(
+          "Native client read My Day and Recordings using its own OAuth session.",
+        );
+      },
+    );
     await verifyDelegatedWrite({
       member,
       request,
@@ -339,6 +422,48 @@ export async function verifyTenantPlugin({
   } finally {
     await session.close();
   }
+}
+
+async function publishPersonalServer(member, section, origin) {
+  await section
+    .getByRole("button", {
+      name: /^(Nuevo servidor|New server|Novo servidor)$/,
+    })
+    .click();
+  const editor = section.getByRole("region", {
+    name: /^(Crear servidor|Create server|Criar servidor)$/,
+  });
+  await expect(editor.getByLabel(/^(Acceso|Access|Acesso)$/)).toHaveValue(
+    "oauth",
+  );
+  const preset = editor.getByLabel(/^(Empezar desde|Start from|Começar de)$/);
+  const day = preset.getByRole("option", { name: /^(Mi día|My Day|Meu dia)$/ });
+  await preset.selectOption({ label: await day.innerText() });
+  await editor
+    .getByRole("button", { name: /^(Grabaciones|Recordings|Gravações)/ })
+    .click();
+  await editor
+    .getByRole("checkbox", {
+      name: /Listar mis sesiones|List my recording sessions|Listar minhas sessões/,
+    })
+    .check();
+  await editor.getByLabel(/^(Alias de URL|URL alias)/).fill("personal-tools");
+  await editor
+    .getByLabel(/^(Nombre del servidor|Server name|Nome do servidor)$/)
+    .fill("Personal tools");
+  await editor
+    .getByRole("button", {
+      name: /^(Crear servidor|Create server|Criar servidor)$/,
+    })
+    .click();
+  const item = section.getByRole("listitem").filter({
+    has: member.getByRole("heading", { name: "Personal tools", exact: true }),
+  });
+  await expect(item).toBeVisible();
+  const address = new URL(await item.locator("input[readonly]").inputValue());
+  expect(address.origin).toBe(origin);
+  expect(address.pathname).toMatch(/^\/mcp\/personal-tools\/[0-9a-f-]{36}$/);
+  return address;
 }
 
 // Exercise the same publication path a tenant manager uses. The old endpoint

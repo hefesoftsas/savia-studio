@@ -1,5 +1,6 @@
 import { scopeMcpActor } from "./tenant-mcp/scope";
 import { registerTenantMcpRoutes } from "./tenant-mcp/routes";
+import type { TenantMcpFeatures } from "./tenant-mcp/plugin-tools";
 import { registerPersonalApiKeyRoutes } from "./auth/personal-api-key-routes";
 import { PersonalApiKeys } from "./auth/personal-api-keys";
 import {
@@ -405,7 +406,7 @@ export function createApiShell(
   oauthUrls: PublicAuthUrls = localPublicAuthUrls,
   document = openApiDocument,
   configureMiddleware?: (app: OpenAPIHono) => void,
-  tenantHost?: { canonicalHost?: string },
+  options?: { canonicalHost?: string; tenantMcp?: TenantMcpFeatures },
   identityBridgeKey?: string,
   registrationCaptcha?: CaptchaOptions,
 ): OpenAPIHono {
@@ -571,8 +572,7 @@ export function createApiShell(
     );
   });
   const canonicalHost =
-    tenantHost?.canonicalHost ??
-    canonicalHostForApi(oauthUrls?.authorizationUrl);
+    options?.canonicalHost ?? canonicalHostForApi(oauthUrls?.authorizationUrl);
   const baseAuthenticator =
     authenticator ??
     betterAuthAuthenticator(
@@ -802,6 +802,7 @@ export function createApiShell(
     resolvedAuthService,
     new URL(oauthUrls.authorizationUrl).origin,
     oauthResource?.configuration.resource,
+    options?.tenantMcp,
   );
   registerPersonalApiKeyRoutes(
     app,

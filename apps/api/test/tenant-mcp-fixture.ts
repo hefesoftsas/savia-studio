@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, vi } from "vitest";
+import { beforeAll, expect, vi } from "vitest";
 import { createApp } from "../src/app";
+import type { CompanionOptions } from "../src/companion/routes";
 import { remoteMcpResponse } from "../src/mcp-gateway";
 import { VirtualEmployeesRepository } from "../src/assistant/virtual-employees";
 import type { AppActor } from "../src/auth/types";
@@ -66,7 +67,12 @@ const AUTH = {
       : new Response(null, { status: 204 }),
   ),
 };
-function fixture(id = "admin", write = false, additionalTenant?: number) {
+function fixture(
+  id = "admin",
+  write = false,
+  additionalTenant?: number,
+  companion?: CompanionOptions,
+) {
   const actor = {
     principal: { id, isActive: true },
     credential: {
@@ -85,7 +91,7 @@ function fixture(id = "admin", write = false, additionalTenant?: number) {
         : []),
     ],
   } as AppActor;
-  const app = createApp(
+  const args: Parameters<typeof createApp> = [
     env.DB,
     env.DOCUMENTS,
     undefined,
@@ -100,7 +106,9 @@ function fixture(id = "admin", write = false, additionalTenant?: number) {
     undefined,
     undefined,
     { chat, confirmAction: vi.fn(), cancelAction: vi.fn() },
-  );
+  ];
+  if (companion) args[25] = companion;
+  const app = createApp(...args);
   const admin = (method = "GET", body?: unknown, suffix = "") =>
     app.request(base + path + suffix, {
       method,
@@ -186,3 +194,44 @@ const publicMcp = (
   modern = false,
 ) => fixture().publicMcp(url, method, params, modern);
 export { fixture, base, chat, AUTH, publicMcp, testLimiter };
+
+export async function installPersonal(id: string) {
+  await env.DB.batch([
+    env.DB.prepare(
+      "DELETE FROM studio_extension_installations WHERE tenant_id='tenant:9471' AND id=?",
+    ).bind(id),
+    env.DB.prepare(
+      "DELETE FROM plugin_store_artifacts WHERE tenant_id='tenant:9471' AND id=?",
+    ).bind(id),
+    env.DB.prepare(
+      "INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,store_json,entry_js,sha256,size_bytes) SELECT 'tenant:9471',id,version,manifest,store_json,entry_js,sha256,size_bytes FROM personal_screen_defaults WHERE id=?",
+    ).bind(id),
+    env.DB.prepare(
+      "INSERT INTO studio_extension_installations(tenant_id,id,version,manifest,enabled) SELECT 'tenant:9471',id,version,manifest,1 FROM personal_screen_defaults WHERE id=?",
+    ).bind(id),
+  ]);
+}
+
+export type Operation = {
+  id: string;
+  name: string;
+  plugin?: string;
+  write: boolean;
+  public: boolean;
+};
+type Catalog = {
+  operations: Operation[];
+  presets: { plugin: string; operations: string[] }[];
+};
+export async function catalog(
+  client = fixture("admin", true),
+): Promise<Catalog> {
+  const response = await client.admin();
+  expect(response.status, await response.clone().text()).toBe(200);
+  return ((await response.json()) as { data: Catalog }).data;
+}
+export function mcpResult(text: string) {
+  const message = JSON.parse(text.match(/^data: (.+)$/m)?.[1] ?? text);
+  expect(message.error).toBeUndefined();
+  return message.result;
+}

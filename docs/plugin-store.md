@@ -942,6 +942,22 @@ choose **View all plugins** to return to the inventory.
 
 ## Tenant MCP server presets
 
+The [tenant server editor](remote-mcp.md) groups operations by the installed
+plugin ID. Enabling a plugin makes its authorized tools available for explicit
+selection. It never publishes a URL or grants tools to existing clients.
+Personal workspace plugins use host-defined OAuth tools. For other plugins,
+visible screens bound to published collections contribute versioned record
+operations alongside declared tools. The generated preset selects reads.
+Writes require individual selection and a matching caller grant.
+
+When a plugin has no callable operations, managers can inspect its installed
+version and visible named screen paths. A valid package without `store.json`
+returns its version with an empty screen list. This read exposes no configuration or
+credentials. To run custom business logic from a chat, declare supported
+actions and an MCP preset. Hidden screens and unpublished collections do
+not create record tools. Changing the installed version invalidates previous
+version-specific selections.
+
 The [signed-in agent catalog](guides/agent-control.md) also uses these
 declarations on the general MCP endpoint and in Chrome WebMCP. An enabled
 record-read action can appear directly on its authorized collection screen.

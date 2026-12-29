@@ -17,6 +17,7 @@ import {
   storeJsonSchema,
   storeMcpActions,
   type StoreAction,
+  type StoreJson,
   type StoreScreen,
 } from "@savia/studio-shared/plugin-store";
 
@@ -55,6 +56,19 @@ type InstalledPluginRow = {
   store_json: string | null;
 };
 
+export type PluginMcpProfile = {
+  name: string;
+  version: string;
+  personalScreen?: StoreJson["personalScreen"];
+  pages: { id: string; path: string }[];
+};
+
+const personalPluginIds = new Set(
+  storeJsonSchema.shape.personalScreen
+    .unwrap()
+    .options.map((screen) => "custom.personal-" + screen),
+);
+
 function canExpose(action: StoreAction, policy?: AccessPolicy): boolean {
   if (action.kind !== "record-read")
     return pluginMcpEffect(action) !== undefined;
@@ -85,33 +99,60 @@ export function pluginMcpServersForInstallation(
   policy?: AccessPolicy,
   installed?: Map<string, string>,
   screenObjects?: Map<string, Set<string>>,
+  profiles?: Map<string, PluginMcpProfile>,
 ): PluginMcpServer[] {
   // An installed screen can expose its collection through the host's existing
   // record operations. A screen never supplies its own method, URL or grant.
-  function collectScreens(screens: StoreScreen[]) {
-    if (!screenObjects) return;
+  function collectInstallation(
+    label: string,
+    {
+      screens,
+      personalScreen,
+    }: { screens: StoreScreen[]; personalScreen?: StoreJson["personalScreen"] },
+  ) {
+    installed?.set(row.id, row.version);
+    if (!screenObjects && !profiles) return;
     const objects = new Set<string>();
+    const pages: PluginMcpProfile["pages"] = [];
     for (const screen of screens) {
+      if (screen.hidden) continue;
       const name = screen.object;
-      if (
-        name &&
-        !screen.hidden &&
-        (!policy || canReadCollectionPage(policy, name))
-      )
-        objects.add(name);
+      if (name && policy && !canReadCollectionPage(policy, name)) continue;
+      if (name) objects.add(name);
+      if ("id" in screen) pages.push({ id: screen.id, path: screen.path });
     }
-    if (objects.size) screenObjects.set(row.id, objects);
+    if (objects.size) screenObjects?.set(row.id, objects);
+    if (
+      personalPluginIds.has(row.id) &&
+      row.id !== "custom.personal-" + personalScreen
+    )
+      return;
+    profiles?.set(row.id, {
+      name: sanitizeAssistantCopy(label, 100) || row.id,
+      version: row.version,
+      personalScreen:
+        personalScreen && row.id === "custom.personal-" + personalScreen
+          ? personalScreen
+          : undefined,
+      pages,
+    });
   }
   let manifest;
   let config;
   try {
     manifest = pluginStoreManifestSchema.parse(JSON.parse(row.manifest));
-    if (
-      manifest.id !== row.id ||
-      manifest.version !== row.version ||
-      !row.store_json
-    )
+    if (manifest.id !== row.id || manifest.version !== row.version) return [];
+    // Store ZIPs may omit store.json. A valid manifest permits inspection
+    // only, never action dispatch or a trusted solution handler.
+    if (row.store_json === null) {
+      if (!personalPluginIds.has(row.id))
+        profiles?.set(row.id, {
+          name: sanitizeAssistantCopy(manifest.label, 100) || row.id,
+          version: row.version,
+          pages: [],
+        });
       return [];
+    }
     const raw = JSON.parse(row.store_json);
     const parsed = storeJsonSchema.safeParse(raw);
     if (!parsed.success) {
@@ -120,8 +161,7 @@ export function pluginMcpServersForInstallation(
       // operations for a matching installation may be offered.
       const registry = registryStoreJsonSchema.safeParse(raw);
       if (registry.success) {
-        installed?.set(row.id, row.version);
-        collectScreens(registry.data.screens);
+        collectInstallation(manifest.label, registry.data);
       }
       return [];
     }
@@ -132,8 +172,7 @@ export function pluginMcpServersForInstallation(
 
   // Trusted release operations have their own field requirements. They do
   // not depend on permission to use a separate Store summary action.
-  installed?.set(row.id, row.version);
-  collectScreens(config.screens);
+  collectInstallation(manifest.label, config);
   const actions = new Map(config.actions.map((action) => [action.id, action]));
   // Ambiguous action identifiers cannot be safely mapped to an endpoint.
   const duplicates = new Set<string>();
@@ -241,6 +280,7 @@ export async function loadPluginMcpCatalog(
   policy: AccessPolicy | undefined = policyFor(db),
   selected?: ReadonlySet<string>,
   screenObjects?: Map<string, Set<string>>,
+  profiles?: Map<string, PluginMcpProfile>,
 ) {
   const installed = new Map<string, string>();
   if (selected?.size === 0)
@@ -269,7 +309,13 @@ export async function loadPluginMcpCatalog(
     throw error;
   }
   const servers = rows.flatMap((row) =>
-    pluginMcpServersForInstallation(row, policy, installed, screenObjects),
+    pluginMcpServersForInstallation(
+      row,
+      policy,
+      installed,
+      screenObjects,
+      profiles,
+    ),
   );
   return { installed, servers };
 }

@@ -434,3 +434,152 @@ it("lets administrators review the latest server after a concurrent edit or dele
     await screen.findByRole("button", { name: "Delete Team 2" }),
   ).toBeVisible();
 });
+
+it("finds tenant plugins in Spanish, adds only the requested reads and excludes personal data from public servers", async () => {
+  const user = userEvent.setup();
+  const personal = (screen: string, name: string, write = false) => ({
+    id: "personal:custom.personal-" + screen + ":2.1.0:" + name,
+    name: "savia_" + name,
+    group: "Workspace",
+    description: "A personal operation",
+    public: false,
+    plugin: "custom.personal-" + screen,
+    write,
+  });
+  const day = personal("my-day", "read_my_day_widgets");
+  const save = personal("my-day", "save_my_day_widgets", true);
+  const sessions = personal("companion-recordings", "list_companion_sessions");
+  const detail = personal("companion-recordings", "read_companion_session");
+  const rename = personal(
+    "companion-recordings",
+    "rename_companion_session",
+    true,
+  );
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async () =>
+      Response.json({
+        data: {
+          servers: [],
+          operations: [
+            { ...operations[0], group: "Public forms" },
+            sessions,
+            detail,
+            rename,
+            day,
+            save,
+          ],
+          presets: [
+            { name: "My Day", plugin: day.plugin, operations: [day.id] },
+            {
+              name: "Recordings",
+              plugin: sessions.plugin,
+              operations: [sessions.id, detail.id],
+            },
+          ],
+        },
+      }),
+  });
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "es" })}>
+      <TenantMcpServersPanel api={api} tenantId={12} />
+    </StoreContextProvider>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Nuevo servidor" }),
+  );
+  await user.selectOptions(screen.getByLabelText("Empezar desde"), "Mi día");
+  expect(screen.getByLabelText("Nombre del servidor")).toHaveValue("Mi día");
+  const headings = screen.getAllByRole("button", {
+    name: /de \d seleccionadas/,
+  });
+  expect(headings[0]).toHaveTextContent("Mi día");
+  expect(headings[1]).toHaveTextContent("Grabaciones");
+  expect(headings[2]).toHaveTextContent("Formularios públicos");
+  const search = screen.getByLabelText("Buscar herramientas");
+  await user.type(search, "mi dia");
+  expect(
+    screen.getByRole("checkbox", { name: /Consultar los widgets/ }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole("checkbox", { name: /Guardar la configuración/ }),
+  ).not.toBeChecked();
+  await user.clear(search);
+  await user.type(search, "transcripciones");
+  expect(
+    screen.getByRole("checkbox", { name: /Consultar transcripciones/ }),
+  ).not.toBeChecked();
+  expect(
+    screen.queryByRole("button", { name: "Seleccionar lecturas" }),
+  ).toBeNull();
+  await user.clear(search);
+  await user.click(screen.getByRole("button", { name: /Grabaciones.*0 de 3/ }));
+  await user.click(
+    screen.getByRole("button", { name: "Seleccionar lecturas" }),
+  );
+  expect(
+    screen.getByRole("checkbox", { name: /Listar mis sesiones/ }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole("checkbox", { name: /Consultar transcripciones/ }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole("checkbox", { name: /Cambiar el nombre/ }),
+  ).not.toBeChecked();
+  expect(screen.getByText("3 seleccionadas")).toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText("Acceso"), "public");
+  expect(screen.queryByText("Grabaciones")).toBeNull();
+  expect(screen.queryByText("Mi día")).toBeNull();
+  expect(screen.getByText("0 seleccionadas")).toBeInTheDocument();
+});
+
+it("offers the plugin grant first while keeping existing Core selections reviewable", async () => {
+  const user = userEvent.setup();
+  const core = {
+    ...operations[0],
+    group: "Tasks",
+    id: "GET /v1/studio/12/api/records/tasks",
+  };
+  const versioned = {
+    ...core,
+    plugin: "custom.project",
+    group: "Projects",
+    id: "plugin-record:custom.project:1.0.0:" + core.id,
+    coreOperationId: core.id,
+  };
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async () =>
+      Response.json({
+        data: { operations: [core, versioned], servers: [], presets: [] },
+      }),
+  });
+  render(panel(api, 12));
+  await user.click(await screen.findByRole("button", { name: "New server" }));
+  expect(screen.getByRole("button", { name: /^Projects/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Tasks/ })).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: "Show technical details" }),
+  );
+  await user.click(screen.getByRole("button", { name: /^Tasks/ }));
+  await user.click(screen.getByRole("checkbox", { name: /Search records/ }));
+  await user.click(
+    screen.getByRole("button", { name: "Hide technical details" }),
+  );
+  expect(
+    screen.getByRole("button", { name: /Tasks.*1 of 1 selected/ }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: /Projects.*0 of 1 selected/ }),
+  ).toBeVisible();
+});

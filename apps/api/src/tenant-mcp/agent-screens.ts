@@ -55,6 +55,7 @@ export function pluginRecords(
         result.push({
           ...tool,
           plugin,
+          coreOperationId: tool.id,
           id,
           name: toolName("plugin_record_" + action, id),
           group: "Plugin records",

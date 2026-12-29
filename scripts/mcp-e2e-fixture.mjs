@@ -5,6 +5,11 @@ export function isolateCompose(base, project, appPort, storagePort) {
   for (const [name, override] of Object.entries(overrides.services))
     if (isolated.services[name])
       Object.assign(isolated.services[name], override);
+  // Exercise the private recording catalog against disposable local storage.
+  // Listing existing sessions needs no inference service or API key.
+  const savia = isolated.services.savia;
+  if (savia)
+    savia.environment = { ...savia.environment, COMPANION_ENABLED: "true" };
   // A cold container can spend minutes on module loading,
   // migrations and the first sign-in. Keep probing the real /health endpoint
   // during that time so a ready instance can start the test immediately.
