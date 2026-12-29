@@ -5,6 +5,9 @@
 Under **Manage screens → Packages and extensions → Mis plugins**, each commercial
 workspace can independently enable, disable, or remove its personal plugins.
 **View** opens the existing personal screen in the current user session.
+On narrow screens, installed plugins without pending updates or settings show
+the power button (enable or disable) and, when active, the eye button (view)
+beside the plugin name. Tap the name to expand the details.
 
 | Plugin       | Installation ID                        | Preserved routes                     |
 | ------------ | -------------------------------------- | ------------------------------------ |
