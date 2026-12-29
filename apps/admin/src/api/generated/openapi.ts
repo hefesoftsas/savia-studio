@@ -13413,7 +13413,7 @@ export interface paths {
     post?: never;
     /**
      * Delete a Savia user
-     * @description Disables the user in Savia before removing the Better Auth account and local memberships. Retry this request if Auth is unavailable.
+     * @description Disables the user before removing the Auth account, personal connections, preferences and memberships. Retry this request to finish a pending deletion.
      */
     delete: {
       parameters: {
@@ -13447,14 +13447,14 @@ export interface paths {
           };
           content?: never;
         };
-        /** @description Deleting the user would remove the last active tenant member or platform administrator */
+        /** @description Deleting the user would remove the last active tenant member or platform administrator, or shared records still reference this user */
         409: {
           headers: {
             [name: string]: unknown;
           };
           content?: never;
         };
-        /** @description Auth deletion could not be completed */
+        /** @description User deletion is pending and can be retried */
         503: {
           headers: {
             [name: string]: unknown;

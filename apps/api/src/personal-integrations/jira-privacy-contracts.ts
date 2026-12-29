@@ -74,7 +74,10 @@ export type JiraPrivacyRepository = {
     limit: number,
     integrationId?: string,
   ): Promise<JiraPrivacySnapshot[]>;
-  finishCleanup(snapshot: JiraPrivacySnapshot, now: string): Promise<void>;
+  finishCleanup(
+    snapshot: Pick<JiraPrivacySnapshot, "generation" | "nangoConnectionId">,
+    now: string,
+  ): Promise<void>;
   retryCleanup(snapshot: JiraPrivacySnapshot, retryAt: string): Promise<void>;
   listUnverifiedJiraConnections(
     integrationId: string,

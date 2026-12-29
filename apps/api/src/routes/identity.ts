@@ -9,6 +9,11 @@ import {
   requirePlatformAdministrator,
 } from "../auth/middleware";
 import {
+  disconnectUserIntegrations,
+  hasSharedIdentityReferences,
+  type ConnectionRemover,
+} from "../auth/identity-deletion";
+import {
   activePlatformAdministratorCount,
   deletePrincipal,
   ensureBootstrapAdministrator,
@@ -453,7 +458,7 @@ const deleteIdentityRoute = createRoute({
   tags: ["Identity & access"],
   summary: "Delete a Savia user",
   description:
-    "Disables the user in Savia before removing the Better Auth account and local memberships. Retry this request if Auth is unavailable.",
+    "Disables the user before removing the Auth account, personal connections, preferences and memberships. Retry this request to finish a pending deletion.",
   security: [{ oauth2: ["savia.api.write"] }],
   request: { params: membershipParamsSchema },
   responses: {
@@ -462,9 +467,9 @@ const deleteIdentityRoute = createRoute({
     404: { description: "Identity principal was not found" },
     409: {
       description:
-        "Deleting the user would remove the last active tenant member or platform administrator",
+        "Deleting the user would remove the last active tenant member or platform administrator, or shared records still reference this user",
     },
-    503: { description: "Auth deletion could not be completed" },
+    503: { description: "User deletion is pending and can be retried" },
   },
 });
 
@@ -889,6 +894,7 @@ export function registerIdentityRoutes(
   oauthClientAdministrator?: OAuthClientAdministrator,
   realtime?: RealtimeHubClient,
   canonicalHost: string = DEFAULT_CANONICAL_HOST,
+  connectionRemover?: ConnectionRemover,
 ): void {
   app.openapi(currentIdentityRoute, (context) =>
     context.json({ data: actorDocument(actorFromContext(context)) }, 200),
@@ -1841,6 +1847,17 @@ export function registerIdentityRoutes(
       ? await preventRemovingFinalAdministrator(d1, targetActor)
       : undefined;
     if (blocked) return blocked;
+    if (await hasSharedIdentityReferences(d1, principal.id)) {
+      return context.json(
+        {
+          error: {
+            code: "IDENTITY_SHARED_REFERENCES",
+            message: "Shared records still reference this user.",
+          },
+        },
+        409,
+      );
+    }
     try {
       if (!(await beginPrincipalDeletion(d1, principal.id)))
         return context.body(null, 204);
@@ -1850,19 +1867,25 @@ export function registerIdentityRoutes(
       }
       throw error;
     }
+    let stage = "auth";
     try {
       await userAdministrator.deleteUser(principal.subject, context.req.raw);
+      stage = "personal-connections";
+      await disconnectUserIntegrations(d1, principal.id, connectionRemover);
+      stage = "principal";
       await deletePrincipal(d1, principal.id);
     } catch (error) {
       notifyUserActivity(realtime, context, targetActor, "updated");
       console.warn(
         "IDENTITY_DELETION_PENDING",
+        stage,
         error instanceof AuthenticationError ? error.code : "DELETION_FAILED",
       );
       return context.json(
         {
           error: {
             code: "IDENTITY_DELETION_PENDING",
+            stage,
             message: "The user remains disabled. Retry deletion to finish.",
           },
         },

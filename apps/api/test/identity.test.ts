@@ -19,6 +19,7 @@ import {
 } from "../src/auth/identity-repository";
 import { AuthenticationError } from "../src/auth/types";
 import { beginPrincipalDeletion } from "../src/auth/tenant-membership-invariants";
+import { createPersonalIntegrationRepository } from "../src/personal-integrations/repository";
 import {
   createOAuthResourceAuthenticator,
   serviceBoundOAuthAccessTokenVerifier,
@@ -3110,6 +3111,444 @@ describe("Identity and access", () => {
     ).toBe(101);
   });
 
+  it("retries pending deletion after integration cleanup fails without affecting other users", async () => {
+    await seedAgency(101);
+    const createPrincipal = (subject: string) =>
+      upsertPrincipal(env.DB, {
+        issuer: "savia:better-auth",
+        subject,
+        email: `${subject}@example.test`,
+        displayName: subject,
+      });
+    const departing = await createPrincipal("cleanup-departing");
+    const staying = await createPrincipal("cleanup-staying");
+    await grantMembership(env.DB, departing.id, 101, "viewer");
+    await grantMembership(env.DB, staying.id, 101, "viewer");
+    const seedPrivateRows = async (id: string, prefix: string) => {
+      await env.DB.batch([
+        env.DB.prepare(
+          "INSERT INTO user_appearance_preferences VALUES (?, '{}', 'now')",
+        ).bind(id),
+        env.DB.prepare(
+          "INSERT INTO user_navigation_preferences VALUES (?, '{}', 'now')",
+        ).bind(id),
+        env.DB.prepare(
+          "INSERT INTO user_my_day_widgets VALUES (?, '{}', 'now')",
+        ).bind(id),
+        env.DB.prepare(
+          "INSERT INTO user_dashboard_layouts (principal_id,tenant_id,layout,updated_at) VALUES (?,101,'{}','now')",
+        ).bind(id),
+        env.DB.prepare(
+          `INSERT INTO personal_integration_connections
+          (id,principal_id,provider,nango_connection_id,nango_integration_id,status,disconnected_at,created_at,updated_at)
+          VALUES (?,?,'zoom',?, 'zoom-savia','connected',NULL,'now','now')`,
+        ).bind(`${prefix}-active`, id, `${prefix}-nango`),
+        env.DB.prepare(
+          `INSERT INTO personal_integration_connections
+          (id,principal_id,provider,nango_connection_id,nango_integration_id,status,disconnected_at,created_at,updated_at)
+          VALUES (?,?,'gmail',?, 'gmail-savia','disconnected','then','now','now')`,
+        ).bind(`${prefix}-history`, id, `${prefix}-old-nango`),
+        env.DB.prepare(
+          `INSERT INTO personal_integration_audit_events
+          (id,connection_id,principal_id,provider,event_type,outcome,created_at)
+          VALUES (?,?,?,'zoom','connected','success','now')`,
+        ).bind(`${prefix}-audit`, `${prefix}-active`, id),
+        env.DB.prepare(
+          `INSERT INTO zoom_personal_meetings
+          (principal_id,resource_key,connection_id,nango_connection_id,nango_integration_id,state,created_at,updated_at)
+          VALUES (?,'meeting',?,?,'zoom-savia','active','now','now')`,
+        ).bind(id, `${prefix}-active`, `${prefix}-nango`),
+        env.DB.prepare(
+          `INSERT INTO user_provider_credentials
+          (id,owner_principal_id,provider,schema_version,credential_ciphertext,credential_iv,created_at,updated_at,created_by_principal_id,updated_by_principal_id)
+          VALUES (?,?,'test',1,'test','test','now','now',?,?)`,
+        ).bind(`${prefix}-credential`, id, id, id),
+        env.DB.prepare(
+          `INSERT INTO user_provider_credential_audit_events
+          (id,owner_principal_id,provider,actor_principal_id,event_type,outcome,created_at)
+          VALUES (?,?,'test',?,'created','success','now')`,
+        ).bind(`${prefix}-credential-audit`, id, id),
+      ]);
+    };
+    const privateTables = [
+      ["user_appearance_preferences", "principal_id"],
+      ["user_navigation_preferences", "principal_id"],
+      ["user_my_day_widgets", "principal_id"],
+      ["user_dashboard_layouts", "principal_id"],
+      ["personal_integration_audit_events", "principal_id"],
+      ["zoom_personal_meetings", "principal_id"],
+      ["personal_integration_connections", "principal_id"],
+      ["user_provider_credential_audit_events", "owner_principal_id"],
+      ["user_provider_credentials", "owner_principal_id"],
+    ] as const;
+    const counts = async (id: string) =>
+      Promise.all(
+        privateTables.map(([table, column]) =>
+          env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column}=?`)
+            .bind(id)
+            .first<number>("n"),
+        ),
+      );
+    try {
+      await seedPrivateRows(departing.id, "departing");
+      await seedPrivateRows(staying.id, "staying");
+      expect(await beginPrincipalDeletion(env.DB, departing.id)).toBe(true);
+      const originalCounts = await counts(departing.id);
+      const stayingCounts = await counts(staying.id);
+      const deleteConnection = vi
+        .fn<(connectionId: string, integrationId: string) => Promise<void>>()
+        .mockRejectedValueOnce(new Error("Integration unavailable"))
+        .mockResolvedValue(undefined);
+      const deleteUser = vi.fn(async () => {});
+      const app = new OpenAPIHono();
+      app.use(
+        "*",
+        authenticationMiddleware(env.DB, platformAdministratorAuthenticator()),
+      );
+      registerIdentityRoutes(
+        app,
+        env.DB,
+        identityUserAdministrator({ deleteUser }),
+        undefined,
+        undefined,
+        undefined,
+        { deleteConnection },
+      );
+      const url = `/v1/identity/users/${departing.id}`;
+      const failed = await app.request(url, { method: "DELETE" });
+      expect(failed.status, await failed.clone().text()).toBe(503);
+      expect(await failed.json()).toMatchObject({
+        error: {
+          code: "IDENTITY_DELETION_PENDING",
+          stage: "personal-connections",
+        },
+      });
+      expect(
+        await findPrincipalBySubject(
+          env.DB,
+          "savia:better-auth",
+          departing.subject,
+        ),
+      ).toMatchObject({
+        isActive: false,
+        deletionStartedAt: expect.any(String),
+      });
+      expect(await counts(departing.id)).toEqual(originalCounts);
+      expect(await counts(staying.id)).toEqual(stayingCounts);
+      const retried = await app.request(url, { method: "DELETE" });
+      expect(retried.status, await retried.clone().text()).toBe(204);
+      expect(deleteConnection.mock.calls).toEqual([
+        ["departing-nango", "zoom-savia"],
+        ["departing-nango", "zoom-savia"],
+      ]);
+      expect(
+        await findPrincipalBySubject(
+          env.DB,
+          "savia:better-auth",
+          departing.subject,
+        ),
+      ).toBeUndefined();
+      expect(await counts(departing.id)).toEqual(privateTables.map(() => 0));
+      expect(await counts(staying.id)).toEqual(stayingCounts);
+      expect(
+        await findPrincipalBySubject(
+          env.DB,
+          "savia:better-auth",
+          staying.subject,
+        ),
+      ).toMatchObject({ isActive: true });
+    } finally {
+      for (const id of [departing.id, staying.id]) {
+        await env.DB.batch(
+          privateTables.map(([table, column]) =>
+            env.DB.prepare(`DELETE FROM ${table} WHERE ${column}=?`).bind(id),
+          ),
+        );
+      }
+    }
+  });
+
+  it("retries retained Zoom grants without revoking grants used by another user", async () => {
+    const create = (subject: string) =>
+      upsertPrincipal(env.DB, {
+        issuer: "savia:better-auth",
+        subject,
+        email: `${subject}@example.test`,
+        displayName: subject,
+      });
+    const target = await create("zoom-target");
+    const other = await create("zoom-other");
+    const repository = createPersonalIntegrationRepository(env.DB);
+    const zoom = (principalId: string, grant: string) =>
+      repository.saveConnection({
+        principalId,
+        provider: "zoom",
+        nangoConnectionId: grant,
+        nangoIntegrationId: "zoom-savia",
+        status: "connected",
+      });
+    try {
+      const retained = await zoom(target.id, "retained-zoom");
+      await zoom(target.id, "shared-zoom");
+      // Rotating back can leave two retired rows for the same remote grant.
+      await zoom(target.id, "retained-zoom");
+      const current = await zoom(target.id, "current-zoom");
+      const shared = await zoom(other.id, "shared-zoom");
+      await repository.saveConnection({
+        principalId: target.id,
+        provider: "gmail",
+        nangoConnectionId: "disconnected-gmail",
+        nangoIntegrationId: "gmail-savia",
+        status: "connected",
+      });
+      await repository.markDisconnected(target.id, "gmail");
+      const retainedRow = () =>
+        env.DB.prepare(
+          "SELECT * FROM personal_integration_connections WHERE id=?",
+        )
+          .bind(retained.id)
+          .first();
+      expect(await retainedRow()).toMatchObject({
+        status: "disconnected",
+        disconnected_at: expect.any(String),
+      });
+      let failRetained = true;
+      const deleteConnection = vi.fn(async (grant: string) => {
+        if (grant === "retained-zoom" && failRetained) {
+          failRetained = false;
+          throw new Error("Zoom unavailable");
+        }
+      });
+      const app = new OpenAPIHono();
+      app.use(
+        "*",
+        authenticationMiddleware(env.DB, platformAdministratorAuthenticator()),
+      );
+      registerIdentityRoutes(
+        app,
+        env.DB,
+        identityUserAdministrator(),
+        undefined,
+        undefined,
+        undefined,
+        { deleteConnection },
+      );
+      const attempt = () =>
+        app.request(`/v1/identity/users/${target.id}`, { method: "DELETE" });
+      const failed = await attempt();
+      expect(failed.status, await failed.clone().text()).toBe(503);
+      expect(await failed.json()).toMatchObject({
+        error: { stage: "personal-connections" },
+      });
+      expect(await retainedRow()).toMatchObject({
+        nango_connection_id: "retained-zoom",
+      });
+      expect(
+        await findPrincipalBySubject(
+          env.DB,
+          "savia:better-auth",
+          target.subject,
+        ),
+      ).toMatchObject({
+        isActive: false,
+        deletionStartedAt: expect.any(String),
+      });
+      const retried = await attempt();
+      expect(retried.status, await retried.clone().text()).toBe(204);
+      expect(
+        deleteConnection.mock.calls.map(([grant]) => grant).sort(),
+      ).toEqual(["current-zoom", "retained-zoom", "retained-zoom"]);
+      expect(
+        await env.DB.prepare(
+          "SELECT * FROM personal_integration_connections WHERE id=?",
+        )
+          .bind(shared.id)
+          .first(),
+      ).toMatchObject({ principal_id: other.id, disconnected_at: null });
+      expect(
+        await env.DB.prepare(
+          "SELECT 1 FROM personal_integration_connections WHERE id=?",
+        )
+          .bind(current.id)
+          .first(),
+      ).toBeNull();
+    } finally {
+      await env.DB.prepare(
+        "DELETE FROM personal_integration_connections WHERE principal_id IN (?,?)",
+      )
+        .bind(target.id, other.id)
+        .run();
+    }
+  });
+
+  it("keeps shared grants and resumes after a late grant blocks the final batch", async () => {
+    const create = (subject: string) =>
+      upsertPrincipal(env.DB, {
+        issuer: "savia:better-auth",
+        subject,
+        email: subject + "@example.test",
+        displayName: subject,
+      });
+    const target = await create("target");
+    const other = await create("other");
+    const connection = (
+      id: string,
+      owner: string,
+      provider: string,
+      grant: string,
+    ) =>
+      env.DB.prepare(
+        `INSERT INTO personal_integration_connections
+        (id, principal_id, provider, nango_connection_id, nango_integration_id, status, created_at, updated_at)
+        VALUES(?,?,?,?,?,'connected','now','now')`,
+      ).bind(id, owner, provider, grant, provider);
+    try {
+      await env.DB.batch([
+        connection("1", target.id, "gmail", "shared"),
+        connection("2", other.id, "gmail", "shared"),
+        connection("3", target.id, "github", "personal"),
+        env.DB.prepare(
+          "INSERT INTO user_appearance_preferences VALUES (?, '{}', 'now')",
+        ).bind(target.id),
+      ]);
+      const deleteConnection = vi.fn(async (grant: string) => {
+        if (grant === "personal") {
+          await connection("4", target.id, "outlook", "late").run();
+        }
+      });
+      const app = new OpenAPIHono();
+      app.use(
+        "*",
+        authenticationMiddleware(env.DB, platformAdministratorAuthenticator()),
+      );
+      registerIdentityRoutes(
+        app,
+        env.DB,
+        identityUserAdministrator(),
+        undefined,
+        undefined,
+        undefined,
+        { deleteConnection },
+      );
+      const url = `/v1/identity/users/${target.id}`;
+      const attempt = () => app.request(url, { method: "DELETE" });
+      const interrupted = await attempt();
+      expect(interrupted.status).toBe(503);
+      expect(await interrupted.json()).toMatchObject({
+        error: { code: "IDENTITY_DELETION_PENDING", stage: "principal" },
+      });
+      expect(
+        await env.DB.prepare(
+          "SELECT 1 FROM user_appearance_preferences WHERE principal_id=?",
+        )
+          .bind(target.id)
+          .first(),
+      ).toBeTruthy();
+      expect((await attempt()).status).toBe(204);
+      expect(deleteConnection.mock.calls).toEqual([
+        ["personal", "github"],
+        ["late", "outlook"],
+      ]);
+      expect(
+        (
+          await env.DB.prepare(
+            "SELECT principal_id FROM personal_integration_connections WHERE nango_connection_id='shared'",
+          ).all()
+        ).results,
+      ).toEqual([{ principal_id: other.id }]);
+    } finally {
+      await env.DB.prepare(
+        "DELETE FROM personal_integration_connections WHERE principal_id IN (?,?)",
+      )
+        .bind(target.id, other.id)
+        .run();
+      await env.DB.prepare(
+        "DELETE FROM user_appearance_preferences WHERE principal_id=?",
+      )
+        .bind(target.id)
+        .run();
+    }
+  });
+
+  it.each(["workspace CRM", "another user's credential"] as const)(
+    "rejects deletion before disabling a user referenced by %s",
+    async (reference) => {
+      await seedAgency(101);
+      const createPrincipal = (subject: string) =>
+        upsertPrincipal(env.DB, {
+          issuer: "savia:better-auth",
+          subject,
+          email: `${subject}@example.test`,
+          displayName: subject,
+        });
+      const author = await createPrincipal("shared-author");
+      const owner = await createPrincipal("shared-owner");
+      const table =
+        reference === "workspace CRM"
+          ? "tenant_crm_connections"
+          : "user_provider_credentials";
+      try {
+        if (reference === "workspace CRM") {
+          await env.DB.prepare(
+            `INSERT INTO tenant_crm_connections
+            (id,tenant_id,created_by_principal_id,provider,nango_connection_id,nango_integration_id,status,created_at,updated_at)
+            VALUES ('shared-record',101,?,'zoho','crm-nango','zoho','connected','now','now')`,
+          )
+            .bind(author.id)
+            .run();
+        } else {
+          await env.DB.prepare(
+            `INSERT INTO user_provider_credentials
+            (id,owner_principal_id,provider,schema_version,credential_ciphertext,credential_iv,created_at,updated_at,created_by_principal_id,updated_by_principal_id)
+            VALUES ('shared-record',?,'test',1,'test','test','now','now',?,?)`,
+          )
+            .bind(owner.id, author.id, owner.id)
+            .run();
+        }
+        const readRecord = () =>
+          env.DB.prepare(
+            `SELECT * FROM ${table} WHERE id='shared-record'`,
+          ).first();
+        const original = await readRecord();
+        expect(original).toBeTruthy();
+        const deleteUser = vi.fn(async () => {});
+        const app = new OpenAPIHono();
+        app.use(
+          "*",
+          authenticationMiddleware(
+            env.DB,
+            platformAdministratorAuthenticator(),
+          ),
+        );
+        registerIdentityRoutes(
+          app,
+          env.DB,
+          identityUserAdministrator({ deleteUser }),
+        );
+        const response = await app.request(`/v1/identity/users/${author.id}`, {
+          method: "DELETE",
+        });
+        expect(response.status, await response.clone().text()).toBe(409);
+        expect(await response.json()).toMatchObject({
+          error: { code: "IDENTITY_SHARED_REFERENCES" },
+        });
+        expect(
+          await findPrincipalBySubject(
+            env.DB,
+            "savia:better-auth",
+            author.subject,
+          ),
+        ).toMatchObject({ isActive: true, deletionStartedAt: null });
+        expect(deleteUser).not.toHaveBeenCalled();
+        expect(await readRecord()).toEqual(original);
+      } finally {
+        await env.DB.prepare(
+          `DELETE FROM ${table} WHERE id='shared-record'`,
+        ).run();
+      }
+    },
+  );
+
   it("keeps a pending user disabled after an Auth error and permits retrying deletion", async () => {
     await seedAgency(101);
     await seedAgency(102);
@@ -3148,6 +3587,9 @@ describe("Identity and access", () => {
     const url = `/v1/identity/users/${departing.id}`;
     const initial = await app.request(url, { method: "DELETE" });
     expect(initial.status).toBe(503);
+    expect(await initial.json()).toMatchObject({
+      error: { code: "IDENTITY_DELETION_PENDING", stage: "auth" },
+    });
     expect(
       await findPrincipalBySubject(env.DB, issuer, departing.subject),
     ).toMatchObject({ isActive: false });

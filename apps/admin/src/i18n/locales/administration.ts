@@ -151,6 +151,18 @@ export const administrationMessagesByLocale = {
       viewAllUsers: "View all users",
       searchPlaceholder: "Search by user or email…",
       exportExcel: "Export to Excel",
+      bulkDelete: {
+        selectPage: "Select users on this page",
+        action: "Delete 1 user |||| Delete %{smart_count} users",
+        warning:
+          "Personal integrations will be disconnected. This deletion cannot be undone.",
+        progress: "Processing %{current} of %{total}…",
+        success: "1 user deleted. |||| %{smart_count} users deleted.",
+        result:
+          "User not deleted |||| %{deleted} of %{smart_count} users deleted",
+        failed:
+          "Check the reason for this account. |||| Check the reason for each account.",
+      },
       tabs: {
         active: "Active users",
         inactive: "Inactive users",
@@ -267,7 +279,7 @@ export const administrationMessagesByLocale = {
         impersonateContent:
           "You will act as %{name} for up to 30 minutes in this workspace. Actions are audited and account security settings stay locked.",
         deleteContent:
-          "Are you sure you want to permanently delete %{name}? This action cannot be undone.",
+          "Permanently delete %{name} and disconnect their personal integrations? This action cannot be undone.",
         destinationTenant: "Destination tenant",
         temporaryPasswordLabel: "Temporary password",
         temporaryPasswordPlaceholder: "Optional temporary password",
@@ -463,6 +475,19 @@ export const administrationMessagesByLocale = {
       viewAllUsers: "Ver todos los usuarios",
       searchPlaceholder: "Buscar por usuario o correo…",
       exportExcel: "Exportar a Excel",
+      bulkDelete: {
+        selectPage: "Seleccionar usuarios de esta página",
+        action: "Eliminar 1 usuario |||| Eliminar %{smart_count} usuarios",
+        warning:
+          "Se desconectarán las integraciones personales. La eliminación no se puede deshacer.",
+        progress: "Procesando %{current} de %{total}…",
+        success:
+          "Se eliminó 1 usuario. |||| Se eliminaron %{smart_count} usuarios.",
+        result:
+          "Usuario sin eliminar |||| %{deleted} de %{smart_count} usuarios eliminados",
+        failed:
+          "Revisa el motivo antes de reintentar. |||| Revisa el motivo de cada cuenta antes de reintentar.",
+      },
       tabs: {
         active: "Usuarios activos",
         inactive: "Usuarios inactivos",
@@ -580,7 +605,7 @@ export const administrationMessagesByLocale = {
         impersonateContent:
           "Actuarás como %{name} hasta por 30 minutos en este espacio. Las acciones quedan auditadas y los ajustes de seguridad de la cuenta permanecen bloqueados.",
         deleteContent:
-          "¿Seguro que deseas eliminar definitivamente a %{name}? Esta acción no se puede deshacer.",
+          "¿Seguro que deseas eliminar definitivamente a %{name} y desconectar sus integraciones personales? Esta acción no se puede deshacer.",
         destinationTenant: "Tenant de destino",
         temporaryPasswordLabel: "Contraseña temporal",
         temporaryPasswordPlaceholder: "Contraseña temporal opcional",
@@ -773,6 +798,18 @@ export const administrationMessagesByLocale = {
       viewAllUsers: "Ver todos os usuários",
       searchPlaceholder: "Buscar por usuário ou e-mail…",
       exportExcel: "Exportar para Excel",
+      bulkDelete: {
+        selectPage: "Selecionar usuários desta página",
+        action: "Excluir 1 usuário |||| Excluir %{smart_count} usuários",
+        warning:
+          "As integrações pessoais serão desconectadas. A exclusão não pode ser desfeita.",
+        progress: "Processando %{current} de %{total}…",
+        success: "1 usuário excluído. |||| %{smart_count} usuários excluídos.",
+        result:
+          "Usuário não excluído |||| %{deleted} de %{smart_count} usuários excluídos",
+        failed:
+          "Confira o motivo antes de tentar novamente. |||| Confira o motivo de cada conta antes de tentar novamente.",
+      },
       tabs: {
         active: "Usuários ativos",
         inactive: "Usuários inativos",
@@ -892,7 +929,7 @@ export const administrationMessagesByLocale = {
         impersonateContent:
           "Você atuará como %{name} por até 30 minutos neste espaço. As ações ficam auditadas e os ajustes de segurança da conta permanecem bloqueados.",
         deleteContent:
-          "Tem certeza de que deseja excluir permanentemente %{name}? Esta ação não pode ser desfeita.",
+          "Deseja excluir permanentemente %{name} e desconectar suas integrações pessoais? Esta ação não pode ser desfeita.",
         destinationTenant: "Tenant de destino",
         temporaryPasswordLabel: "Senha temporária",
         temporaryPasswordPlaceholder: "Senha temporária opcional",

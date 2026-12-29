@@ -76,6 +76,8 @@
    The same sort control stays available above the results. */
 @container user-directory (width < 64rem) {
   .user-directory:not([data-phone]) .user-directory-table {
+    --user-row-padding: 1rem;
+
     [data-stack-on-mobile],
     tbody {
       display: block;
@@ -147,4 +149,65 @@
   .user-directory-scope {
     gap: 0.375rem 1rem;
   }
+}
+
+.user-directory-table .user-select-page {
+  display: none;
+}
+
+/* The stacked layout hides sortable headers. Keep the page checkbox visible. */
+@container user-directory (width < 64rem) {
+  .user-directory .user-directory-table [data-stack-on-mobile] {
+    > thead:has(.user-select),
+    > thead > tr:has(.user-select),
+    th.user-select {
+      display: block;
+      width: auto;
+      height: auto;
+    }
+
+    thead > tr:has(.user-select) > :not(.user-select) {
+      display: none;
+    }
+
+    th.user-select label {
+      justify-content: start;
+      padding-inline: var(--user-row-padding, 0.75rem);
+    }
+
+    td.user-select {
+      margin-inline: -0.75rem -0.375rem;
+    }
+
+    .user-select-page {
+      display: inline;
+      white-space: normal;
+    }
+  }
+}
+
+.user-directory[data-phone] .user-directory-table [data-stack-on-mobile] {
+  tr:has(> td.user-select) {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+
+  td:not(.user-select, .user-name) {
+    grid-column: 1 / -1;
+  }
+
+  td.user-name {
+    display: block;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  td.user-name > .stacked-table-label {
+    display: none;
+  }
+}
+
+/* A previous deletion toast must not cover the next confirmation's buttons. */
+body:has(.user-bulk-confirmation) [data-sonner-toaster] {
+  z-index: 40;
 }

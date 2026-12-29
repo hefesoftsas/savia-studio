@@ -85,6 +85,12 @@ export const settingsMessages = {
       "You cannot delete this user (you cannot delete yourself).",
       "Você não pode excluir este usuário (não pode excluir a si mesmo).",
     ],
+  "Hay registros compartidos vinculados a este usuario. No se puede eliminar.":
+    [
+      "Hay registros compartidos vinculados a este usuario. No se puede eliminar.",
+      "Shared records are linked to this user. The user cannot be deleted.",
+      "Há registros compartilhados vinculados a este usuário. Não é possível excluí-lo.",
+    ],
   "No se puede eliminar al último administrador de plataforma activo.": [
     "No se puede eliminar al último administrador de plataforma activo.",
     "The last active platform administrator cannot be deleted.",
@@ -120,6 +126,24 @@ export const settingsMessages = {
     "The account is disabled. Retry to complete the deletion.",
     "A conta está desativada. Tente novamente para concluir a exclusão.",
   ],
+  "Falta desconectar integraciones personales. La cuenta está desactivada. Reintenta desde Inactivos.":
+    [
+      "Falta desconectar integraciones personales. La cuenta está desactivada. Reintenta desde Inactivos.",
+      "Some personal integrations still need to be disconnected. The account is disabled. Retry from Inactive users.",
+      "Ainda é preciso desconectar integrações pessoais. A conta está desativada. Tente novamente em Inativos.",
+    ],
+  "Falta eliminar los datos del usuario en Savia. La cuenta está desactivada. Reintenta desde Inactivos.":
+    [
+      "Falta eliminar los datos del usuario en Savia. La cuenta está desactivada. Reintenta desde Inactivos.",
+      "User data still needs to be removed from Savia. The account is disabled. Retry from Inactive users.",
+      "Ainda é preciso excluir os dados do usuário no Savia. A conta está desativada. Tente novamente em Inativos.",
+    ],
+  "Falta confirmar la eliminación de la cuenta de acceso. Reintenta desde Inactivos.":
+    [
+      "Falta confirmar la eliminación de la cuenta de acceso. Reintenta desde Inactivos.",
+      "Sign-in account removal has not been confirmed. Retry from Inactive users.",
+      "A exclusão da conta de acesso ainda não foi confirmada. Tente novamente em Inativos.",
+    ],
   "La eliminación quedó pendiente. Puedes reintentar desde la ficha del usuario o desde Inactivos.":
     [
       "La eliminación quedó pendiente. Puedes reintentar desde la ficha del usuario o desde Inactivos.",

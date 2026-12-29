@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deleteUserErrorMessage } from "./user-pages";
+import { deleteUserErrorMessage } from "./user-delete-errors";
 
 describe("deleteUserErrorMessage", () => {
   it("explains the last active member guard", () => {
@@ -15,6 +15,36 @@ describe("deleteUserErrorMessage", () => {
     expect(
       deleteUserErrorMessage({ code: "VALIDATION_ERROR", status: 400 }),
     ).toContain("último administrador");
+  });
+
+  it("distinguishes a shared reference from a retryable cleanup", () => {
+    expect(
+      deleteUserErrorMessage({
+        code: "IDENTITY_SHARED_REFERENCES",
+        status: 409,
+      }),
+    ).toContain("registros compartidos");
+    expect(
+      deleteUserErrorMessage({
+        code: "IDENTITY_DELETION_PENDING",
+        status: 503,
+      }),
+    ).toContain("pendiente");
+  });
+
+  it.each([
+    ["auth", "cuenta de acceso"],
+    ["personal-connections", "integraciones personales"],
+    ["principal", "datos del usuario en Savia"],
+  ])("explains the pending %s step", (stage, reason) => {
+    const error = { code: "IDENTITY_DELETION_PENDING", stage };
+    expect(
+      deleteUserErrorMessage({
+        status: 503,
+        code: error.code,
+        details: { error },
+      }),
+    ).toContain(reason);
   });
 
   it("maps missing users and offline failures", () => {
