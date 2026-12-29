@@ -32,6 +32,7 @@ test("scaffolds a workspace plugin with SDK/UI and refuses traversal or overwrit
       readFileSync(join(directory, "store.json"), "utf8"),
     );
     assert.equal(manifest.id, "custom.work-items");
+    assert.deepEqual(manifest.categories, ["General"]);
     assert.equal(store.screens[0].object, "work_items");
     assert.equal(store.collections[0].object.name, "work_items");
     assert.match(
@@ -112,6 +113,7 @@ test("development versions are staged without changing the release manifest", ()
       }),
     );
     assert.equal(staged.version, "1.0.123456789");
+    assert.deepEqual(staged.categories, ["Productivity", "Tasks"]);
     assert.equal(readFileSync(manifestPath, "utf8"), original);
     assert.ok(result.inputs.includes(join(directory, "entry.tsx")));
     assert.ok(

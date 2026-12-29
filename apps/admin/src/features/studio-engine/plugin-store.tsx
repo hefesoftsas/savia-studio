@@ -8,11 +8,32 @@ import {
   PluginRegistry,
 } from "./plugin-registry";
 import { resolveLocalizedContent } from "@savia/studio-shared/plugin-localization";
+import {
+  pluginCategoryId,
+  type PluginCategory,
+} from "@savia/studio-shared/plugin-categories";
+import type { PluginStoreManifest } from "@savia/studio-shared/plugin-store";
+import type { AppLocale } from "@/i18n/app-locale";
+import {
+  compareStoreCategories,
+  normalizePluginSearch,
+  storeCategories,
+  storeCategoryLabel,
+  type StoreCategory,
+} from "./plugin-store-categories";
 import { PLUGIN_STORE_MAX_BULK_PLUGINS } from "@savia/studio-shared/plugin-store-limits";
 import { compareSolutionVersions } from "@savia/studio-shared/solution-package";
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { automationMessages } from "@/i18n/locales/automation";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useEffect,
+  useId,
+  useMemo,
+  useOptimistic,
+  useRef,
+  useState,
+} from "react";
 import {
   Link,
   useLocation,
@@ -95,7 +116,12 @@ const pluginIcons = new Map([
 
 const filterMessages = {
   title: ["Filtros", "Filters", "Filtros"],
-  category: ["Categoría", "Category", "Categoria"],
+  categories: ["Categorías", "Categories", "Categorias"],
+  removeCategory: [
+    "Quitar categoría %{label}",
+    "Remove category %{label}",
+    "Remover categoria %{label}",
+  ],
   clear: ["Limpiar filtros", "Clear filters", "Limpar filtros"],
   results: ["Ver resultados", "View results", "Ver resultados"],
 } as const;
@@ -198,16 +224,6 @@ const bulkMessages = {
   ],
 } as const;
 
-type StoreManifest = {
-  id: string;
-  version: string;
-  label: string;
-  description: string;
-  labels?: Record<string, string>;
-  descriptions?: Record<string, string>;
-  requires: string[];
-};
-
 type AdminOption = {
   key: string;
   label: string;
@@ -215,13 +231,14 @@ type AdminOption = {
   choices: { value: string; label: string }[];
 };
 type StoreItem = {
-  manifest: StoreManifest;
+  manifest: PluginStoreManifest;
   version: string;
   sha256: string;
   sizeBytes: number;
   createdAt: string;
   declarations?: {
     personalScreen?: PersonalScreen;
+    navigationSections?: PluginCategory[];
     actions: Array<{ id: string; kind: string }>;
     connectors: StoreConnectorDeclaration[];
     hasSettings: boolean;
@@ -248,6 +265,9 @@ type GroupedPlugin = {
   id: string;
   latest: StoreItem;
   versions: StoreItem[];
+  label: string;
+  description: string;
+  categories: StoreCategory[];
 };
 
 function isActive(item: StoreItem) {
@@ -280,7 +300,7 @@ function formatBytes(sizeBytes: number) {
  * El backend devuelve un artefacto por versión subida; la UI agrupa por
  * id y muestra solo la última versión para no repetir la misma tarjeta.
  */
-function groupById(items: StoreItem[]): GroupedPlugin[] {
+function groupById(items: StoreItem[], locale: AppLocale): GroupedPlugin[] {
   const byId = new Map<string, StoreItem[]>();
   for (const item of items) {
     const list = byId.get(item.manifest.id);
@@ -293,9 +313,17 @@ function groupById(items: StoreItem[]): GroupedPlugin[] {
       if (compareSolutionVersions(candidate.version, latest.version) > 0)
         latest = candidate;
     }
+    const { manifest, declarations } = latest;
     return {
       id,
       latest,
+      label: resolveLocalizedContent(manifest.label, manifest.labels, locale),
+      description: resolveLocalizedContent(
+        manifest.description,
+        manifest.descriptions,
+        locale,
+      ),
+      categories: storeCategories(manifest, declarations, locale),
       versions: [...versions].sort((a, b) =>
         compareSolutionVersions(b.version, a.version),
       ),
@@ -481,6 +509,7 @@ function PluginCatalog({
   const ideT = useMessages(pluginIdeMessages);
   const settingsT = useMessages(pluginStoreMessages);
   const selectionLimitId = useId();
+  const categoryCountId = useId();
   const navigate = useNavigate();
   const locale = useAppLocale();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -504,13 +533,29 @@ function PluginCatalog({
   const [error, setError] = useState("");
   const [openPluginId, setOpenPluginId] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
-  const analyticsOnly = params.get("category") === "bi";
-  function setAnalyticsOnly(active: boolean) {
+  const urlCategories = useMemo(
+    () =>
+      new Set(params.getAll("category").map(pluginCategoryId).filter(Boolean)),
+    [params],
+  );
+  // Router navigation may still be rendering a long list when the next
+  // checkbox is pressed. Apply each selection immediately to the open sheet.
+  const [selectedCategories, showCategories] = useOptimistic(urlCategories);
+  const hasCategoryFilter = selectedCategories.size > 0;
+  function changeCategories(selected: Set<string>) {
     const next = new URLSearchParams(params);
-    if (active) next.set("category", "bi");
-    else if (analyticsOnly) next.delete("category");
-    else return;
-    setParams(next);
+    next.delete("category");
+    for (const category of selected) next.append("category", category);
+    startTransition(() => {
+      showCategories(selected);
+      setParams(next, { replace: true });
+    });
+  }
+  function toggleCategory(id: string) {
+    const selected = new Set(selectedCategories);
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    changeCategories(selected);
   }
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -712,54 +757,66 @@ function PluginCatalog({
   }
 
   const grouped = useMemo(
-    () => groupById(items.filter((item) => !bundled.has(item.manifest.id))),
-    [items, bundled],
+    () =>
+      groupById(
+        items.filter((item) => !bundled.has(item.manifest.id)),
+        locale,
+      ),
+    [items, bundled, locale],
   );
 
-  const filtered = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    const list = grouped.filter(({ latest: item }) => {
-      if (analyticsOnly && !item.manifest.id.startsWith("custom.bi-"))
-        return false;
-      if (statusFilter === "active" && statusOf(item) !== "active")
-        return false;
-      if (statusFilter === "inactive" && statusOf(item) !== "inactive")
-        return false;
-      if (statusFilter === "available" && statusOf(item) !== "available")
-        return false;
-      if (statusFilter === "updates" && !hasUpdate(item)) return false;
-      if (!normalized) return true;
-      const label = resolveLocalizedContent(
-        item.manifest.label,
-        item.manifest.labels as never,
-        locale,
-      );
-      const description = resolveLocalizedContent(
-        item.manifest.description,
-        item.manifest.descriptions as never,
-        locale,
-      );
-      const haystack =
-        `${item.manifest.id} ${label} ${description} ${item.version}`.toLowerCase();
-      return haystack.includes(normalized);
-    });
-    return [...list].sort((a, b) => {
-      const labelA = resolveLocalizedContent(
-        a.latest.manifest.label,
-        a.latest.manifest.labels as never,
-        locale,
-      );
-      const labelB = resolveLocalizedContent(
-        b.latest.manifest.label,
-        b.latest.manifest.labels as never,
-        locale,
-      );
-      return labelA.localeCompare(labelB, locale);
-    });
-  }, [grouped, query, statusFilter, locale, analyticsOnly]);
+  const matching = useMemo(() => {
+    const normalized = normalizePluginSearch(query);
+    return grouped.filter(
+      ({ latest: item, label, description, categories }) => {
+        if (statusFilter === "updates") {
+          if (!hasUpdate(item)) return false;
+        } else if (statusFilter !== "all" && statusOf(item) !== statusFilter) {
+          return false;
+        }
+        if (!normalized) return true;
+        const terms = [
+          item.manifest.id,
+          label,
+          description,
+          item.version,
+          ...categories.flatMap((category) => [category.id, category.label]),
+        ];
+        return normalizePluginSearch(terms.join(" ")).includes(normalized);
+      },
+    );
+  }, [grouped, query, statusFilter]);
+
+  // Count each latest plugin once per category, before applying the category
+  // selection so other choices remain discoverable while narrowing the list.
+  const categoryOptions = useMemo(() => {
+    const options = new Map<string, StoreCategory & { count: number }>();
+    for (const group of grouped)
+      for (const category of group.categories)
+        if (!options.has(category.id))
+          options.set(category.id, { ...category, count: 0 });
+    for (const group of matching)
+      for (const category of group.categories)
+        options.get(category.id)!.count++;
+    return [...options.values()].sort((a, b) =>
+      compareStoreCategories(a, b, locale),
+    );
+  }, [grouped, matching, locale]);
+
+  const filtered = useMemo(
+    () =>
+      matching
+        .filter(
+          ({ categories }) =>
+            !selectedCategories.size ||
+            categories.some(({ id }) => selectedCategories.has(id)),
+        )
+        .sort((a, b) => a.label.localeCompare(b.label, locale)),
+    [matching, selectedCategories, locale],
+  );
 
   const isFiltering =
-    analyticsOnly || query.trim() !== "" || statusFilter !== "all";
+    hasCategoryFilter || query.trim() !== "" || statusFilter !== "all";
 
   const groupIds = useMemo(
     () => new Set(grouped.map((group) => group.id)),
@@ -828,14 +885,14 @@ function PluginCatalog({
     statusFilter === "updates" &&
     updateCount === 0 &&
     !query.trim() &&
-    !analyticsOnly &&
+    !hasCategoryFilter &&
     !needsInventoryRefresh &&
     !error;
   const EmptyIcon = updatesComplete ? Check : Search;
-  const filterCount = Number(analyticsOnly) + Number(statusFilter !== "all");
+  const filterCount = selectedCategories.size + Number(statusFilter !== "all");
 
   function resetFilters() {
-    setAnalyticsOnly(false);
+    if (hasCategoryFilter) changeCategories(new Set());
     setStatusFilter("all");
   }
 
@@ -845,21 +902,8 @@ function PluginCatalog({
   }
 
   const bulkDeleteSingleLabel =
-    bulkDeleteGroups?.length === 1
-      ? resolveLocalizedContent(
-          bulkDeleteGroups[0].latest.manifest.label,
-          bulkDeleteGroups[0].latest.manifest.labels as never,
-          locale,
-        )
-      : "";
-
-  const deleteLabel = deleteTarget
-    ? resolveLocalizedContent(
-        deleteTarget.group.latest.manifest.label,
-        deleteTarget.group.latest.manifest.labels as never,
-        locale,
-      )
-    : "";
+    bulkDeleteGroups?.length === 1 ? bulkDeleteGroups[0].label : "";
+  const deleteLabel = deleteTarget?.group.label ?? "";
 
   const filters: Array<{ value: StatusFilter; label: string }> = [
     { value: "all", label: t("Todos") },
@@ -955,10 +999,10 @@ function PluginCatalog({
             />
             <Input
               type="search"
-              className="min-h-11 ps-9 pe-11"
+              className={`min-h-11 ps-9 [&::-webkit-search-cancel-button]:hidden ${query ? "pe-11" : "pe-3"}`}
               aria-label={t("Buscar plugins")}
               placeholder={t("Buscar plugins")}
-              title={t("Buscar por nombre, descripción o ID…")}
+              title={t("Buscar por nombre, categoría, descripción o ID…")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -993,7 +1037,7 @@ function PluginCatalog({
                 className="min-h-11 min-w-11 shrink-0 gap-2"
               >
                 <SlidersHorizontal aria-hidden="true" />
-                <span className="@max-[24rem]:sr-only">{filterT("title")}</span>
+                <span className="@max-[17rem]:sr-only">{filterT("title")}</span>
                 {filterCount > 0 && (
                   <span className="grid size-5 place-items-center rounded-full bg-primary text-xs text-primary-foreground">
                     {filterCount}
@@ -1012,42 +1056,59 @@ function PluginCatalog({
                 </SheetDescription>
               </SheetHeader>
               <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
-                <fieldset className="space-y-1">
+                <fieldset className="min-w-0">
                   <legend className="mb-2 text-sm font-semibold">
                     {t("Filtrar por estado")}
                   </legend>
-                  {filters.map((filter) => (
-                    <Button
-                      key={filter.value}
-                      type="button"
-                      className="w-full justify-between"
-                      variant={
-                        statusFilter === filter.value ? "secondary" : "ghost"
-                      }
-                      aria-pressed={statusFilter === filter.value}
-                      onClick={() => setStatusFilter(filter.value)}
-                    >
-                      {filter.label}
-                      {statusFilter === filter.value && (
-                        <Check aria-hidden="true" />
-                      )}
-                    </Button>
-                  ))}
+                  <div className="flex flex-wrap gap-1">
+                    {filters.map((filter) => (
+                      <Button
+                        key={filter.value}
+                        type="button"
+                        size="sm"
+                        variant={
+                          statusFilter === filter.value ? "secondary" : "ghost"
+                        }
+                        aria-pressed={statusFilter === filter.value}
+                        onClick={() => setStatusFilter(filter.value)}
+                      >
+                        {filter.label}
+                        {statusFilter === filter.value && (
+                          <Check aria-hidden="true" />
+                        )}
+                      </Button>
+                    ))}
+                  </div>
                 </fieldset>
-                <div className="border-t pt-4">
-                  <h3 className="mb-2 text-sm font-semibold">
-                    {filterT("category")}
-                  </h3>
-                  <Label className="flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 hover:bg-muted">
-                    <Checkbox
-                      checked={analyticsOnly}
-                      onCheckedChange={(checked) =>
-                        setAnalyticsOnly(checked === true)
-                      }
-                    />
-                    {t("Analítica y BI")}
-                  </Label>
-                </div>
+                {categoryOptions.length > 0 && (
+                  <fieldset className="min-w-0">
+                    <legend className="mb-2 w-full border-t pt-4 text-sm font-semibold">
+                      {filterT("categories")}
+                    </legend>
+                    {categoryOptions.map(({ id, label, count }, index) => (
+                      <Label
+                        key={id}
+                        className="min-h-11 cursor-pointer gap-3 rounded-md px-3 py-2 leading-snug hover:bg-muted"
+                      >
+                        <Checkbox
+                          aria-label={label}
+                          aria-describedby={`${categoryCountId}-${index}`}
+                          checked={selectedCategories.has(id)}
+                          onCheckedChange={() => toggleCategory(id)}
+                        />
+                        <span className="min-w-0 flex-1 wrap-anywhere">
+                          {label}
+                        </span>
+                        <span
+                          id={`${categoryCountId}-${index}`}
+                          className="text-xs font-normal text-muted-foreground tabular-nums"
+                        >
+                          {count}
+                        </span>
+                      </Label>
+                    ))}
+                  </fieldset>
+                )}
               </div>
               <SheetFooter className="border-t">
                 <SheetClose asChild>
@@ -1065,7 +1126,7 @@ function PluginCatalog({
           </Sheet>
           {!loading &&
             (statusFilter === "updates" ||
-              (updateCount > 0 && !query.trim() && !analyticsOnly)) && (
+              (updateCount > 0 && !query.trim() && !hasCategoryFilter)) && (
               <Button
                 type="button"
                 variant={statusFilter === "updates" ? "secondary" : "outline"}
@@ -1081,6 +1142,29 @@ function PluginCatalog({
                 {settingsT("Actualizaciones")} ({updateCount})
               </Button>
             )}
+          {hasCategoryFilter && !loading && (
+            <div className="flex min-w-0 basis-full flex-wrap gap-1.5">
+              {[...selectedCategories].map((id) => {
+                const label =
+                  categoryOptions.find((category) => category.id === id)
+                    ?.label ?? storeCategoryLabel(id, locale);
+                return (
+                  <Button
+                    key={id}
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="min-w-0 max-w-full"
+                    aria-label={filterT("removeCategory", { label })}
+                    onClick={() => toggleCategory(id)}
+                  >
+                    <span className="truncate">{label}</span>
+                    <X aria-hidden="true" />
+                  </Button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {!loading && grouped.length > 0 ? (
@@ -1266,17 +1350,11 @@ function PluginCatalog({
         ) : (
           <div className="@container divide-y border-t" role="list">
             {filtered.map((group) => {
-              const item = group.latest;
-              const label = resolveLocalizedContent(
-                item.manifest.label,
-                item.manifest.labels as never,
-                locale,
-              );
-              const description = resolveLocalizedContent(
-                item.manifest.description,
-                item.manifest.descriptions as never,
-                locale,
-              );
+              const { latest: item, label, description, categories } = group;
+              const categoryNames = categories
+                .filter(({ id }) => id !== "uncategorized")
+                .map(({ label }) => label)
+                .join(", ");
               const active = isActive(item);
               const updateAvailable = hasUpdate(item);
               const updateLabel = active
@@ -1340,15 +1418,32 @@ function PluginCatalog({
                           >
                             {label}
                           </span>
-                          <span className="order-last w-full wrap-anywhere text-xs text-muted-foreground">
-                            v
-                            <span>
-                              {item.installed?.version ?? item.version}
-                            </span>{" "}
-                            ·{" "}
-                            {updateAvailable
-                              ? t("Actualización disponible")
-                              : formatBytes(item.sizeBytes)}
+                          <span className="@container/meta order-last block w-full min-w-0 wrap-anywhere text-xs text-muted-foreground">
+                            <span
+                              className={
+                                updateAvailable
+                                  ? undefined
+                                  : "block truncate group-open/row:whitespace-normal"
+                              }
+                            >
+                              v
+                              <span>
+                                {item.installed?.version ?? item.version}
+                              </span>{" "}
+                              ·{" "}
+                              {updateAvailable
+                                ? t("Actualización disponible")
+                                : formatBytes(item.sizeBytes)}
+                              {categoryNames && (
+                                <span
+                                  className={`hidden group-open/row:inline ${updateAvailable ? "" : "@min-[12rem]/meta:inline"}`}
+                                  title={categoryNames}
+                                >
+                                  {" "}
+                                  · {categoryNames}
+                                </span>
+                              )}
+                            </span>
                           </span>
                           <Badge
                             className="gap-1.5 @max-[48rem]:border-0 @max-[48rem]:bg-transparent @max-[48rem]:p-0 @max-[48rem]:text-muted-foreground @min-[48rem]:row-span-2"

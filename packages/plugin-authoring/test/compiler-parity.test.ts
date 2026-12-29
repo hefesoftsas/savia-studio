@@ -5,6 +5,7 @@ import {
   compileAuthoringProject,
   packageAuthoringProject,
 } from "../src/compiler";
+import { parsePluginProject, serializePluginProject } from "../src/project";
 import {
   createPluginProject,
   packagePluginProject,
@@ -14,6 +15,42 @@ beforeAll(async () => {
   bundles = await buildPluginIdeBundles();
 });
 describe("shared browser and native authoring compiler", () => {
+  it("preserves optional and localized categories through IDE projects and ZIPs", async () => {
+    const files = createPluginProject();
+    const manifest = JSON.parse(files["savia-extension.json"]);
+    expect(manifest.categories).toEqual(["General"]);
+    const categories = [
+      "Travel",
+      {
+        id: "customer-support",
+        label: "Support",
+        labels: { es: "Soporte", pt: "Suporte" },
+      },
+    ];
+    manifest.categories = categories;
+    files["savia-extension.json"] = JSON.stringify(manifest);
+    const restored = parsePluginProject(serializePluginProject(files));
+    const packaged = await packageAuthoringProject(restored, bundles);
+    expect(packaged.manifest.categories).toEqual(categories);
+    // The manifest is the first stored ZIP entry.
+    const zip = packaged.zipBytes;
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const start = 30 + view.getUint16(26, true) + view.getUint16(28, true);
+    const bytes = zip.subarray(start, start + view.getUint32(18, true));
+    expect(JSON.parse(new TextDecoder().decode(bytes)).categories).toEqual(
+      categories,
+    );
+    expect((await packagePluginProject(restored)).entryJs).toBe(
+      packaged.entryJs,
+    );
+
+    delete manifest.categories;
+    files["savia-extension.json"] = JSON.stringify(manifest);
+    expect(
+      (await compileAuthoringProject(files, bundles)).manifest,
+    ).not.toHaveProperty("categories");
+  });
+
   it("loads only the compiler bundles referenced by the retained project", async () => {
     const lazyBundles = {
       runtimeBundle: vi.fn(async () => bundles.runtimeBundle),

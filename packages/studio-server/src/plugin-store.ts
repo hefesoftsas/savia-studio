@@ -788,6 +788,17 @@ function storeDeclarations(
           }
         : {}),
       personalScreen: config.personalScreen,
+      ...(config.navigation
+        ? {
+            navigationSections: config.navigation.sections.map(
+              ({ id, label, labels }) => ({
+                id,
+                label,
+                ...(labels ? { labels } : {}),
+              }),
+            ),
+          }
+        : {}),
       actions: config.actions.map((action) => ({
         id: action.id,
         kind: action.kind,

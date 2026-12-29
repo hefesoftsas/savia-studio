@@ -2,9 +2,10 @@
   "format": "savia.extension",
   "formatVersion": 1,
   "id": "custom.hola-plugin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "label": "Hola plugin",
   "description": "Ejemplo mínimo del store: lista los registros de una colección.",
+  "categories": ["Examples", "Records"],
   "labels": {
     "en": "Hello plugin",
     "pt": "Olá plugin"

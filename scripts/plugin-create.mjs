@@ -47,6 +47,7 @@ export function createPlugin(name, workspace = root) {
     version: "1.0.0",
     label,
     description: `${label} workspace plugin`,
+    categories: ["General"],
     requires: [],
     apiVersion: 1,
   });

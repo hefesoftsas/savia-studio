@@ -111,6 +111,7 @@ export function createPluginProject(): IdeFiles {
     version: "1.0.0",
     label: "New plugin",
     description: "A plugin created in the Savia plugin IDE.",
+    categories: ["General"],
     requires: [],
     apiVersion: 1,
   };

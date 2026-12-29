@@ -8,9 +8,11 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { render } from "./locale-test-render";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import type { PluginCategory } from "@savia/studio-shared/plugin-categories";
 import PluginStoreManager from "../plugin-store";
 import { api } from "../api";
 
@@ -789,6 +791,189 @@ it("waits for the workspace access refresh before opening a reactivated module",
   await waitFor(() => expect(open).toBeEnabled());
   fireEvent.click(open);
   expect(screen.getByTestId("current-route")).toHaveTextContent("/pages");
+});
+
+function catalogPlugin(
+  id: string,
+  label: string,
+  categories?: PluginCategory[],
+) {
+  return { ...item, manifest: { ...item.manifest, id, label, categories } };
+}
+
+function mockCatalog(data: unknown[], bundled: string[] = []) {
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === "/plugin-store") return { data };
+    if (path === "/solutions")
+      return { data: [{ manifest: { requires: bundled } }] };
+    if (path === "/plugin-store/registry")
+      return { configured: false, data: [] };
+    throw new Error(`Unexpected request: ${path}`);
+  });
+}
+
+it("filters existing LaborApp, insurance and procurement releases, including their variants", async () => {
+  mockCatalog([
+    catalogPlugin("custom.laborapp-contact", "Advice"),
+    catalogPlugin("custom.laborapp-cases", "Cases"),
+    catalogPlugin("insurance.carriers", "Carriers"),
+    catalogPlugin("insurance.quote-autos", "Vehicle quotes"),
+    catalogPlugin("custom.quotes-ui", "Extra quotes"),
+    catalogPlugin("procurement.licitaciones", "Bids"),
+    catalogPlugin("procurement.licitaciones-mcp", "Offers"),
+    catalogPlugin("custom.unrelated", "Other"),
+  ]);
+  renderStore({ onChanged: vi.fn() });
+  await screen.findByText("Other");
+  const button = (name: string) => screen.getByRole("button", { name });
+  const checkbox = (name: string) => screen.getByRole("checkbox", { name });
+  const visiblePlugins = () =>
+    screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+  fireEvent.click(button("Filtros"));
+  fireEvent.click(checkbox("LaborApp"));
+  fireEvent.click(button("Ver resultados"));
+  expect(visiblePlugins()).toEqual(["Advice", "Cases"]);
+  expect(screen.queryByRole("button", { name: "Eliminar todos" })).toBeNull();
+  fireEvent.click(button("Filtros (1)"));
+  fireEvent.click(checkbox("Aseguradoras"));
+  fireEvent.click(checkbox("Licitaciones"));
+  fireEvent.click(button("Ver resultados"));
+  expect(visiblePlugins()).toHaveLength(7);
+  expect(screen.getByTestId("current-route")).toHaveTextContent(
+    "?category=laborapp&category=aseguradoras&category=licitaciones",
+  );
+  fireEvent.click(button("Quitar categoría LaborApp"));
+  fireEvent.click(button("Quitar categoría Aseguradoras"));
+  expect(visiblePlugins()).toEqual(["Bids", "Offers"]);
+  fireEvent.click(checkbox("Seleccionar visibles"));
+  expect(screen.getByText("2 seleccionados")).toBeVisible();
+  fireEvent.click(button("Quitar categoría Licitaciones"));
+  expect(visiblePlugins()).toHaveLength(8);
+  expect(checkbox("Seleccionar Carriers")).not.toBeChecked();
+  expect(checkbox("Seleccionar Offers")).toBeChecked();
+  expect(screen.getByTestId("current-route")).toHaveTextContent(/^\/$/);
+});
+
+it("combines multiple declared categories with status and text without counting older or bundled releases", async () => {
+  const finance = {
+    id: "finance",
+    label: "Finance",
+    labels: { es: "Gestión financiera" },
+  };
+  const active = { enabled: true, version: "1.2.0" };
+  mockCatalog(
+    [
+      {
+        ...catalogPlugin("custom.books", "Books", [finance, "Operations"]),
+        version: "1.10.0",
+        installed: active,
+      },
+      {
+        ...catalogPlugin("custom.books", "Old books", ["Archive"]),
+        version: "1.2.0",
+        installed: active,
+      },
+      catalogPlugin("custom.orders", "Orders", ["OPERATIONS"]),
+      catalogPlugin("custom.bundled", "Bundled", ["Hidden"]),
+      {
+        ...catalogPlugin("insurance.override", "Override", ["Custom"]),
+        declarations: {
+          navigationSections: [{ id: "secondary", label: "Secondary" }],
+        },
+      },
+      item,
+    ],
+    ["custom.bundled"],
+  );
+  render(
+    <MemoryRouter
+      initialEntries={["/plugins?tenantId=7&category=FINANCE&category=finance"]}
+    >
+      <PluginStoreManager onChanged={vi.fn()} hideBundledPlugins />
+      <CurrentRoute />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("Books")).toBeVisible();
+  expect(screen.getByText("Mostrando 1 de 4 plugins")).toBeVisible();
+  const button = (name: string) => screen.getByRole("button", { name });
+  fireEvent.click(button("Filtros (1)"));
+  const options = within(screen.getByRole("group", { name: "Categorías" }));
+  const choice = (name: string) => options.getByRole("checkbox", { name });
+  expect(choice("Gestión financiera")).toBeChecked();
+  expect(choice("Operations")).toHaveAccessibleDescription("2");
+  expect(options.getAllByRole("checkbox")).toHaveLength(4);
+  expect(choice("Sin categoría")).not.toBeChecked();
+  expect(choice("Custom")).not.toBeChecked();
+  fireEvent.click(choice("Operations"));
+  expect(screen.getByRole("dialog")).toHaveTextContent(
+    "Mostrando 2 de 4 plugins",
+  );
+  fireEvent.click(button("Activos"));
+  expect(choice("Operations")).toHaveAccessibleDescription("1");
+  fireEvent.click(button("Ver resultados"));
+  expect(screen.getByTestId("current-route")).toHaveTextContent(
+    "/plugins?tenantId=7&category=finance&category=operations",
+  );
+  expect(screen.getByText("Mostrando 1 de 4 plugins")).toBeVisible();
+  expect(screen.queryByText("Orders")).toBeNull();
+  fireEvent.click(button("Filtros (3)"));
+  fireEvent.click(button("Limpiar filtros"));
+  fireEvent.click(button("Ver resultados"));
+  expect(screen.getByTestId("current-route")).toHaveTextContent(
+    "/plugins?tenantId=7",
+  );
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "  GESTION Financiera  " } });
+  expect(screen.getByText("Books")).toBeVisible();
+  expect(screen.getByText("Mostrando 1 de 4 plugins")).toBeVisible();
+  fireEvent.click(button("Filtros"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Sin categoría" }));
+  fireEvent.click(button("Ver resultados"));
+  expect(
+    screen.getByText("No hay coincidencias para esta búsqueda."),
+  ).toBeVisible();
+  fireEvent.click(button("Limpiar búsqueda y filtros"));
+  expect(search).toHaveValue("");
+  expect(screen.getByText("Mostrando 4 de 4 plugins")).toBeVisible();
+});
+
+it("localizes legacy navigation categories and searches them without accents", async () => {
+  mockCatalog([
+    {
+      ...catalogPlugin("insurance.activities", "Activities"),
+      declarations: {
+        navigationSections: [
+          { id: "tasks", label: "Tasks", labels: { pt: "Gestão de tarefas" } },
+        ],
+      },
+    },
+    item,
+  ]);
+  render(
+    <MemoryRouter>
+      <PluginStoreManager onChanged={vi.fn()} />
+      <CurrentRoute />
+    </MemoryRouter>,
+    { locale: "pt" },
+  );
+  await screen.findByText("Activities");
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "gestao" },
+  });
+  expect(screen.getByText("Activities")).toBeVisible();
+  expect(screen.queryByText("Demo")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Filtros" }));
+  expect(
+    screen.getByRole("checkbox", { name: "Seguradoras" }),
+  ).not.toBeChecked();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Gestão de tarefas" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ver resultados" }));
+  expect(screen.getByTestId("current-route")).toHaveTextContent(
+    "?category=tasks",
+  );
+  expect(
+    screen.getByRole("button", { name: "Remover categoria Gestão de tarefas" }),
+  ).toBeVisible();
 });
 
 it("opens the analytics category from Connections and keeps unrelated plugins out of the results", async () => {

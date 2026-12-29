@@ -2,9 +2,17 @@
   "format": "savia.extension",
   "formatVersion": 1,
   "id": "custom.http-echo",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "label": "Eco HTTP (demo)",
   "description": "Demuestra conectores declarativos: llama un endpoint del tenant con secretos.",
+  "categories": [
+    {
+      "id": "integrations",
+      "label": "Integrations",
+      "labels": { "es": "Integraciones", "pt": "Integrações" }
+    },
+    "HTTP"
+  ],
   "labels": {
     "en": "HTTP echo (demo)",
     "pt": "Eco HTTP (demo)"
