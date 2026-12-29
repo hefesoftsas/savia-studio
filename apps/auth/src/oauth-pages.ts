@@ -5,6 +5,7 @@ import {
 } from "@savia/tenant-host/branding";
 import { parseTenantSlugFromHostname } from "@savia/tenant-host";
 import { renderOAuthSurface } from "./login-ui";
+import type { McpConsentAccount } from "./tenant-mcp-consent";
 import { oauthUiCssForBranding } from "./oauth-ui-css";
 
 const securityHeaders = {
@@ -112,11 +113,14 @@ function mfaEnrollmentPage(
   );
 }
 
-function consentPage(branding?: TenantBranding): Response {
+function consentPage(
+  branding?: TenantBranding,
+  mcpAccount?: McpConsentAccount,
+): Response {
   return htmlResponse(
     page(
       `Autorizar ${branding?.displayName ?? "Savia"}`,
-      renderOAuthSurface("consent", { branding }),
+      renderOAuthSurface("consent", { branding, mcpAccount }),
     ),
   );
 }
@@ -167,6 +171,7 @@ function styleResponse(branding?: TenantBranding): Response {
 export function oauthPageResponse(
   request: Request,
   options?: {
+    mcpAccount?: McpConsentAccount;
     restartUrl?: string;
     branding?: TenantBranding;
     emailAvailable?: boolean;
@@ -227,7 +232,7 @@ export function oauthPageResponse(
     case "/api/auth/mfa-enroll":
       return mfaEnrollmentPage(branding, options?.restartUrl);
     case "/api/auth/consent":
-      return consentPage(branding);
+      return consentPage(branding, options?.mcpAccount);
     case "/api/auth/email-verified":
       return verifiedPage(
         branding,
@@ -713,9 +718,35 @@ const oauthUiScript = String.raw`(() => {
 
   function renderConsentDetails() {
     const params = new URLSearchParams(oauthQuery || "");
+    const change = document.querySelector("[data-oauth-switch-account]");
+    if (change && oauthQuery) {
+      change.addEventListener("click", () => {
+        if (authenticationPending || redirecting) return;
+        // Continue this exact signed request, including its PKCE challenge.
+        navigateTo("/api/auth/login?" + oauthQuery, true);
+      });
+      change.disabled = false;
+    }
     const client = params.get("client_id");
     const clientTarget = document.querySelector("[data-oauth-client]");
-    if (client && clientTarget) clientTarget.textContent = "La aplicación " + client + " solicita acceso a tu cuenta.";
+    if (client && clientTarget) {
+      clientTarget.textContent = "La aplicación " + client + " solicita acceso a tu cuenta.";
+      const details = document.querySelector("[data-oauth-client-details]");
+      const id = document.querySelector("[data-oauth-client-id]");
+      const redirect = params.get("redirect_uri");
+      if (details && id && redirect) {
+        // Display the callback host, never a self-declared client name or
+        // the full redirect URI, which can contain private parameters.
+        try {
+          const target = new URL(redirect);
+          if (target.protocol === "https:" || target.protocol === "http:") {
+            clientTarget.textContent = "Al autorizar, volverás a " + target.host + ".";
+            id.textContent = client;
+            details.hidden = false;
+          }
+        } catch { /* Keep the client identifier for other callback formats. */ }
+      }
+    }
     const scopeList = document.querySelector("[data-oauth-scopes]");
     if (!scopeList) return;
     for (const scope of (params.get("scope") || "").split(" ").filter(Boolean)) {

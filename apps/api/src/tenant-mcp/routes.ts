@@ -439,6 +439,7 @@ export function registerTenantMcpRoutes(
         row.name,
         tools.filter((tool) => allowed.has(tool.id) && (!tool.write || write)),
         async (request) => app.fetch(request, c.env),
+        scoped.memberships.length > 0,
       );
     },
   );

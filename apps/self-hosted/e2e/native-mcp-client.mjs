@@ -225,7 +225,14 @@ export async function withNativeMcpClient(
       }
     }
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    // A native helper may still be removing its last temporary files after
+    // the app server exits. Retry transient directory races, then fail loudly.
+    rmSync(home, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 }
 

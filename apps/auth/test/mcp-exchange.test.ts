@@ -298,6 +298,19 @@ it.each([
     expect(recoveredConsent.pathname).toBe("/api/auth/consent");
     expect(recoveredConsent.searchParams.get("client_id")).toBe(client_id);
     expect(recoveredConsent.searchParams.get("state")).toBe("test-state");
+    if (id) {
+      const accountPage = await worker.fetch(
+        new Request(recoveredConsent, { headers: { cookie: recoveredCookie } }),
+        env,
+      );
+      expect(accountPage.status).toBe(200);
+      expect(accountPage.headers.get("cache-control")).toBe("no-store");
+      const page = await accountPage.text();
+      expect(page).toContain(email);
+      expect(page).toContain("data-oauth-switch-account");
+      // A second tab must not approve the request under a different session.
+      expect((await submitConsent(recoveredConsent, cookie)).status).toBe(401);
+    }
     const consent = await submitConsent(recoveredConsent, recoveredCookie);
     expect(consent.status).toBe(200);
     const approved = (await consent.json()) as { url: string };
@@ -332,6 +345,23 @@ it.each([
     };
     expect(credentials.refresh_token).toBeTruthy();
     expect((await exchange(credentials.access_token, id)).status).toBe(200);
+    if (id) {
+      // A remembered grant must still let the user change accounts.
+      const reconnect = await worker.fetch(
+        new Request(`${runtime.issuer}/oauth2/authorize?${query}`, {
+          headers: { cookie: recoveredCookie },
+        }),
+        env,
+      );
+      expect(reconnect.status).toBe(302);
+      const target = new URL(
+        reconnect.headers.get("location")!,
+        runtime.apiResource,
+      );
+      expect(target.pathname).toBe("/api/auth/consent");
+      expect(target.searchParams.get("resource")).toBe(resource);
+      expect(target.searchParams.get("code_challenge")).toBe(challenge);
+    }
     if (variant === "custom-handle") {
       expect(
         (

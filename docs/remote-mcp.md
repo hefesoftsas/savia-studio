@@ -67,6 +67,28 @@ disabled feature or lost permission can make selected operations unavailable.
 Review the new plugin version in the editor before enabling its replacement
 operations.
 
+### Choosing the account for a personal tool
+
+When connecting or reconnecting a tenant URL, check the callback host and
+the email on the consent page. If the email differs from the one you use
+in that workspace, choose **Use another account** (**Usar otra cuenta**).
+Sign in to Savia, check the workspace and server names, then authorize
+the client. Use the original server URL. You can leave its operation
+selection unchanged.
+
+Personal plugin tools in a commercial workspace require an active membership
+there. A platform administrator without that membership can still authorize
+the other permitted tools on a mixed server. A personal tool call from that
+connection returns an OAuth challenge with a reconnection message. If the
+client does not offer to sign in again, reconnect the server in the client's
+settings. Switching accounts never changes the owner of a recording or
+assigns the earlier token to the new account.
+
+An empty session list from an authorized member means that the current page
+has no sessions for that account in that workspace. Check the cursor and
+compare with **Recordings → Recorded sessions** in Savia. Imported audio files
+use the separate recordings list.
+
 Tenant discovery includes the server title, a description, the Savia website
 and an icon on the configured resource origin. A client may maintain separate
 listing details for a connected app. The two public form management tools list
