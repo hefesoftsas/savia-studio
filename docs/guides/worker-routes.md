@@ -97,6 +97,7 @@ headers and release-catalog fallback.
 
 ```sh
 bun install --frozen-lockfile
+bun install --cwd infra/pulumi --frozen-lockfile --ignore-scripts
 bun run --cwd apps/api test ./test/runtime-router.test.ts ./test/lazy-crypto-key.test.ts ./test/warm-contract.test.ts ./test/warm-public-routes.test.ts
 bun run --cwd packages/studio-server test ./test/studio-router.test.ts
 bun run --cwd apps/admin test ./src/edge-gateway.test.ts ./build/release-ui.test.ts ./build/offline-shell-assets.test.ts ./src/features/studio-engine/test/extension-screens.test.tsx
@@ -112,6 +113,11 @@ for a release without embedded Flows. For a hosted release, run both checks
 after assembling the pinned plugin overlay. The [Preview release lanes](preview-release-lanes.md)
 describe artifact publication. A Wrangler dry run checks bundling without
 changing remote Workers, secrets or storage.
+
+The Store test builds a ZIP in memory to check the collision between a
+compiled plugin and an uploaded plugin with the same ID. Uploading it changes
+the catalog. Only installation activates its route. A second workspace keeps
+the compiled entry when the first disables or re-enables its copy.
 
 To exercise uploaded ZIPs, pack the example port first. With the matching
 hosted plugin sources present, also pack the required base port before its UI.
