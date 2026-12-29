@@ -457,6 +457,14 @@ jobs:
           SAVIA_FLOWS_BACKUP_KEY: ${{ secrets.SAVIA_FLOWS_BACKUP_KEY }}
           SAVIA_RUNTIME_OPERATION_DIRECTORY: ${{ runner.temp }}/savia-runtime
 
+      - name: Verify deployed Preview migration history
+        if: ${{ success() && !cancelled() && steps.managed_runtime.outcome == 'success' }}
+        run: node scripts/apply-d1-migrations.mjs --check --migrations-dir "$RUNNER_TEMP/savia-release/migrations"
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_DATABASE_ID: ${{ env.SAVIA_DOMAIN_D1_ID }}
+
       - name: Verify the deployed Preview catalog
         id: store_current
         if: ${{ success() && !cancelled() && needs.plan.outputs.store_plugins_changed == 'true' }}

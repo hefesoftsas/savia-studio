@@ -1,5 +1,7 @@
 import { summaryConfigurationStatements } from "./record-summaries";
 import { recordIndexStatements } from "./record-performance";
+import { getRecordCounts } from "./record-read-state";
+import { sameRecordSchema } from "./schema-presentation";
 import { dialectFor } from "@savia/db/dialect";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -261,6 +263,36 @@ export async function createObject(
   }
   return object;
 }
+// The first migration after a visual change archives the compatible values.
+// A screen edit may also advance the version without any migration. Existing
+// snapshots identify legacy migrations, even before we recorded their kind.
+async function restoreArchiveVersion(
+  db: D1Database,
+  tenant: string,
+  name: string,
+  version: number,
+  currentVersion: number,
+) {
+  const presentation = dialectFor(db).jsonType(
+    "v.definition",
+    "$.presentationOnly",
+  );
+  const boundary = await db
+    .prepare(
+      `SELECT v.version FROM studio_schema_versions v
+     WHERE v.tenant_id=? AND v.object_name=? AND v.version>? AND v.version<=?
+       AND (${presentation} = 'false' OR EXISTS (
+         SELECT 1 FROM studio_schema_data d
+         WHERE d.tenant_id=v.tenant_id AND d.object_name=v.object_name
+           AND d.version=v.version-1
+       ))
+     ORDER BY v.version LIMIT 1`,
+    )
+    .bind(tenant, name, version, currentVersion)
+    .first<number>("version");
+  return boundary === null ? version : boundary - 1;
+}
+
 export async function previewSchema(
   db: D1Database,
   tenant: string,
@@ -301,20 +333,49 @@ export async function previewSchema(
     Object.values(migration.rename).length
   )
     return fail("Dos campos no pueden renombrarse al mismo destino.", 422);
+  if (
+    !migration.drop.length &&
+    !migration.coerce.length &&
+    !Object.keys(migration.rename).length &&
+    sameRecordSchema(previous, next)
+  ) {
+    const { activeCount } = await getRecordCounts(db, tenant, name);
+    return {
+      previous,
+      next,
+      migration,
+      presentationOnly: true,
+      records: [],
+      valid: true,
+      changed: 0,
+      total: activeCount,
+      errors: [],
+    };
+  }
   const { results: rows } = await db
     .prepare(
       "SELECT * FROM studio_records WHERE tenant_id=? AND object_name=? AND deleted_at IS NULL",
     )
     .bind(tenant, name)
     .all<any>();
+  const archiveVersion =
+    restoreVersion === undefined
+      ? null
+      : await restoreArchiveVersion(
+          db,
+          tenant,
+          name,
+          restoreVersion,
+          previous.version ?? 1,
+        );
   const archived =
-    restoreVersion !== undefined
+    archiveVersion !== null
       ? (
           await db
             .prepare(
               "SELECT record_id,data FROM studio_schema_data WHERE tenant_id=? AND object_name=? AND version=?",
             )
-            .bind(tenant, name, restoreVersion)
+            .bind(tenant, name, archiveVersion)
             .all<any>()
         ).results
       : [];
@@ -405,6 +466,7 @@ export async function previewSchema(
     previous,
     next,
     migration,
+    presentationOnly: false,
     records: changed,
     valid: errors.length === 0,
     changed: changed.filter(
@@ -414,69 +476,16 @@ export async function previewSchema(
     errors,
   };
 }
-export async function publishSchema(
+
+function recordMigrationStatements(
   db: D1Database,
   tenant: string,
   name: string,
-  input: unknown,
-  migrationInput?: unknown,
-  restoreVersion?: number,
+  preview: Awaited<ReturnType<typeof previewSchema>>,
 ) {
-  await assertLocalCollection(db, tenant, name);
-  const preview = await previewSchema(
-      db,
-      tenant,
-      name,
-      input,
-      migrationInput,
-      restoreVersion,
-    ),
-    { previous, next, records } = preview;
-  if (next.version !== previous.version) throw new SchemaVersionConflict();
-  if (!preview.valid)
-    return fail(
-      "No se puede publicar: " +
-        preview.errors
-          .slice(0, 5)
-          .map((e) => `${e.id}: ${e.error}`)
-          .join("; "),
-      409,
-    );
-  const nextVersion = (previous.version ?? 1) + 1,
-    definition = {
-      ...next,
-      version: nextVersion,
-      created_at: previous.created_at,
-    };
-  const g = guard(
-    db,
-    "SELECT version=? AND created_at=? FROM studio_objects WHERE tenant_id=? AND name=?",
-    [previous.version, previous.created_at, tenant, name],
-  );
-  const count = guard(
-    db,
-    "SELECT count(*)=? FROM studio_records WHERE tenant_id=? AND object_name=? AND deleted_at IS NULL",
-    [records.length, tenant, name],
-  );
-  const relationGuards: D1PreparedStatement[] = [];
-  for (const record of records)
-    relationGuards.push(
-      ...(await checkRelations(db, tenant, next, record.after)),
-    );
+  if (preview.presentationOnly) return [];
+  const { previous, next, records } = preview;
   const statements = [
-    ...recordSummaryConfigurationLock(
-      db,
-      JSON.stringify(previous.config.performance?.summaries ?? []) !==
-        JSON.stringify(next.config.performance?.summaries ?? []),
-    ),
-    g.start,
-    count.start,
-    ...relationGuards,
-    db
-      .prepare(
-        "INSERT INTO studio_schema_versions(tenant_id,object_name,version,definition) VALUES (?,?,?,?) ON CONFLICT DO NOTHING",
-      )
-      .bind(tenant, name, previous.version, JSON.stringify(previous)),
     db
       .prepare(
         "DELETE FROM studio_unique_values WHERE tenant_id=? AND object_name=?",
@@ -516,7 +525,88 @@ export async function publishSchema(
       rg.end,
     );
   }
+  return statements;
+}
+
+export async function publishSchema(
+  db: D1Database,
+  tenant: string,
+  name: string,
+  input: unknown,
+  migrationInput?: unknown,
+  restoreVersion?: number,
+) {
+  const preview = await previewSchema(
+      db,
+      tenant,
+      name,
+      input,
+      migrationInput,
+      restoreVersion,
+    ),
+    { previous, next, records, presentationOnly } = preview;
+  if (next.version !== previous.version) throw new SchemaVersionConflict();
+  if (!preview.valid)
+    return fail(
+      "No se puede publicar: " +
+        preview.errors
+          .slice(0, 5)
+          .map((e) => `${e.id}: ${e.error}`)
+          .join("; "),
+      409,
+    );
+  const nextVersion = (previous.version ?? 1) + 1,
+    definition = {
+      ...next,
+      version: nextVersion,
+      created_at: previous.created_at,
+    };
+  const g = guard(
+    db,
+    "SELECT version=? AND created_at=? FROM studio_objects WHERE tenant_id=? AND name=?",
+    [previous.version, previous.created_at, tenant, name],
+  );
+  const count = presentationOnly
+    ? null
+    : guard(
+        db,
+        "SELECT count(*)=? FROM studio_records WHERE tenant_id=? AND object_name=? AND deleted_at IS NULL",
+        [records.length, tenant, name],
+      );
+  const relationGuards: D1PreparedStatement[] = [];
+  for (const record of records)
+    relationGuards.push(
+      ...(await checkRelations(db, tenant, next, record.after)),
+    );
+  const summariesChanged =
+    !presentationOnly &&
+    JSON.stringify(previous.config.performance?.summaries ?? []) !==
+      JSON.stringify(next.config.performance?.summaries ?? []);
+  const statements = [
+    ...recordSummaryConfigurationLock(db, summariesChanged),
+    g.start,
+    ...(count ? [count.start] : []),
+    ...relationGuards,
+    db
+      .prepare(
+        "INSERT INTO studio_schema_versions(tenant_id,object_name,version,definition) VALUES (?,?,?,?) ON CONFLICT DO NOTHING",
+      )
+      .bind(tenant, name, previous.version, JSON.stringify(previous)),
+    ...recordMigrationStatements(db, tenant, name, preview),
+  ];
+  // The access trigger can preserve the policy revision only when the
+  // matching, server-classified history entry is already in this transaction.
   statements.push(
+    db
+      .prepare(
+        "INSERT INTO studio_schema_versions(tenant_id,object_name,version,definition) VALUES (?,?,?,?)",
+      )
+      .bind(
+        tenant,
+        name,
+        nextVersion,
+        JSON.stringify({ ...definition, presentationOnly }),
+      ),
     db
       .prepare(
         "UPDATE studio_objects SET label=?,description=?,config=?,version=? WHERE tenant_id=? AND name=?",
@@ -529,11 +619,6 @@ export async function publishSchema(
         tenant,
         name,
       ),
-    db
-      .prepare(
-        "INSERT INTO studio_schema_versions(tenant_id,object_name,version,definition) VALUES (?,?,?,?)",
-      )
-      .bind(tenant, name, nextVersion, JSON.stringify(definition)),
     audit(
       db,
       tenant,
@@ -543,26 +628,25 @@ export async function publishSchema(
       {
         before: previous,
         after: definition,
+        presentationOnly,
         migration: preview.migration,
         restoreVersion,
       },
     ),
-    count.end,
+    ...(count ? [count.end] : []),
     g.end,
   );
-  statements.push(
-    ...(await recordIndexStatements(
-      db,
-      tenant,
-      name,
-      previous.config.performance?.indexes,
-      next.config.performance?.indexes,
-    )),
-  );
-  if (
-    JSON.stringify(previous.config.performance?.summaries ?? []) !==
-    JSON.stringify(next.config.performance?.summaries ?? [])
-  )
+  if (!presentationOnly)
+    statements.push(
+      ...(await recordIndexStatements(
+        db,
+        tenant,
+        name,
+        previous.config.performance?.indexes,
+        next.config.performance?.indexes,
+      )),
+    );
+  if (summariesChanged)
     statements.push(
       ...summaryConfigurationStatements(
         db,

@@ -1281,6 +1281,18 @@ export const studioMessages = {
     "Excluir seus dados",
   ],
   "Revisar impacto": ["Revisar impacto", "Review impact", "Revisar impacto"],
+  "Solo cambia la presentación. Los registros conservarán sus datos y su versión.":
+    [
+      "Solo cambia la presentación. Los registros conservarán sus datos y su versión.",
+      "Only the presentation will change. Records will keep their data and version.",
+      "Apenas a apresentação mudará. Os registros manterão seus dados e sua versão.",
+    ],
+  "Cambiarán los valores de %{v1} de %{v2} registros. La migración actualizará la versión de todos los registros activos.":
+    [
+      "Cambiarán los valores de %{v1} de %{v2} registros. La migración actualizará la versión de todos los registros activos.",
+      "Values will change in %{v1} of %{v2} records. The migration will update the version of every active record.",
+      "Os valores mudarão em %{v1} de %{v2} registros. A migração atualizará a versão de todos os registros ativos.",
+    ],
   "registros cambiarán": [
     "registros cambiarán",
     "records will change",

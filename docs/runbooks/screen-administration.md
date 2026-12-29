@@ -32,6 +32,22 @@ once. Restoring from **Versions** opens the restored form as the new current
 version. A background refresh keeps the draft on the version it was opened
 with until you reload or successfully save it.
 
+For native collections, **Review impact** tells you when only the presentation
+changes. Editing a label, translating an option, moving fields or adjusting the
+layout saves a new form version and an audit entry. Record versions, timestamps,
+unique values and the synchronization cursor stay unchanged. A pending offline
+edit can still use its original record version.
+
+Changing an option's stored value, a formula, a validation rule or a conditional
+section can affect records. Studio validates the collection for these changes
+and for explicit field migrations, even when the preview reports zero changed
+values. A conflicting record edit still requires review.
+
+Restoring a presentation version also preserves current record values. If a
+later migration removed a field, Studio uses the snapshot taken just before
+that migration to recover missing values. A label change does not create a
+separate backup of the records.
+
 If the published form changes during editing, Studio keeps your draft and
 offers **Reload and discard draft**. Studio reloads the current form directly
 from the server. The draft stays open if the server cannot supply the current

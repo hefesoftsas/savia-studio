@@ -347,6 +347,123 @@ it("reindexes missing field values when collection schema changes", async () => 
   expect(after.sortKeys!.length).toBeGreaterThan(before.sortKeys!.length);
 });
 
+it("updates visual metadata without rewriting records or advancing the replica revision", async () => {
+  const s = await open();
+  const manifest = {
+    name: "people",
+    object: {
+      config: { fields: { name: { type: "Textbox", label: "Name" } } },
+    } as never,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+  };
+  await s.refreshManifest([manifest]);
+  await s.applyPull("people", {
+    documents: [doc("a", "Server")],
+    cursor: "cursor-1",
+    hasMore: false,
+  });
+  await s.mutate("people", "update", "a", { name: "Draft" }, 1);
+  const row = await s.db.records.get(["people", "a"]);
+  const state = await s.db.syncState.get("people");
+  const outbox = await s.db.outbox.toArray();
+  const updated = vi.fn();
+  s.db.records.hook("updating", updated);
+  const changes = vi.fn();
+  const unsubscribe = s.subscribeQueryChanges(changes);
+  try {
+    await vi.waitFor(() => expect(changes).toHaveBeenCalled());
+    changes.mockClear();
+    const next = {
+      ...manifest,
+      schemaVersion: 2,
+      object: {
+        config: { fields: { name: { type: "Textbox", label: "Full name" } } },
+      } as never,
+    };
+    await s.refreshManifest([next]);
+    await vi.waitFor(() =>
+      expect(changes).toHaveBeenCalledWith(
+        expect.objectContaining({ metadataChanged: true }),
+      ),
+    );
+    expect(updated).not.toHaveBeenCalled();
+    expect(await s.db.records.get(["people", "a"])).toEqual(row);
+    expect(await s.db.syncState.get("people")).toEqual(state);
+    expect(await s.db.outbox.toArray()).toEqual(outbox);
+    expect(await s.db.collections.get("people")).toEqual(next);
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("reindexes relation keys when their membership changes at the same schema version", async () => {
+  const s = await open();
+  const manifest = {
+    name: "people",
+    object: {
+      config: { fields: { groups: { type: "Lookup", config: {} } } },
+    } as never,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+  };
+  await s.refreshManifest([manifest]);
+  await s.applyPull("people", {
+    documents: [{ ...doc("a", "Server"), groups: ["g1", "g2"] }],
+    cursor: "cursor-1",
+    hasMore: false,
+  });
+  const before = await s.db.syncState.get("people");
+  const next = {
+    ...manifest,
+    object: {
+      config: {
+        fields: { groups: { type: "Lookup", config: { relation: "groups" } } },
+      },
+    } as never,
+  };
+  await s.refreshManifest([next]);
+  const row = await s.db.records.get(["people", "a"]);
+  expect(
+    row?.sortKeys?.filter((key) => key[1] === "groups:members"),
+  ).toHaveLength(2);
+  const after = await s.db.syncState.get("people");
+  expect(after?.dataRevision).not.toBe(before?.dataRevision);
+  expect(after?.cursor).toBe("cursor-1");
+  await s.refreshManifest([manifest]);
+  expect(
+    (await s.db.records.get(["people", "a"]))?.sortKeys?.some(
+      (key) => key[1] === "groups:members",
+    ),
+  ).toBe(false);
+});
+
+it("reindexes added and removed field names at the same schema version", async () => {
+  const s = await open();
+  await s.applyPull("people", {
+    documents: [doc("a", "Server")],
+    cursor: "cursor-1",
+    hasMore: false,
+  });
+  const manifest = (fields: Record<string, unknown>) => ({
+    name: "people",
+    object: { config: { fields } } as never,
+    capability: "read-write" as const,
+    schemaVersion: 1,
+  });
+  await s.refreshManifest([manifest({ added: { type: "Textbox" } })]);
+  const keys = (await s.db.records.get(["people", "a"]))!.sortKeys!;
+  expect(keys.some((key) => key[1] === "added:ASC:active")).toBe(true);
+  const revision = (await s.db.syncState.get("people"))?.dataRevision;
+  await s.refreshManifest([manifest({})]);
+  expect(
+    (await s.db.records.get(["people", "a"]))!.sortKeys!.some(
+      (key) => key[1] === "added:ASC:active",
+    ),
+  ).toBe(false);
+  expect((await s.db.syncState.get("people"))?.dataRevision).not.toBe(revision);
+});
+
 describe("collection query changes", () => {
   it("publishes a first catalog without refetching the server page before hydration", async () => {
     const s = await openLocalStore(crypto.randomUUID());

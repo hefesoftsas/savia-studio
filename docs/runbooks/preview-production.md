@@ -119,6 +119,11 @@ routes/DNS/certificates before use.
 
 ## Automated health verification
 
+After the managed runtime plan succeeds, Preview checks the domain D1 migration
+ledger against the SQL filenames in the frozen release. The read-only check
+blocks release evidence if any migration is missing or unknown. The ledger uses
+the full filename, so migrations with the same numeric prefix remain distinct.
+
 The check verifies public DNS/TLS and health when the public request is accepted.
 Cloudflare Bot Fight Mode can challenge GitHub-hosted runners. A challenge alone
 never counts as healthy: CI additionally opens a short-lived authenticated

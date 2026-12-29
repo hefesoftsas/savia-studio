@@ -1729,6 +1729,14 @@ type DesignerProps = {
   onSaved: () => void;
 };
 
+type PublicationImpact = {
+  valid: boolean;
+  changed: number;
+  total: number;
+  presentationOnly?: boolean;
+  errors?: { id: string; error: string }[];
+};
+
 type DesignerSessionProps = DesignerProps & {
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
@@ -1755,7 +1763,10 @@ function Editor({
   });
   const [mode, setMode] = useState<EditorMode>("design");
   const [error, setError] = useState("");
-  const [impact, setImpact] = useState<any>();
+  const [impact, setImpact] = useState<{
+    key: string;
+    result: PublicationImpact;
+  }>();
   const [renames, setRenames] = useState<Record<string, string>>({});
   const [drop, setDrop] = useState<string[]>([]);
   const [newFieldId, setNewFieldId] = useState("");
@@ -2097,17 +2108,21 @@ function Editor({
         : t("No se pudo completar la operación."),
     );
   }
+  async function reviewDraft() {
+    validateActions();
+    const { data } = await request<{ data: PublicationImpact }>(
+      `/objects/${object.name}/preview`,
+      "POST",
+      { object: draft, migration },
+    );
+    setImpact({ key: candidateKey, result: data });
+    return data;
+  }
   async function inspect() {
     setError("");
     setBusy(true);
     try {
-      validateActions();
-      const result = await request(`/objects/${object.name}/preview`, "POST", {
-        object: draft,
-        migration,
-      });
-      setImpact({ key: candidateKey, result: result.data });
-      return result.data;
+      await reviewDraft();
     } catch (e) {
       reportError(e);
     } finally {
@@ -2135,13 +2150,8 @@ function Editor({
     setError("");
     setBusy(true);
     try {
-      validateActions();
-      const result = await request(`/objects/${object.name}/preview`, "POST", {
-        object: draft,
-        migration,
-      });
-      setImpact({ key: candidateKey, result: result.data });
-      if (!result.data.valid) {
+      const result = await reviewDraft();
+      if (!result.valid) {
         setError(
           t("La configuración necesita correcciones antes de publicarse."),
         );
@@ -2572,10 +2582,34 @@ function Editor({
               <p>
                 {checked.valid
                   ? t("Configuración válida")
-                  : t("Se encontraron incompatibilidades")}{" "}
-                · {checked.changed} {t("registros cambiarán")}
+                  : t("Se encontraron incompatibilidades")}
+                {(!checked.valid ||
+                  checked.presentationOnly === undefined ||
+                  !checked.total) && (
+                  <>
+                    {" "}
+                    · {checked.changed} {t("registros cambiarán")}
+                  </>
+                )}
               </p>
-              {checked.errors?.map((e: any, index: number) => (
+              {checked.valid && checked.presentationOnly && (
+                <p>
+                  {t(
+                    "Solo cambia la presentación. Los registros conservarán sus datos y su versión.",
+                  )}
+                </p>
+              )}
+              {checked.valid &&
+                checked.presentationOnly === false &&
+                checked.total > 0 && (
+                  <p>
+                    {t(
+                      "Cambiarán los valores de %{v1} de %{v2} registros. La migración actualizará la versión de todos los registros activos.",
+                      { v1: checked.changed, v2: checked.total },
+                    )}
+                  </p>
+                )}
+              {checked.errors?.map((e, index) => (
                 <p role="alert" key={index}>
                   {e.id}: {e.error}
                 </p>

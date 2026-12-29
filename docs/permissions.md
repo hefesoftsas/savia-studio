@@ -61,6 +61,12 @@ The manifest is scoped to the authenticated user, workspace and policy revision.
 
 The server records which IDs it offered each principal and revision. When a row stops matching, it sends a removal only to a principal previously offered that row. Hidden record IDs are not broadcast as removals.
 
+Publishing a native form with presentation changes alone preserves the policy
+revision. The server classifies the change during publication. The database
+checks the screen identity, adjacent schema versions and matching configurations
+in the same transaction. Structural publications, unverified configuration
+writes and actual permission changes still invalidate scoped cursors.
+
 Online policy changes clear old replicas and cursors before further submissions. Pending work is quarantined rather than replayed automatically. Row removals and field redactions override optimistic local copies; quarantined snapshots cannot be restored through acknowledgements, conflict resolution or discard operations. Quarantined work is excluded from normal recovery previews and remains unavailable for automatic replay.
 
 Offline revocation is bounded by the existing twelve-hour authenticated lease; it is not instantaneous on a disconnected device. A server authorization rejection blocks local access instead of falling back to an offline session. Revocation cannot undo data already seen or copied outside the application.

@@ -12,6 +12,7 @@ import {
   getRecord,
   parseObject,
   parseRecord,
+  transaction,
 } from "./services";
 import {
   policyFor,
@@ -22,7 +23,12 @@ import {
   requireRecordAccess,
   requireWriteAccess,
 } from "./access-authorization";
-import { decideRecord } from "@savia/studio-shared/access-evaluator";
+import {
+  decideRecord,
+  projectRecord,
+} from "@savia/studio-shared/access-evaluator";
+import type { AccessPolicy } from "@savia/studio-shared/access-control";
+import type { StudioRecord } from "@savia/studio-shared/metadata";
 import { visibleAccessObject } from "./access-middleware";
 import { disabledSolutionObjects } from "./solution-state";
 
@@ -52,6 +58,95 @@ async function capability(
     return "remote" as const;
   return "read-write" as const;
 }
+
+// Replicas and tombstones share a fixed metadata allowlist. Author identity
+// is an input to the access decision and is never copied into the replica.
+function syncMetadata(record: StudioRecord) {
+  return {
+    id: record.id,
+    _version: record._version,
+    created_at: record.created_at,
+    updated_at: record.updated_at,
+    deleted_at: record.deleted_at,
+  };
+}
+
+function projectSyncDocument(
+  policy: AccessPolicy,
+  name: string,
+  record: StudioRecord,
+): StudioRecord | null {
+  const input = accessRecord(record);
+  const decision = decideRecord(policy, `collection:${name}`, "read", input);
+  if (!decision.allowed) return null;
+  return { ...projectRecord(input, decision).values, ...syncMetadata(record) };
+}
+
+async function projectSyncPage(
+  db: D1Database,
+  policy: AccessPolicy | undefined,
+  name: string,
+  records: StudioRecord[],
+) {
+  const removedIds: string[] = [];
+  if (!policy || !records.length) return { documents: records, removedIds };
+
+  const visible: string[] = [];
+  const candidates: string[] = [];
+  const projected = records.map((record) => {
+    const document = record.deleted_at
+      ? null
+      : projectSyncDocument(policy, name, record);
+    if (document) visible.push(record.id);
+    else candidates.push(record.id);
+    return document;
+  });
+
+  // JSON arrays keep the bind count independent of page size on both engines.
+  const ids = dialectFor(db).jsonEach("input.ids", "$", "ids");
+  const scope = [policy.principalId, policy.scope, policy.revision, name];
+  const statements: D1PreparedStatement[] = [];
+  if (candidates.length)
+    statements.push(
+      db
+        .prepare(
+          `SELECT record_id FROM studio_access_deliveries
+         WHERE principal_id=? AND scope=? AND revision=? AND object_name=?
+           AND record_id IN (SELECT ids.value FROM (SELECT ? AS ids) input, ${ids})`,
+        )
+        .bind(...scope, JSON.stringify(candidates)),
+    );
+  if (visible.length)
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO studio_access_deliveries(principal_id,scope,revision,object_name,record_id)
+         SELECT ?,?,?,?,ids.value FROM (SELECT ? AS ids) input, ${ids}
+         WHERE TRUE ON CONFLICT DO NOTHING`,
+        )
+        .bind(...scope, JSON.stringify(visible)),
+    );
+  // accessDatabase checks the permission revision in this same transaction.
+  const results = await transaction(db, statements);
+  const prior = candidates.length
+    ? (results[0].results as { record_id: string }[])
+    : [];
+  const delivered = new Set(prior.map((row) => row.record_id));
+  const documents: StudioRecord[] = [];
+  for (const [index, record] of records.entries()) {
+    const document = projected[index];
+    if (document) documents.push(document);
+    else if (delivered.has(record.id)) {
+      removedIds.push(record.id);
+      documents.push({
+        ...syncMetadata(record),
+        deleted_at: record.deleted_at ?? record.updated_at,
+      });
+    }
+  }
+  return { documents, removedIds };
+}
+
 const mutationSchema = z
   .object({
     mutationId: z.string().min(1).max(200),
@@ -217,56 +312,12 @@ export function registerLocalSync(
       .all();
     const page = results.slice(0, limit);
     if (page.length) sequence = Number(page.at(-1)!.sequence);
-    const documents = [];
-    const removedIds: string[] = [];
-    for (const row of page) {
-      const record = parseRecord(row);
-      if (!policy) {
-        documents.push(record);
-        continue;
-      }
-      const delivered = await db
-        .prepare(
-          "SELECT 1 FROM studio_access_deliveries WHERE principal_id=? AND scope=? AND revision=? AND object_name=? AND record_id=?",
-        )
-        .bind(
-          policy.principalId,
-          policy.scope,
-          policy.revision,
-          name,
-          record.id,
-        )
-        .first();
-      if (
-        !record.deleted_at &&
-        decideRecord(policy, `collection:${name}`, "read", accessRecord(record))
-          .allowed
-      ) {
-        await db.batch([
-          db
-            .prepare(
-              "INSERT INTO studio_access_deliveries(principal_id,scope,revision,object_name,record_id) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
-            )
-            .bind(
-              policy.principalId,
-              policy.scope,
-              policy.revision,
-              name,
-              record.id,
-            ),
-        ]);
-        documents.push(projectCrmRecord(policy, name, record));
-      } else if (delivered) {
-        removedIds.push(record.id);
-        documents.push({
-          id: record.id,
-          _version: record._version,
-          created_at: record.created_at,
-          updated_at: record.updated_at,
-          deleted_at: record.deleted_at ?? record.updated_at,
-        });
-      }
-    }
+    const { documents, removedIds } = await projectSyncPage(
+      db,
+      policy,
+      name,
+      page.map(parseRecord),
+    );
     return c.json({
       documents,
       removedIds,
@@ -439,16 +490,7 @@ export function registerLocalSync(
           .first();
         const record = master ? parseRecord(master) : null;
         const data =
-          record && policy
-            ? decideRecord(
-                policy,
-                `collection:${name}`,
-                "read",
-                accessRecord(record),
-              ).allowed
-              ? projectCrmRecord(policy, name, record)
-              : null
-            : record;
+          record && policy ? projectSyncDocument(policy, name, record) : record;
         return c.json(
           {
             error: "The record changed. Resolve against the current master.",
