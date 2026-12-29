@@ -93,11 +93,13 @@ String(process.pid)
 ], { stdio: "inherit" });
 `,
   );
-  runtime = spawn(process.execPath, ["scripts/dev-api-runtime.mjs"], {
+  // The local stack starts this launcher with Node.js. The test runner's
+  // executable is Bun and has different signal and process-group semantics.
+  runtime = spawn("node", ["scripts/dev-api-runtime.mjs"], {
     cwd: root,
     env: {
       PATH: `${root}:${process.env.PATH}`,
-      SAVIA_TEST_NODE: process.execPath,
+      SAVIA_TEST_NODE: "node",
       SAVIA_TEST_WORKER: worker,
       CRASH_ONCE: termination === "transient failure" ? "1" : "",
       SAVIA_FLOWS_ENABLED: "0",
@@ -117,7 +119,9 @@ String(process.pid)
     });
   assert.equal(await (await checkPort()).text(), "ok");
 
-  const exit = once(runtime, "exit", { signal: AbortSignal.timeout(5000) });
+  // The server inherits stdout. Wait for that descriptor to close so the
+  // assertion observes the entire worker group, including its last child.
+  const exit = once(runtime, "close", { signal: AbortSignal.timeout(5000) });
   if (termination === "launcher hangup") runtime.kill("SIGHUP");
   else process.kill(runtimeGroup, "SIGTERM");
   assert.deepEqual(await exit, [7, null]);
@@ -176,7 +180,7 @@ process.kill = (pid, signal) => {
 `,
   );
   const runtime = spawn(
-    process.execPath,
+    "node",
     ["--import", platformEperm, "scripts/dev-api-runtime.mjs"],
     {
       cwd: root,

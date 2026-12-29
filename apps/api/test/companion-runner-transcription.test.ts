@@ -97,13 +97,18 @@ it("serves only authorized audio slices and removes the source after transcripti
   };
   const claimNext = async () => {
     let claim: Claim | null = null;
+    // The claim becomes available only after the 16 MiB R2 write completes.
+    // Bound each wait independently and stop as soon as the job is visible.
     await expect
-      .poll(async () => {
-        const response = await send("/claim", { capabilities });
-        const body = await response.json<{ data: Claim | null }>();
-        claim = body.data;
-        return claim;
-      })
+      .poll(
+        async () => {
+          const response = await send("/claim", { capabilities });
+          const body = await response.json<{ data: Claim | null }>();
+          claim = body.data;
+          return claim;
+        },
+        { interval: 100, timeout: 10_000 },
+      )
       .toMatchObject({ id: expect.any(String) });
     if (!claim) throw new Error("Missing Runner audio claim");
     return claim as Claim;
