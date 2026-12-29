@@ -15,14 +15,26 @@ fn compile_macos_capture_helper() {
         PathBuf::from(env::var("OUT_DIR").expect("cargo output dir")).join("savia-capture-macos");
     println!("cargo:rerun-if-changed={}", source.display());
     println!("cargo:rerun-if-changed={}", info_plist.display());
+    println!("cargo:rerun-if-changed=tauri.conf.json");
 
-    if !source.exists() {
-        return;
-    }
+    // Swift otherwise targets the build host, which can differ from the app.
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        _ => panic!("Unsupported macOS capture architecture"),
+    };
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("tauri.conf.json")).expect("Invalid Tauri configuration");
+    let minimum = config["bundle"]["macOS"]["minimumSystemVersion"]
+        .as_str()
+        .expect("Missing minimum macOS version");
+    let target = format!("{arch}-apple-macosx{minimum}");
 
     let result = Command::new("xcrun")
         .args([
             "swiftc",
+            "-target",
+            &target,
             "-O",
             "-framework",
             "CoreAudio",
