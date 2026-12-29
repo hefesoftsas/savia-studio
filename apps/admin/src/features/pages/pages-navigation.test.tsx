@@ -219,6 +219,18 @@ it("uses the latest saved version when deleting from an open sidebar dialog", as
   await waitFor(() => expect(deletes).toEqual(["notes?version=2"]));
   await waitFor(() => expect(router.state.location.pathname).toBe("/pages"));
 });
+it("does not submit a prepared deletion after ownership changes", async () => {
+  const { api, deletes } = setup("/pages/notes");
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Delete Launch notes" }),
+  );
+  const confirm = await screen.findByRole("button", { name: "Delete page" });
+  const page = await new PagesClient(api).get("notes");
+  act(() => publishPageChange({ api, page: { ...page, role: "editor" } }));
+  await userEvent.click(confirm);
+  await screen.findByRole("alert");
+  expect(deletes).toEqual([]);
+});
 it("confirms sidebar deletion and removes the page only after confirmation", async () => {
   const { deletes } = setup("/pages/project");
   await userEvent.click(

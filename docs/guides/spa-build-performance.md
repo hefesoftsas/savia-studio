@@ -27,6 +27,13 @@ The initial stylesheet includes the Office list and the storage icons used by
 My Day. Office loads sharing controls on demand and the service worker keeps
 the panel code available offline. Sharing permissions still require the API.
 
+When an editable page or folder opens, its sidebar prepares the creation
+menu. For owners it also prepares the delete confirmation. An open document
+can then use those components after a deployment retires their script URLs.
+The page index and read-only views do not request these modules on entry.
+The tab keeps component code only. Opening a dialog does not change data,
+and deletion still requires confirmation, ownership and the current version.
+
 Deferred features and independently released screens use one shared Tailwind
 utility sheet. Imported styles remain active after navigation. Both Admin
 build checks reject a utility sheet that could hide the desktop sidebar by

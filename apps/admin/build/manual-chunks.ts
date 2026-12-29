@@ -23,6 +23,7 @@ const adminChunks = new Map([
 
   ["features/pages/home-messages.ts", "pages-home"],
   ["features/pages/index-client.ts", "pages-home"],
+  ["features/pages/page-actions.ts", "pages-home"],
   ["features/pages/page-events.ts", "pages-home"],
   ["features/pages/page-listing.tsx", "pages-home"],
   ["features/tenant-pages-search/messages.ts", "pages-home"],
