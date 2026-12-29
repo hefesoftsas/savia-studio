@@ -6,6 +6,7 @@ import {
 } from "@/i18n/core";
 import type { AppLocale } from "@/i18n/app-locale";
 import { agendaMessages } from "./agenda-messages";
+import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { MeetingLinkActions } from "@/components/meeting-link-actions";
 import {
   useCallback,
@@ -859,6 +860,22 @@ export function useMyDayAgenda(
     [dayKey, range, personalIntegrations],
   );
 
+  async function refreshAgenda() {
+    await Promise.all([refresh(), sources.refresh(), bookings.refresh()]);
+  }
+
+  useRealtimeRefresh({
+    topics: ["personal-integrations"],
+    enabled: Boolean(personalIntegrations),
+    refreshScope: personalIntegrations,
+    refresh: () => {
+      // An inventory read started before this hint may still be in flight.
+      // Let every dashboard consumer join the replacement request.
+      personalIntegrations?.clearCache?.();
+      return refreshAgenda();
+    },
+  });
+
   useEffect(() => {
     if (!record) return;
     const listener = (next: AgendaSnapshot) => {
@@ -899,12 +916,23 @@ export function useMyDayAgenda(
     const resume = () => {
       if (visible()) void refresh(true);
     };
+    // Local connection changes must supersede any earlier inventory read,
+    // including when this agenda is already mounted in the dashboard.
+    const connectionsChanged = () => void refresh();
     window.addEventListener("focus", resume);
     window.addEventListener("online", resume);
+    window.addEventListener(
+      "savia:personal-integrations-changed",
+      connectionsChanged,
+    );
     document.addEventListener("visibilitychange", resume);
     return () => {
       window.removeEventListener("focus", resume);
       window.removeEventListener("online", resume);
+      window.removeEventListener(
+        "savia:personal-integrations-changed",
+        connectionsChanged,
+      );
       document.removeEventListener("visibilitychange", resume);
     };
   }, [personalIntegrations, refresh]);
@@ -1038,9 +1066,7 @@ export function useMyDayAgenda(
         setFeedback(calendarConnectionChanged);
       }
     },
-    refresh: async () => {
-      await Promise.all([refresh(), sources.refresh(), bookings.refresh()]);
-    },
+    refresh: refreshAgenda,
   };
 }
 

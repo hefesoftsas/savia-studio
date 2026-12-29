@@ -1,6 +1,5 @@
 import { intlLocale, useAppLocale, useMessages } from "@/i18n/core";
 import { agendaMessages } from "@/features/my-day-widgets/agenda-messages";
-import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import type { AppServices } from "@/app-services";
 import { MyDayWidgetsSection } from "@/features/my-day-widgets/section";
 import {
@@ -21,10 +20,6 @@ export function MyDayPage({
   const t = useMessages(agendaMessages);
   const [day] = useState(() => startOfLocalDay(new Date()));
   const agenda = useMyDayAgenda(services.personalIntegrations);
-  useRealtimeRefresh({
-    topics: ["personal-integrations"],
-    refresh: () => agenda.refresh(),
-  });
   const providers = new Intl.ListFormat(intlLocale(locale)).format(
     agenda.calendarProviders.map(calendarProviderLabel),
   );

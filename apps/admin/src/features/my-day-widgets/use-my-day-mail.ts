@@ -417,9 +417,16 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
     if (!client) return;
     ++revision.current;
     pending.current = null;
-    client.clearCache?.();
     if (canRefreshMail()) void refresh();
   }, [client, refresh]);
+  const refreshAfterHint = useCallback(async () => {
+    const head = pending.current?.kind === "head" ? pending.current : null;
+    const request = revision.current;
+    // A hint received during a head read needs one later inventory check.
+    // The realtime hook coalesces additional hints while this is pending.
+    if (head) await head.promise;
+    if (request === revision.current) await refresh();
+  }, [refresh]);
   useEffect(() => {
     knownMessages.current.clear();
     continuations.current.clear();
@@ -475,7 +482,7 @@ export function useMyDayMail(client: PersonalMailLike | undefined): MailState {
   useRealtimeRefresh({
     topics: ["personal-integrations"],
     enabled: Boolean(client) && active,
-    refresh,
+    refresh: refreshAfterHint,
   });
   const dismissNewMessages = useCallback(() => {
     setSnapshot((current) => ({ ...current, newMessageCount: 0 }));

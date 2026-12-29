@@ -13,6 +13,16 @@ import {
   appLocaleWrapperFor,
 } from "./app-locale-test-wrapper";
 
+const realtime = vi.hoisted(() => ({
+  refresh: undefined as (() => Promise<void>) | undefined,
+}));
+vi.mock("@/realtime/use-realtime-refresh", () => ({
+  useRealtimeRefresh: ({ refresh }: { refresh: () => Promise<void> }) => {
+    realtime.refresh = refresh;
+    return { changed: false, reload: refresh, status: "connected" };
+  },
+}));
+
 function renderHook<Props, Result>(
   callback: (props: Props) => Result,
   options?: { initialProps?: Props },
@@ -25,6 +35,7 @@ function renderHook<Props, Result>(
 
 afterEach(() => {
   cleanup();
+  realtime.refresh = undefined;
   vi.restoreAllMocks();
 });
 const message = (id: string) => ({
@@ -57,6 +68,34 @@ function service() {
     sendMail: vi.fn(),
   };
 }
+
+it("checks connections again after a realtime hint during the initial inventory read", async () => {
+  const client = service();
+  let finishInitial!: (connections: (typeof gmailConnection)[]) => void;
+  client.listConnections.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishInitial = resolve;
+      }),
+  );
+  client.listConnections.mockResolvedValue([replacementConnection]);
+  const { result } = renderHook(() => useMyDayMail(client));
+  expect(finishInitial).toBeTypeOf("function");
+
+  let refresh!: Promise<void>;
+  act(() => {
+    refresh = realtime.refresh!();
+  });
+  expect(client.listConnections).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finishInitial([gmailConnection]);
+    await refresh;
+  });
+  expect(client.listConnections).toHaveBeenCalledTimes(2);
+  expect(result.current.connections[0]?.updatedAt).toBe(
+    replacementConnection.updatedAt,
+  );
+});
 
 it("clears inbox history, cursors, and notices for a replaced account before its messages load", async () => {
   const client = service();

@@ -11,6 +11,9 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
+import { getSessionGeneration, rotateSessionScope } from "@/auth/session-scope";
+import { readKey } from "@/queries/query-keys";
+import { beginLogout, resumeSessionReads } from "@/auth/logout-progress";
 import type {
   PersonalIntegrationConnection,
   PersonalIntegrationProvider,
@@ -163,7 +166,7 @@ function createServices() {
       listConnections: vi.fn().mockResolvedValue([]),
       createConnectSession: vi.fn().mockResolvedValue({
         token: "opaque-connect-session",
-        expiresAt: "2026-01-01T01:00:00.000Z",
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
         connectUrl: "https://connect.nango.example.test",
         apiUrl: "https://nango.example.test",
       }),
@@ -274,6 +277,409 @@ describe("PersonalIntegrationsPage", () => {
       screen.getAllByRole("button", { name: "Conectar" })[0],
     ).toBeEnabled();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps saved accounts and their status when the catalog omits or disables their services", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    vi.mocked(client.listProviders).mockResolvedValue([
+      { ...providers[1]!, availability: "unavailable" },
+      providers[2]!,
+    ]);
+    vi.mocked(client.listConnections).mockResolvedValue([
+      connectedDrive,
+      {
+        ...connectedDrive,
+        id: "mail",
+        provider: "gmail",
+        externalAccountLabel: "mail@example.test",
+      },
+    ]);
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/member@example.com/)).toBeVisible();
+    expect(screen.getByText(/mail@example.test/)).toBeVisible();
+    expect(screen.getAllByText("Conectada")).toHaveLength(2);
+    expect(
+      screen.getAllByRole("button", { name: "No disponible" }),
+    ).toHaveLength(2);
+    for (const button of screen.getAllByRole("button", {
+      name: "No disponible",
+    }))
+      expect(button).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Conectar" })).toBeEnabled();
+    expect(screen.queryByText(/Aún no hay cuentas conectadas/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("filters to connected services, refreshes both lists and restores all rows when the last account disappears", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    vi.mocked(client.listConnections).mockResolvedValueOnce([
+      connectedDrive,
+      {
+        ...connectedDrive,
+        id: "mail",
+        provider: "gmail",
+        status: "reconnect_required",
+      },
+    ]);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+    const filter = await screen.findByRole("button", {
+      name: "Conectadas (1)",
+    });
+    await user.click(filter);
+    expect(filter).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Google Drive")).toBeVisible();
+    expect(screen.queryByText("Gmail")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Microsoft" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Todas" }));
+    expect(screen.getByText("Gmail")).toBeVisible();
+    await user.click(filter);
+    await user.click(
+      screen.getByRole("button", { name: "Actualizar conexiones" }),
+    );
+    expect(
+      await screen.findByText(/Aún no hay cuentas conectadas/),
+    ).toBeVisible();
+    expect(screen.getByText("Gmail")).toBeVisible();
+    expect(screen.queryByText(/member@example.com/)).toBeNull();
+    expect(client.listConnections).toHaveBeenCalledTimes(2);
+    expect(client.listProviders).toHaveBeenCalledTimes(2);
+    expect(client.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("does not read personal accounts until the connections tab opens", async () => {
+    const services = createServices();
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/my-integrations?tab=crm"]}>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("heading", { name: "CRM" });
+    expect(services.personalIntegrations.listProviders).not.toHaveBeenCalled();
+    expect(
+      services.personalIntegrations.listConnections,
+    ).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("tab", { name: "Cuentas y Conexiones" }));
+    expect(await screen.findByText("Google Drive")).toBeVisible();
+    expect(services.personalIntegrations.listConnections).toHaveBeenCalledTimes(
+      1,
+    );
+  });
+
+  it("requires confirmation for the displayed account and closes it when the account changes", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    vi.mocked(client.listConnections)
+      .mockResolvedValueOnce([connectedDrive])
+      .mockResolvedValue([
+        {
+          ...connectedDrive,
+          id: "new-account",
+          externalAccountLabel: "other@example.test",
+        },
+      ]);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+    const button = await screen.findByRole("button", { name: "Desconectar" });
+    await user.click(button);
+    const modal = await screen.findByRole("dialog", {
+      name: "¿Desconectar Google Drive?",
+    });
+    expect(modal).toHaveTextContent("member@example.com");
+    expect(client.disconnect).not.toHaveBeenCalled();
+    await user.click(within(modal).getByRole("button", { name: "Cancelar" }));
+    expect(button).toHaveFocus();
+    expect(client.disconnect).not.toHaveBeenCalled();
+    await user.click(button);
+    await act(async () => {
+      await realtime.refreshes["personal-integrations"]?.();
+    });
+    expect(await screen.findByText(/other@example.test/)).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(client.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("closes a confirmation when a reauthorization reuses the same connection ID", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    const cache = createAdminQueryClient();
+    vi.mocked(client.listConnections).mockResolvedValue([connectedDrive]);
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+      cache,
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Desconectar" }),
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent("member@example.com");
+    act(() => {
+      cache.setQueryData(
+        readKey(
+          {
+            sessionGeneration: getSessionGeneration(),
+            kind: "principal",
+            id: "current",
+          },
+          "personal-integrations",
+          { list: "connections" },
+        ),
+        [
+          {
+            ...connectedDrive,
+            externalAccountLabel: "new@example.test",
+            updatedAt: "2026-01-03T00:00:00Z",
+          },
+        ],
+      );
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText(/new@example.test/)).toBeVisible();
+    expect(client.disconnect).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403])(
+    "rechecks read access after a %i action without replaying the write",
+    async (status) => {
+      const services = createServices();
+      const client = services.personalIntegrations;
+      const denied = new ApiClientError(status, "DENIED", "sensitive details");
+      vi.mocked(client.listConnections).mockResolvedValue([connectedDrive]);
+      vi.mocked(client.disconnect).mockRejectedValueOnce(denied);
+      render(
+        <MemoryRouter>
+          <PersonalIntegrationsPage services={services} />
+        </MemoryRouter>,
+        createAdminQueryClient(),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Desconectar" }),
+      );
+      if (status === 401)
+        vi.mocked(client.listConnections).mockRejectedValue(denied);
+      await userEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Desconectar",
+        }),
+      );
+      await waitFor(() =>
+        expect(client.listConnections).toHaveBeenCalledTimes(2),
+      );
+      expect(client.listProviders).toHaveBeenCalledTimes(2);
+      if (status === 401) {
+        expect(
+          await screen.findByText(/Vuelve a iniciar sesión/),
+        ).toBeVisible();
+        expect(screen.queryByText(/member@example.com/)).toBeNull();
+      } else {
+        expect(
+          await screen.findByText(/No tienes permiso para gestionar/),
+        ).toBeVisible();
+        expect(await screen.findByText(/member@example.com/)).toBeVisible();
+      }
+      expect(screen.queryByText(/sensitive details/)).toBeNull();
+      expect(client.disconnect).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("retains a successful disconnect when the verification read fails", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    vi.mocked(client.listConnections)
+      .mockResolvedValueOnce([connectedDrive])
+      .mockRejectedValueOnce(new Error("temporarily offline"));
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Desconectar" }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Desconectar",
+      }),
+    );
+    expect(
+      await screen.findByText(/No pudimos cargar el estado/),
+    ).toBeVisible();
+    expect(screen.queryByText(/member@example.com/)).toBeNull();
+    expect(screen.queryByText("Conectada")).toBeNull();
+    expect(client.disconnect).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(
+      await screen.findByText(/Aún no hay cuentas conectadas/),
+    ).toBeVisible();
+    expect(client.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards an open confirmation and the active-only filter on a session change", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    vi.mocked(client.listConnections)
+      .mockResolvedValueOnce([connectedDrive])
+      .mockResolvedValue([
+        {
+          ...connectedDrive,
+          id: "new",
+          provider: "gmail",
+          externalAccountLabel: "next@example.test",
+        },
+      ]);
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Conectadas (1)" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Desconectar" }));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    act(() => rotateSessionScope("principal-change"));
+    expect(await screen.findByText(/next@example.test/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Todas" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(/member@example.com/)).toBeNull();
+    expect(client.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("keeps a just-connected account visible when the follow-up inventory fails", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    vi.mocked(client.listConnections)
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error("network"));
+    let notify: ((event: unknown) => void) | undefined;
+    const nangoFactory: PersonalNangoConnectFactory = () => ({
+      openConnectUI: ({ onEvent }) => {
+        notify = onEvent;
+      },
+    });
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage
+          services={services}
+          nangoFactory={nangoFactory}
+        />
+      </MemoryRouter>,
+    );
+    await userEvent.click(
+      (await screen.findAllByRole("button", { name: "Conectar" }))[0]!,
+    );
+    expect(
+      screen
+        .getAllByRole("button", { name: "Conectar" })
+        .every((button) => (button as HTMLButtonElement).disabled),
+    ).toBe(true);
+    await act(async () =>
+      notify?.({ type: "connect", connectionId: "opaque" }),
+    );
+    expect(
+      await screen.findByText(/No pudimos cargar el estado/),
+    ).toBeVisible();
+    expect(screen.getByText(/member@example.com/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Desconectar" })).toBeDisabled();
+    expect(client.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a slow inventory response that predates a confirmed connection", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    let resolveOld!: (connections: PersonalIntegrationConnection[]) => void;
+    const oldInventory = new Promise<PersonalIntegrationConnection[]>(
+      (resolve) => {
+        resolveOld = resolve;
+      },
+    );
+    vi.mocked(client.listConnections)
+      .mockResolvedValueOnce([])
+      .mockReturnValueOnce(oldInventory)
+      .mockResolvedValue([connectedDrive]);
+    let notify!: (event: unknown) => void | Promise<void>;
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage
+          services={services}
+          nangoFactory={() => ({
+            openConnectUI({ onEvent }) {
+              notify = onEvent;
+            },
+          })}
+        />
+      </MemoryRouter>,
+    );
+    await userEvent.click(
+      (await screen.findAllByRole("button", { name: "Conectar" }))[0]!,
+    );
+    let previous: unknown;
+    act(() => {
+      previous = realtime.refreshes["personal-integrations"]?.();
+    });
+    expect(client.listConnections).toHaveBeenCalledTimes(2);
+    await act(async () => notify({ type: "connect", connectionId: "opaque" }));
+    expect(await screen.findByText(/member@example.com/)).toBeVisible();
+    await act(async () => {
+      resolveOld([]);
+      await previous;
+    });
+    expect(client.listConnections).toHaveBeenCalledTimes(3);
+    expect(
+      screen.getByRole("button", { name: "Conectadas (1)" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Desconectar" })).toBeEnabled();
+    expect(client.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not expose cached accounts or restart reads during logout", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    vi.mocked(client.listConnections).mockResolvedValue([connectedDrive]);
+    const view = render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+    await screen.findByText(/member@example.com/);
+    let finish!: ReturnType<typeof beginLogout>;
+    try {
+      act(() => {
+        finish = beginLogout();
+      });
+      expect(screen.queryByText(/member@example.com/)).toBeNull();
+      act(() => {
+        rotateSessionScope("logout");
+        finish(true);
+      });
+      expect(client.listConnections).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("button", { name: "Desconectar" })).toBeNull();
+    } finally {
+      view.unmount();
+      finish?.();
+      resumeSessionReads();
+    }
   });
 
   it("shows authenticated Companion Runner status in personal connections", async () => {
@@ -525,6 +931,10 @@ describe("PersonalIntegrationsPage", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Desconectar" }),
     );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Desconectar" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(/mantenimiento/);
     expect(screen.getByText(/member@example.com/)).toBeVisible();
     expect(client.disconnect).toHaveBeenCalledTimes(1);
@@ -724,7 +1134,7 @@ describe("PersonalIntegrationsPage", () => {
 
     expect(screen.queryByText(/member@example.com/)).not.toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "No pudimos cargar el estado de las integraciones.",
+      "No tienes permiso para ver estas conexiones.",
     );
     expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
   });
