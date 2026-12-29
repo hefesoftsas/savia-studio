@@ -124,11 +124,20 @@ describe("Companion downloads", () => {
     expect(
       await screen.findByRole("button", { name: "Reintentar" }),
     ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Ver versiones en GitHub" }),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/hefesoftsas/savia-studio/releases",
+    );
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Reintentar" }));
     expect(
       await screen.findByRole("link", { name: /^Descargar Android/ }),
     ).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "Ver versiones en GitHub" }),
+    ).not.toBeInTheDocument();
   });
 });

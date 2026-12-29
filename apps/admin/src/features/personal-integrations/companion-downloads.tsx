@@ -166,6 +166,14 @@ export function CompanionDownloads() {
           <Button variant="outline" onClick={() => setAttempt(attempt + 1)}>
             {t("Reintentar")}
           </Button>
+          <a
+            href={`${repository}/releases`}
+            className="text-sm text-primary underline underline-offset-4"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("Ver versiones en GitHub")}
+          </a>
         </div>
       )}
       {state.status === "ready" && !release && (
