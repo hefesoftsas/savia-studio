@@ -106,6 +106,40 @@ describe("Companion download catalog", () => {
   });
 
   it.each([
+    new TypeError("connection reset"),
+    new DOMException("timeout", "AbortError"),
+  ])(
+    "tries public discovery after a 200 response with a failed body (%s)",
+    async (error) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("["));
+        },
+        pull(controller) {
+          controller.error(error);
+        },
+      });
+      const upstream = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(stream, { status: 200 }))
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(Response.json(sample));
+      vi.stubGlobal("fetch", upstream);
+      const request = new Request(
+        "https://fallback.test/companion-downloads.json",
+      );
+      const handler = createCompanionDownloadsHandler();
+      expect((await handler(request)).status).toBe(503);
+      expect(upstream).toHaveBeenNthCalledWith(
+        2,
+        "https://github.com/hefesoftsas/savia-studio/releases.atom",
+        expect.objectContaining({ credentials: "omit", redirect: "manual" }),
+      );
+      expect(await (await handler(request)).json()).toEqual(sample);
+    },
+  );
+
+  it.each([
     "unrelated feed",
     "stable release",
     "missing file",

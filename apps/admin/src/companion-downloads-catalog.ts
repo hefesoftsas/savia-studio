@@ -116,14 +116,19 @@ function validateCatalog(value: unknown): CatalogRelease[] {
   });
 }
 
+class CatalogTransferError extends Error {}
+
 async function readTextBounded(response: Response): Promise<string> {
-  if (!response.body) throw new Error("Missing catalog response body");
+  if (!response.body)
+    throw new CatalogTransferError("Missing catalog response body");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(() => {
+        throw new CatalogTransferError("Catalog response interrupted");
+      });
       if (done) break;
       length += value.byteLength;
       if (length > maxPayloadBytes) {
@@ -300,7 +305,7 @@ async function fetchCatalog(): Promise<string> {
       response.status === 429 ||
       response.status >= 500
     ) {
-      await response?.body?.cancel();
+      await response?.body?.cancel().catch(() => undefined);
       return publicReleaseCatalog();
     }
     if (!response.ok) throw new Error("Release catalog unavailable");
@@ -309,6 +314,10 @@ async function fetchCatalog(): Promise<string> {
     if (new TextEncoder().encode(body).byteLength > maxPayloadBytes)
       throw new Error("Release catalog too large");
     return body;
+  } catch (error) {
+    // Only a failed transfer qualifies. Reject malformed or oversized data.
+    if (error instanceof CatalogTransferError) return publicReleaseCatalog();
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
