@@ -34,6 +34,12 @@ const WORKER_ROLES = [
 const COMMAND_LABELS = [
   "auth-init",
   "auth-init:session",
+  "auth-init:auth-bridge-rejected",
+  "auth-init:revision-mismatch",
+  "auth-init:initialization-failed",
+  "auth-init:upstream-rejected",
+  "auth-init:transport-failed",
+  "auth-init:readiness-mismatch",
   "migrations",
   "flows-migrations",
   "quiesce:flows-drain",
