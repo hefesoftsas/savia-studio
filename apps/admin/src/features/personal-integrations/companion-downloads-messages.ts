@@ -61,6 +61,11 @@ export const companionDownloadMessages = {
       "Não foi possível consultar os downloads. Verifique sua conexão e tente novamente.",
     ],
   Reintentar: ["Reintentar", "Retry", "Tentar novamente"],
+  "Ver versiones en GitHub": [
+    "Ver versiones en GitHub",
+    "View releases on GitHub",
+    "Ver versões no GitHub",
+  ],
   "Todavía no hay una versión de Companion publicada para descargar.": [
     "Todavía no hay una versión de Companion publicada para descargar.",
     "No Companion release has been published for download yet.",
