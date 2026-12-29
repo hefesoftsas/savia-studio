@@ -2,23 +2,18 @@ import { migrationStatements } from "./migration-statements";
 import { WorkflowRepository } from "../src/workflows/repository";
 import { processWorkflows } from "../src/workflows/runtime";
 import { beforeAll, afterAll, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { createObject, publishSchema } from "../src/schema";
 import { createRecord } from "../src/services";
 import { historyDatabase } from "../src/record-history-storage";
 import { createStudioApp } from "../src/index";
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 let db: D1Database;
 const tenant = "history-mutations";
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   db = platform.env.DB;
   for (const name of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))

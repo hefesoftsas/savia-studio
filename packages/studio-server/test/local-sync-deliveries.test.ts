@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import type { AccessPolicy } from "@savia/studio-shared/access-control";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { createStudioApp } from "../src/index";
@@ -33,12 +33,9 @@ const accessPolicy: AccessPolicy = {
   ],
 };
 const app = createStudioApp(tenant, { principalId, accessPolicy });
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   const db = platform.env.DB;
   for (const file of readdirSync("migrations")
     .filter((f) => f.endsWith(".sql"))

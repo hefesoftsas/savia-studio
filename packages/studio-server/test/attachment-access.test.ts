@@ -1,15 +1,14 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { AccessGrant } from "@savia/studio-shared/access-control";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { createStudioApp } from "../src/index";
-import type { Env } from "../src/context";
 import { migrationStatements } from "./migration-statements";
 
 const tenant = "tenant:101";
 const object = "attachment_access";
-let platform: Awaited<ReturnType<typeof getPlatformProxy<Env["Bindings"]>>>;
+let platform: StudioTestPlatform;
 
 function scopedApp(principalId: string, action: "create" | "update") {
   const grant: AccessGrant = {
@@ -72,10 +71,7 @@ async function result(response: Response, status: number) {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   const db = platform.env.DB;
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))

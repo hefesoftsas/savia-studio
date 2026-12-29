@@ -1,6 +1,6 @@
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import type {
@@ -9,9 +9,7 @@ import type {
 } from "@savia/studio-shared/access-control";
 import { accessDatabase } from "../src/access-authorization";
 import { createStudioApp } from "../src/index";
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 const app = createStudioApp("history", { principalId: "alice" });
 const request = (
   path: string,
@@ -94,10 +92,7 @@ function scoped(name: string, p: AccessPolicy) {
     );
 }
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort())

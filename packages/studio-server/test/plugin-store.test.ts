@@ -4,7 +4,7 @@ import deploymentWorker, {
   deploymentTenants,
 } from "../../../scripts/plugin-deployment/worker";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import {
   existsSync,
   readFileSync,
@@ -23,9 +23,7 @@ import {
 } from "../src/plugin-store";
 import { verifyPluginEntryGrant } from "@savia/studio-shared/plugin-entry-grant";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 
 // --- Escritor ZIP mínimo (stored + deflated) para las pruebas ---
 
@@ -307,10 +305,7 @@ function raceStoreWritesAfterRead(db: D1Database): D1Database {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())

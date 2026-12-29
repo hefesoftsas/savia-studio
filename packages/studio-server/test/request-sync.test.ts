@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform } from "./platform";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { migrationStatements } from "./migration-statements";
 import { createObject } from "../src/schema";
@@ -84,10 +84,7 @@ function service(fetch: (cursor: string) => Promise<Response>) {
 }
 
 it("resumes a failed row, pages multiple rows, keeps the cursor between schedule runs, and scopes writes", async () => {
-  const studio = await getPlatformProxy<{ DB: D1Database }>({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  const studio = await createStudioPlatform();
   const db = studio.env.DB;
   const tenant = "tenant:8801";
   const otherTenant = "tenant:8802";
@@ -243,10 +240,7 @@ it("resumes a failed row, pages multiple rows, keeps the cursor between schedule
 }, 90_000);
 
 it("serializes overlapping scheduled runs for the same cursor", async () => {
-  const studio = await getPlatformProxy<{ DB: D1Database }>({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  const studio = await createStudioPlatform();
   const db = studio.env.DB;
   const tenant = "tenant:8811";
   const owner = "local-owner";

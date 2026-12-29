@@ -1,12 +1,9 @@
 import { migrationStatements } from "./migration-statements";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 
 export async function notificationFixture() {
-  const platform = await getPlatformProxy<{ DB: D1Database }>({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  const platform = await createStudioPlatform();
   for (const name of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort()) {

@@ -1,6 +1,6 @@
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { makeConfig, type StudioObject } from "@savia/studio-shared/metadata";
 import {
@@ -17,14 +17,11 @@ import {
   getRecord,
   restoreRecord,
 } from "../src/services";
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 let db: D1Database;
 const tenant = "integrity";
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   db = platform.env.DB;
   for (const name of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))

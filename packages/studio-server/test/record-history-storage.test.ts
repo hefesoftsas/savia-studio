@@ -1,18 +1,15 @@
 import { beforeAll, afterAll, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { batchSerializationKey, registerDialect } from "@savia/db/dialect";
 import { postgresDialect } from "@savia/db/postgres-dialect";
 import {
   historyDatabase,
   purgeExpiredRecordHistory,
 } from "../src/record-history-storage";
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 let db: D1Database;
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   db = platform.env.DB;
   await db.exec(
     "CREATE TABLE studio_objects(tenant_id TEXT,name TEXT,config TEXT); CREATE TABLE studio_records(tenant_id TEXT,object_name TEXT,id TEXT,data TEXT,version INTEGER DEFAULT 1,deleted_at TEXT); CREATE TABLE fail_guard(valid INTEGER CHECK(valid=1));",

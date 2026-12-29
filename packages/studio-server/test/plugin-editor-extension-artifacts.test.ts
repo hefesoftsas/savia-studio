@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { migrationStatements } from "./migration-statements";
 import {
@@ -16,9 +16,7 @@ import { registerDialect } from "@savia/db/dialect";
 import { postgresDialect } from "@savia/db/postgres-dialect";
 import { PLUGIN_EDITOR_VSCODE_VERSION } from "@savia/studio-shared/plugin-editor-extensions";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; FILES: R2Bucket }>>
->;
+let platform: StudioTestPlatform;
 const tenant = "artifact-scope-test";
 const digest = "b".repeat(64);
 const metadata = {
@@ -198,10 +196,7 @@ function hookedFiles(hooks: {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())

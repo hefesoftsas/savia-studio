@@ -50,6 +50,12 @@ The adapter uses the installed HTTP dispatcher to preserve the original
 request host and handles streams across Bun's worker threads. Keep the
 Miniflare patch and its version pin in sync when upgrading.
 
+Studio Server creates a fresh Miniflare instance per fixture. It reads the
+local D1 and R2 bindings from its Wrangler configuration and runs prepared
+statements and batches inside workerd through the same test bridge as the
+API. This keeps synchronous proxy calls out of migration loops. The separate
+Request Worker still starts from its own Wrangler configuration.
+
 Use `SAVIA_BUN_WORKERS_PARALLELISM=1` to debug Worker tests sequentially.
 The runner reads no dotenv files automatically. Supply intentional fixture
 settings explicitly. Tests that require live services are opt-in. The

@@ -9,7 +9,7 @@ import {
   vi,
 } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { z } from "zod";
 import { createExtensionRegistry } from "@savia/studio-shared/extension-package";
 import { ExtensionConnectionRepository } from "../src/extension-connections";
@@ -17,7 +17,7 @@ import { ExtensionSettingsRepository } from "../src/extension-settings";
 import { createStudioApp } from "../src/index";
 import { isExtensionAvailable } from "../src/extensions";
 
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 const tenant = "tenant-actions";
 const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(4)));
 const settingsDefinition = {
@@ -126,10 +126,7 @@ function request(
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   await applyMigrations();
 });
 

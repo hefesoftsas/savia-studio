@@ -1,6 +1,6 @@
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import {
@@ -15,7 +15,7 @@ import { processWorkflows } from "../src/workflows/runtime";
 import type { WorkflowDefinition } from "@savia/studio-shared/workflows";
 import { createStudioApp } from "../src/index";
 import { createObject } from "../src/schema";
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 let db: D1Database;
 const tenant = "domain:general",
   owner = "user-general";
@@ -36,10 +36,7 @@ const manual = (nodes: WorkflowDefinition["nodes"]): WorkflowDefinition => ({
 const valueFlow = (value: string): WorkflowDefinition =>
   manual([{ id: "value", type: "transform", values: { result: value } }]);
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   db = platform.env.DB;
   for (const name of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))

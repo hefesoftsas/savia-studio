@@ -1,15 +1,12 @@
 import { isDnsOverHttpsRequest } from "./fixtures/is-dns-over-https";
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, beforeEach, afterAll, it, expect, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 let db: D1Database;
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   db = platform.env.DB;
   for (const name of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))

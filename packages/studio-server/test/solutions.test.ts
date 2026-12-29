@@ -1,15 +1,13 @@
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { createStudioApp } from "../src/index";
 import { installSolution } from "../src/solutions";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { createExtensionRegistry } from "@savia/studio-shared/extension-package";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 const manifest = {
   format: "savia.solution",
   formatVersion: 1,
@@ -78,10 +76,7 @@ async function json(
   return payload;
 }
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort())

@@ -1,6 +1,7 @@
 import { it, expect, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform } from "./platform";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { migrationStatements } from "./migration-statements";
 import { createObject } from "../src/schema";
@@ -21,10 +22,7 @@ async function migrate(db: D1Database, dir: string) {
 }
 
 it("runs a pinned Request through native Workflows and writes an isolated Studio record without an external fetch", async () => {
-  const studio = await getPlatformProxy<{ DB: D1Database }>({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  const studio = await createStudioPlatform();
   const root = "../../apps/savia-request";
   const worker = await getPlatformProxy<Env>({
     configPath: root + "/wrangler.jsonc",

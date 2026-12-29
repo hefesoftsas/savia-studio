@@ -1,11 +1,10 @@
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { createStudioApp } from "../src/index";
-import type { Env } from "../src/context";
 
-let platform: Awaited<ReturnType<typeof getPlatformProxy<Env["Bindings"]>>>;
+let platform: StudioTestPlatform;
 const copy = vi.fn(async (_input: { content: Uint8Array }) => ({
   id: "remote",
   name: "proposal.docx",
@@ -82,10 +81,7 @@ const prepare = async () => {
   return ((await r.json()) as any).data;
 };
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const name of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort())

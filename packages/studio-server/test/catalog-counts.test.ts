@@ -1,21 +1,17 @@
 import { disabledSolutionObjects } from "../src/solution-state";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import type { AccessGrant } from "@savia/studio-shared/access-control";
 import { createStudioApp } from "../src/index";
-import type { Env } from "../src/context";
 import { migrationStatements } from "./migration-statements";
 
-let platform: Awaited<ReturnType<typeof getPlatformProxy<Env["Bindings"]>>>;
+let platform: StudioTestPlatform;
 const tenant = "tenant:101";
 const collections = Array.from({ length: 102 }, (_, i) => "items_" + i);
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   const db = platform.env.DB;
   for (const file of readdirSync("migrations")
     .filter((f) => f.endsWith(".sql"))

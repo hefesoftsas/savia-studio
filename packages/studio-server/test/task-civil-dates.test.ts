@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import {
   addCivilDays,
@@ -12,15 +12,7 @@ import app from "../src/index";
 import { runAutomations } from "../src/operations";
 import { migrationStatements } from "./migration-statements";
 
-let platform: Awaited<
-  ReturnType<
-    typeof getPlatformProxy<{
-      DB: D1Database;
-      FILES: R2Bucket;
-      POC_LOCAL: string;
-    }>
-  >
->;
+let platform: StudioTestPlatform;
 async function request(path: string, method = "GET", data?: unknown) {
   return app.request(
     "http://localhost/api" + path,
@@ -40,10 +32,7 @@ async function json(path: string, method = "GET", data?: unknown) {
 }
 let record: any;
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const name of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort()) {

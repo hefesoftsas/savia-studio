@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { createStudioApp } from "../src/index";
@@ -11,9 +11,7 @@ import {
 } from "@savia/studio-shared/plugin-draft-diff";
 import { makeRevision, MAX_DIFF_DEPTH } from "../src/plugin-project-revisions";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 
 const encoder = new TextEncoder();
 const MIB = 1024 * 1024;
@@ -168,10 +166,7 @@ async function seedEditorExtensionInstallation(
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const filename of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())
