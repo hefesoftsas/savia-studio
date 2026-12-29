@@ -57,6 +57,27 @@ describe("ApiClient", () => {
     }
   });
 
+  it("keeps the retry deadline for a maintenance response", async () => {
+    const deadline = new Date(Date.now() + 60_000).toUTCString();
+    const client = new ApiClient({
+      baseUrl: "https://savia.test",
+      tokenSource: { getAccessToken: async () => null },
+      fetcher: async () =>
+        Response.json(
+          { error: { code: "MAINTENANCE", message: "Temporarily paused" } },
+          { status: 503, headers: { "Retry-After": deadline } },
+        ),
+    });
+
+    await expect(
+      client.get("/v1/personal-integrations/connections"),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: "MAINTENANCE",
+      retryAt: Date.parse(deadline),
+    });
+  });
+
   it("surfaces string-valued server error envelopes", async () => {
     const client = new ApiClient({
       baseUrl: "http://127.0.0.1:8787",

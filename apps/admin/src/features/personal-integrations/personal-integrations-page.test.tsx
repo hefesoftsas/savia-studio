@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { render as localeRender } from "../studio-engine/test/locale-test-render";
 import {
   QueryClient,
@@ -11,6 +11,11 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppServices } from "@/app-services";
 import { ApiClientError } from "@/api/api-client";
+import type {
+  PersonalIntegrationConnection,
+  PersonalIntegrationProvider,
+} from "@/api/personal-integrations-client";
+import { createAdminQueryClient } from "@/queries/query-policy";
 import {
   PersonalIntegrationsPage,
   type PersonalNangoConnectFactory,
@@ -46,10 +51,12 @@ vi.mock("@/realtime/use-realtime-query", async (importOriginal) => {
   };
 });
 
-function render(ui: ReactElement) {
-  const queryClient = new QueryClient({
+function render(
+  ui: ReactElement,
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
+  }),
+) {
   return localeRender(ui, {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -59,11 +66,12 @@ function render(ui: ReactElement) {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   realtime.refreshes = {};
 });
 
-const providers = [
+const providers: PersonalIntegrationProvider[] = [
   {
     id: "google_drive",
     displayName: "Google Drive",
@@ -135,7 +143,18 @@ const providers = [
     availability: "enabled",
     capabilities: ["messages:send"],
   },
-] as const;
+];
+
+const connectedDrive: PersonalIntegrationConnection = {
+  id: "connection-1",
+  provider: "google_drive",
+  status: "connected",
+  externalAccountLabel: "member@example.com",
+  scopes: [],
+  lastValidatedAt: null,
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+};
 
 function createServices() {
   return {
@@ -240,6 +259,21 @@ describe("PersonalIntegrationsPage", () => {
     expect(
       screen.getByRole("heading", { name: "Analítica y BI" }),
     ).toBeVisible();
+  });
+
+  it("distinguishes a new account from an unavailable service", async () => {
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={createServices()} />
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByText(/Aún no hay cuentas conectadas/),
+    ).toBeVisible();
+    expect(
+      screen.getAllByRole("button", { name: "Conectar" })[0],
+    ).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows authenticated Companion Runner status in personal connections", async () => {
@@ -406,22 +440,235 @@ describe("PersonalIntegrationsPage", () => {
     expect(services.crm.listConnections).toHaveBeenCalledTimes(1);
   });
 
+  it("shows maintenance instead of unavailable accounts and retries the reads at the server deadline", async () => {
+    vi.useFakeTimers();
+    const services = createServices();
+    const client = services.personalIntegrations;
+    const maintenance = new ApiClientError(
+      503,
+      "MAINTENANCE",
+      "Temporarily paused",
+      undefined,
+      Date.now() + 12_000,
+    );
+    vi.mocked(client.listProviders).mockRejectedValueOnce(maintenance);
+    vi.mocked(client.listConnections)
+      .mockRejectedValueOnce(maintenance)
+      .mockResolvedValueOnce([connectedDrive]);
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+      createAdminQueryClient(),
+    );
+
+    await act(() => vi.advanceTimersByTimeAsync(11_999));
+    expect(screen.getByRole("alert")).toHaveTextContent(/mantenimiento/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/automáticamente/i);
+    expect(screen.queryByText("No disponible")).toBeNull();
+    expect(screen.queryByText("Requiere configuración")).toBeNull();
+    expect(
+      screen.queryByText("No hay cuentas disponibles para conectar."),
+    ).toBeNull();
+    expect(client.listProviders).toHaveBeenCalledTimes(1);
+    expect(client.listConnections).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(client.listProviders).toHaveBeenCalledTimes(2);
+    expect(client.listConnections).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/member@example.com/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Desconectar" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(client.createConnectSession).not.toHaveBeenCalled();
+    expect(client.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("retains the last known account during maintenance and blocks stale actions", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    const outage = new ApiClientError(503, "MAINTENANCE", "Paused");
+    vi.mocked(client.listConnections).mockResolvedValue([connectedDrive]);
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+    const account = await screen.findByText(/member@example.com/);
+    vi.mocked(client.listConnections).mockRejectedValueOnce(outage);
+    vi.mocked(client.listProviders).mockRejectedValueOnce(outage);
+    await act(async () => {
+      await realtime.refreshes["personal-integrations"]?.();
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(/mantenimiento/);
+    expect(screen.getByText(/member@example.com/)).toBe(account);
+    expect(screen.getByRole("button", { name: "Desconectar" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByText(/member@example.com/)).toBe(account);
+    expect(screen.getByRole("button", { name: "Desconectar" })).toBeEnabled();
+    expect(client.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("never replays a disconnect rejected during maintenance", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    vi.mocked(client.listConnections).mockResolvedValue([connectedDrive]);
+    vi.mocked(client.disconnect).mockRejectedValueOnce(
+      new ApiClientError(503, "MAINTENANCE", "Paused"),
+    );
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+      createAdminQueryClient(),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Desconectar" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/mantenimiento/);
+    expect(screen.getByText(/member@example.com/)).toBeVisible();
+    expect(client.disconnect).toHaveBeenCalledTimes(1);
+    expect(client.listConnections).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the account visible and retries only the missing provider catalog", async () => {
+    const user = userEvent.setup();
+    const services = createServices();
+    const client = services.personalIntegrations;
+    let resolveCatalog!: () => void;
+    vi.mocked(client.listProviders)
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveCatalog = () => resolve(providers);
+          }),
+      );
+    vi.mocked(client.listConnections).mockResolvedValue([connectedDrive]);
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+
+    const label = await screen.findByText(/member@example.com/);
+    expect(screen.getByText("Conectada")).toBeVisible();
+    expect(screen.queryByText("Requiere configuración")).toBeNull();
+    expect(screen.queryByText("No disponible")).toBeNull();
+    expect(screen.getByRole("button", { name: "Desconectar" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(screen.getByText(/member@example.com/)).toBe(label);
+    await act(async () => resolveCatalog());
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByText(/member@example.com/)).toBe(label);
+    expect(screen.getByRole("button", { name: "Desconectar" })).toBeEnabled();
+    expect(client.listProviders).toHaveBeenCalledTimes(2);
+    expect(client.listConnections).toHaveBeenCalledTimes(1);
+  });
+
+  it("never offers to connect an account whose status could not be read", async () => {
+    const user = userEvent.setup();
+    const services = createServices();
+    const client = services.personalIntegrations;
+    vi.mocked(client.listConnections)
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce([connectedDrive]);
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole("alert");
+    const drive = within(screen.getByText("Google Drive").closest("li")!);
+    expect(drive.getByRole("button", { name: "Sin verificar" })).toBeDisabled();
+    expect(screen.queryByText("No disponible")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Conectar" })).toBeNull();
+    expect(screen.queryByText(/Requiere tu autorización/)).toBeNull();
+    expect(screen.queryByText(/Aún no hay cuentas conectadas/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(await screen.findByText(/member@example.com/)).toBeVisible();
+    expect(client.listConnections).toHaveBeenCalledTimes(2);
+    expect(client.listProviders).toHaveBeenCalledTimes(1);
+    expect(client.createConnectSession).not.toHaveBeenCalled();
+  });
+
+  it("stops after one maintenance retry and lets the user recover manually", async () => {
+    vi.useFakeTimers();
+    const services = createServices();
+    const client = services.personalIntegrations;
+    const outage = new ApiClientError(503, "MAINTENANCE", "Paused");
+    vi.mocked(client.listConnections)
+      .mockRejectedValueOnce(outage)
+      .mockRejectedValueOnce(outage)
+      .mockResolvedValueOnce([connectedDrive]);
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+      createAdminQueryClient(),
+    );
+
+    await act(() => vi.advanceTimersByTimeAsync(59_999));
+    expect(client.listConnections).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(/automáticamente/);
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(client.listConnections).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("alert")).toHaveTextContent(/en unos minutos/);
+    expect(screen.queryByText(/Aún no hay cuentas conectadas/)).toBeNull();
+    await act(async () => {
+      screen.getByRole("button", { name: "Reintentar" }).click();
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(screen.getByText(/member@example.com/)).toBeVisible();
+    expect(client.listConnections).toHaveBeenCalledTimes(3);
+    expect(client.listProviders).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards both reads if the catalog denies access while the accounts are loading", async () => {
+    const services = createServices();
+    const client = services.personalIntegrations;
+    const cache = createAdminQueryClient();
+    vi.mocked(client.listConnections).mockResolvedValueOnce([connectedDrive]);
+    render(
+      <MemoryRouter>
+        <PersonalIntegrationsPage services={services} />
+      </MemoryRouter>,
+      cache,
+    );
+    await screen.findByText(/member@example.com/);
+    let finishRead!: () => void;
+    vi.mocked(client.listConnections).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRead = () => resolve([connectedDrive]);
+        }),
+    );
+    vi.mocked(client.listProviders).mockRejectedValueOnce(
+      new ApiClientError(403, "FORBIDDEN", "Forbidden"),
+    );
+
+    await act(async () => {
+      await realtime.refreshes["personal-integrations"]?.();
+      finishRead();
+    });
+    await screen.findByRole("alert");
+    expect(screen.queryByText(/member@example.com/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reintentar" })).toBeNull();
+    expect(
+      cache
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state.data),
+    ).toEqual([undefined, undefined]);
+    expect(client.listProviders).toHaveBeenCalledTimes(2);
+  });
+
   it("retains loaded connections and row identity during a failed background refresh", async () => {
     const services = createServices();
     vi.mocked(
       services.personalIntegrations.listConnections,
-    ).mockResolvedValueOnce([
-      {
-        id: "connection-1",
-        provider: "google_drive",
-        status: "connected",
-        externalAccountLabel: "member@example.com",
-        scopes: [],
-        lastValidatedAt: null,
-        createdAt: "2026-01-01T00:00:00Z",
-        updatedAt: "2026-01-01T00:00:00Z",
-      },
-    ]);
+    ).mockResolvedValueOnce([connectedDrive]);
     render(
       <MemoryRouter>
         <PersonalIntegrationsPage services={services} />
@@ -453,18 +700,7 @@ describe("PersonalIntegrationsPage", () => {
     const services = createServices();
     vi.mocked(
       services.personalIntegrations.listConnections,
-    ).mockResolvedValueOnce([
-      {
-        id: "connection-1",
-        provider: "google_drive",
-        status: "connected",
-        externalAccountLabel: "member@example.com",
-        scopes: [],
-        lastValidatedAt: null,
-        createdAt: "2026-01-01T00:00:00Z",
-        updatedAt: "2026-01-01T00:00:00Z",
-      },
-    ]);
+    ).mockResolvedValueOnce([connectedDrive]);
     render(
       <MemoryRouter>
         <PersonalIntegrationsPage services={services} />
