@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -80,6 +81,30 @@ afterEach(() => {
   restoreWorker?.();
   restoreWorker = undefined;
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it("automatically offers opt-in after a slow first installation", async () => {
+  vi.useFakeTimers();
+  const { subscribe, fetcher } = browser();
+  const registration = await navigator.serviceWorker.ready;
+  Object.defineProperty(navigator.serviceWorker, "ready", {
+    value: new Promise((resolve) =>
+      setTimeout(() => resolve(registration), 33_000),
+    ),
+  });
+  render(<PushDeviceControl />);
+  await act(() => vi.advanceTimersByTimeAsync(8_000));
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Savia is preparing notifications",
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(25_000));
+  vi.useRealTimers();
+  expect(await screen.findByRole("button", { name: "Enable" })).toBeEnabled();
+  expect(subscribe).not.toHaveBeenCalled();
+  expect(Notification.requestPermission).not.toHaveBeenCalled();
 });
 
 it("allows disabling a registered device when browser permission is blocked", async () => {

@@ -8,6 +8,8 @@ administrator messages, and supported authentication events.
 In **Notifications**, select **Device notifications → Enable** and allow
 notifications in the browser. On iPhone or iPad, add Savia to the Home Screen
 first and open it from there. Opening the inbox never prompts for permission.
+During the first installation, you can keep using the inbox while Savia
+prepares notifications. The control updates automatically when setup finishes.
 If notifications are blocked, allow them in the site's browser settings.
 Select **Disable** to stop delivery on this device. Other devices keep their
 own preferences. **Reset** removes a stale browser subscription so that the

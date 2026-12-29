@@ -30,21 +30,31 @@ export function pushSupport(): PushSupport {
   return "supported";
 }
 
-/** Bound readiness because ready can remain pending indefinitely. */
-export async function pushRegistration(): Promise<ServiceWorkerRegistration> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+/** Initial precaching can take tens of seconds. A failed install never resolves ready. */
+export async function pushRegistration(
+  signal: AbortSignal,
+  onSlow: () => void,
+): Promise<ServiceWorkerRegistration> {
+  signal.throwIfAborted();
+  const slow = setTimeout(onSlow, 8_000);
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
   try {
     return await Promise.race([
       navigator.serviceWorker.ready,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
+        abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+        deadline = setTimeout(
           () => reject(new Error("Service worker unavailable")),
-          8000,
+          120_000,
         );
       }),
     ]);
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    clearTimeout(slow);
+    clearTimeout(deadline);
+    if (abort) signal.removeEventListener("abort", abort);
   }
 }
 
