@@ -412,6 +412,7 @@ export function createEnvironmentDependencies({
   const data = () =>
     (dataPromise ??= (async () => {
       assertBackendConfigured(env);
+      const capturedAt = new Date().toISOString();
       const rows = await measureRuntimeOperation(
         env.SAVIA_RUNTIME_OPERATION_DIRECTORY,
         "environment:inventory",
@@ -441,7 +442,7 @@ export function createEnvironmentDependencies({
         run,
         cwd: join(root, "infra/pulumi"),
       });
-      return { rows, checkpoints };
+      return { rows, checkpoints, capturedAt };
     })());
   const inventory = async (environment) => {
     const { rows, checkpoints } = await data(),
@@ -1453,7 +1454,7 @@ export function createEnvironmentDependencies({
         accountId: expectedAccount,
         environment,
         manifestHash,
-        createdAt: new Date().toISOString(),
+        createdAt: current.capturedAt ?? new Date().toISOString(),
         rows: current.rows,
         checkpoints: current.checkpoints,
       });
