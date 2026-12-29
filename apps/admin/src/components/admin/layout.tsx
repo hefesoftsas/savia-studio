@@ -11,14 +11,7 @@ import { PwaInstallBanner } from "@/pwa/pwa-install-banner";
 import { CookieConsentBanner } from "@/consent/cookie-consent-banner";
 import { hasCookieConsent } from "@/consent/cookie-consent-storage";
 import type { ErrorInfo } from "react";
-import {
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { bookingOrganizationPickerHref } from "@/features/bookings/booking-organization-link";
 import { BookingSignInRecovery } from "@/features/bookings/booking-sign-in-recovery";
 import { isSaviaFlowsDisabled } from "@/features/savia-flows/availability";
@@ -71,61 +64,46 @@ function GlobalHistoryNav({ moduleNavigation }: { moduleNavigation: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
   const navigationType = useNavigationType();
-  const backStack = useRef<string[]>([]);
-  const forwardStack = useRef<string[]>([]);
-  const skipHistorySync = useRef(false);
-  const [canGoBack, setCanGoBack] = useState(false);
-  const [canGoForward, setCanGoForward] = useState(false);
   const route = location.pathname + location.search + location.hash;
+  const key = location.key;
+  const history = useRef({ entries: [{ key, route }], index: 0 });
+  const [steps, setSteps] = useState({ back: 0, forward: 0 });
 
-  const syncControls = () => {
-    setCanGoBack(backStack.current.length > 1);
-    setCanGoForward(forwardStack.current.length > 0);
-  };
-
-  useEffect(() => {
-    if (skipHistorySync.current) {
-      skipHistorySync.current = false;
-      return;
-    }
-
-    const back = backStack.current;
-    if (!back.length) {
-      backStack.current = [route];
-    } else if (back.at(-1) !== route) {
-      const previousIndex = back.lastIndexOf(route);
-      if (navigationType === "POP") {
-        backStack.current =
-          previousIndex >= 0 ? back.slice(0, previousIndex + 1) : [route];
-        forwardStack.current = [];
+  // Track only committed router entries in this workspace. A blocked navigation
+  // must leave the controls untouched, and a deep link must not exit the app.
+  useLayoutEffect(() => {
+    const cursor = history.current;
+    const { entries, index } = cursor;
+    if (entries[index].key === key && entries[index].route === route) return;
+    if (navigationType === "POP") {
+      const target = entries.findIndex((entry) => entry.key === key);
+      if (target < 0) {
+        cursor.entries = [{ key, route }];
+        cursor.index = 0;
       } else {
-        forwardStack.current = [];
-        backStack.current = [...back, route];
+        cursor.index = target;
+        entries[target] = { key, route };
       }
+    } else if (navigationType === "REPLACE") {
+      entries[index] = { key, route };
+    } else {
+      cursor.index++;
+      entries.length = cursor.index;
+      entries.push({ key, route });
     }
-    syncControls();
-  }, [navigationType, route]);
 
-  const goBack = () => {
-    if (backStack.current.length <= 1) return;
-    const current = backStack.current.pop();
-    if (!current) return;
-    forwardStack.current.push(current);
-    const previous = backStack.current.at(-1);
-    if (!previous) return;
-    skipHistorySync.current = true;
-    syncControls();
-    navigate(previous);
-  };
+    // Repeated links occupy real browser entries but show the same screen.
+    const distance = (direction: 1 | -1) => {
+      let offset = direction;
+      while (cursor.entries[cursor.index + offset]?.route === route)
+        offset += direction;
+      return cursor.entries[cursor.index + offset] ? offset : 0;
+    };
+    setSteps({ back: distance(-1), forward: distance(1) });
+  }, [key, navigationType, route]);
 
-  const goForward = () => {
-    const next = forwardStack.current.pop();
-    if (!next) return;
-    backStack.current.push(next);
-    skipHistorySync.current = true;
-    syncControls();
-    navigate(next);
-  };
+  const canGoBack = steps.back !== 0;
+  const canGoForward = steps.forward !== 0;
 
   if (moduleNavigation) {
     return (
@@ -152,7 +130,7 @@ function GlobalHistoryNav({ moduleNavigation }: { moduleNavigation: boolean }) {
             : translate("savia.layout.noPreviousScreen")
         }
         disabled={!canGoBack}
-        onClick={goBack}
+        onClick={() => navigate(steps.back)}
       >
         <ArrowLeft aria-hidden="true" size={17} />
       </Button>
@@ -168,7 +146,7 @@ function GlobalHistoryNav({ moduleNavigation }: { moduleNavigation: boolean }) {
             : translate("savia.layout.noNextScreen")
         }
         disabled={!canGoForward}
-        onClick={goForward}
+        onClick={() => navigate(steps.forward)}
       >
         <ArrowRight aria-hidden="true" size={17} />
       </Button>

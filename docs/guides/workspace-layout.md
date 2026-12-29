@@ -15,8 +15,12 @@ space so they leave both navigation and the end of the form reachable.
 
 The top bar shows the current location or workspace identity, available history
 controls and the screen guide. Use the back arrow to return to the previous
-screen. In a long navigation path, choose **Previous pages** for the list
-of parent pages.
+screen. The arrows follow browser history within the app, skipping consecutive
+identical URLs. When a plugin replaces its current tab in history, Back skips
+the replaced tab and Forward restores the latest one. Opening a new screen
+after going back clears the forward path.
+
+In a long navigation path, choose **Previous pages** for the list of parent pages.
 Opening the menu on a phone leaves the saved desktop sidebar preference intact.
 While searching the menu, tap **Clear** to see all sections and keep typing.
 When the keyboard leaves little room, scroll past the search results to reach
