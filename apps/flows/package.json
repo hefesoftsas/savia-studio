@@ -5,10 +5,10 @@
   "scripts": {
     "dev": "node scripts/dev-local.mjs",
     "build:api": "node scripts/build-api.mjs",
-    "build": "pnpm run build:api && pnpm --filter @savia/flows-app build",
-    "test": "node scripts/build-api.mjs && pnpm --filter @savia/flows-app build && node --test --test-concurrency=1 scripts/*.test.mjs",
-    "test:runtime": "pnpm --filter @savia/flows-runtime test",
-    "typecheck": "pnpm --filter @savia/flows-api typecheck && pnpm --filter @savia/flows-app typecheck",
+    "build": "bun run build:api && bun run --cwd ./app build",
+    "test": "bun run build && bun test --no-env-file --no-install --isolate --timeout=30000 ./scripts/",
+    "test:runtime": "bun run --cwd ./packages/runtime test",
+    "typecheck": "bun run --cwd ./api typecheck && bun run --cwd ./app typecheck",
     "verify:source": "node scripts/verify-source.mjs"
   },
   "devDependencies": {

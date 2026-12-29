@@ -5,7 +5,7 @@ import { verify } from "./verify.mjs";
 
 await verify();
 // Bundle the official emulator separately so a Linux Docker host needs
-// neither pnpm nor a checkout. It must never ship as part of dist.
+// neither bun nor a checkout. It must never ship as part of dist.
 const manifest = fileURLToPath(
   import.meta.resolve("@aws-amplifygen3/deployment-manifest"),
 );

@@ -34,18 +34,18 @@ The TTF binaries are **not committed** (this directory's `*/` subfolders are
 gitignored). They are fetched on demand from the `@expo-google-fonts/*` packages:
 
 ```bash
-pnpm --filter '@savia/flows-runtime' fonts:fetch   # download TTFs into src/fonts/
+bun apps/flows/packages/runtime/scripts/fetch-fonts.mjs
 ```
 
 From there they are uploaded to the **RESSOURCES** R2 bucket under the
 `fonts/<dir>/<file>` prefix and fetched at render time (see `utils/fonts.ts` and
-`svg-to-png-node`). They are never bundled into the Worker. Seed R2 with:
+`svg-to-png-node`). The Worker loads them from storage. To populate a local test bucket
+from the repository root, run the seed script after fetching the fonts.
 
-```bash
-pnpm --filter '@savia/flows-api' fonts:seed        # local (runs fonts:fetch first)
-pnpm --filter '@savia/flows-api' fonts:prod:seed   # production
+```sh
+bun apps/flows/api/scripts/seed-fonts.mjs savia-flows-resources --local
 ```
 
-To add a font: add an entry to `FONT_REGISTRY` (`utils/fonts.ts`) and to the
-`FONTS` list in `scripts/fetch-fonts.mjs`, then re-seed. CI runs `fonts:fetch`
-before the render tests, which otherwise skip when the binaries are absent.
+Add each new font to `FONT_REGISTRY` in `utils/fonts.ts` and to `FONTS` in
+`scripts/fetch-fonts.mjs`. The glyph rendering tests skip when the local font
+binaries are absent.

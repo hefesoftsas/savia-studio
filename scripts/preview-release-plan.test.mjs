@@ -116,9 +116,15 @@ test("release asset flags identify Office and store plugin changes independently
     storePluginsChanged: true,
   });
   assert.equal(releaseRuntimeChanged(hostedPluginRevision), true);
-  const assembly = [".github/actions/prepare-hosted-plugins/action.yml"];
-  assert.equal(releaseRuntimeChanged(assembly), true);
-  assert.equal(releaseAssetFlags(assembly).storePluginsChanged, true);
+  for (const path of [
+    ".github/actions/prepare-hosted-plugins/action.yml",
+    "deployment/hosted-libraries.lock",
+    "scripts/compose-hosted-plugins.ts",
+    "scripts/prepare-hosted-tools.ts",
+  ]) {
+    assert.equal(releaseRuntimeChanged([path]), true, path);
+    assert.equal(releaseAssetFlags([path]).storePluginsChanged, true, path);
+  }
   assert.deepEqual(releaseAssetFlags(null), {
     officeRuntimeChanged: true,
     storePluginsChanged: true,
@@ -545,13 +551,10 @@ test("workflow, tests, documentation, and known asset-only files do not require 
       ".github/workflows/codeql.yml",
       ".github/workflows/coverage.yml",
       "scripts/codeql-plan.mjs",
-      "scripts/admin-test-sequencer.mjs",
-      "scripts/weighted-test-sequencer.mjs",
-      "scripts/studio-server-vitest.config.mts",
       "scripts/studio-server-test-durations.json",
-      "packages/studio-shared/vitest.config.ts",
-      "scripts/admin-vitest.config.mts",
       "scripts/admin-test-durations.json",
+      "scripts/bun-tests/workers/preload.ts",
+      "scripts/bun-tests/workspace.ts",
       "scripts/contract-check-gate.mjs",
       "scripts/preview-release-plan.mjs",
       "scripts/initialize-auth-deployment.mjs",
@@ -663,7 +666,7 @@ test("isolated Self-hosted TypeScript does not publish the Cloudflare Preview ru
     "apps/self-hosted/Dockerfile",
     "apps/self-hosted/package.json",
     "apps/self-hosted/src/unknown-config.json",
-    "pnpm-lock.yaml",
+    "bun.lock",
   ]) {
     assert.equal(releaseRuntimeChanged([...dockerChanges, runtimePath]), true);
   }

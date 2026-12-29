@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 const name = process.argv[2];
 if (!name || !/^[a-z][a-z0-9_]*$/.test(name))
   throw Error(
-    "Usage: pnpm --filter @savia/db generate <lowercase_migration_name>",
+    "Usage: bun run --cwd packages/db generate <lowercase_migration_name>",
   );
 const dir = new URL("../packages/db/migrations/", import.meta.url);
 const next =

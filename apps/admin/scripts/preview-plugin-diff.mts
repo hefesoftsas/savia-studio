@@ -227,7 +227,7 @@ export async function buildComparison(base: IdeFiles, patch: DraftPatch) {
 }
 
 async function readInput(path: string) {
-  // pnpm executes this script in apps/admin. Resolve the caller's project
+  // bun executes this script in apps/admin. Resolve the caller's project
   // paths from the repository root, like plugin:dev and store:pack.
   const file = resolve(root, path);
   const metadata = await stat(file);

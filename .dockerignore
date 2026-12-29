@@ -3,7 +3,7 @@
 .worktrees
 .superpowers
 node_modules
-.pnpm-store
+.bun-cache
 **/node_modules
 **/.wrangler
 dist

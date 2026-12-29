@@ -3,37 +3,37 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { Gemini25FlashTtsNode } from "./gemini-2-5-flash-tts-node";
 
-describe("Gemini25FlashTtsNode", () => {
-  vi.mock("@google/genai", () => ({
-    GoogleGenAI: class MockGoogleGenAI {
-      models = {
-        generateContent: vi.fn().mockResolvedValue({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    inlineData: {
-                      data: Buffer.from(
-                        new Uint8Array([1, 2, 3, 4, 5])
-                      ).toString("base64"),
-                      mimeType: "audio/L16;rate=24000",
-                    },
+vi.mock("@google/genai", () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    models = {
+      generateContent: vi.fn().mockResolvedValue({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  inlineData: {
+                    data: Buffer.from(
+                      new Uint8Array([1, 2, 3, 4, 5])
+                    ).toString("base64"),
+                    mimeType: "audio/L16;rate=24000",
                   },
-                ],
-              },
+                },
+              ],
             },
-          ],
-          usageMetadata: {
-            promptTokenCount: 50,
-            candidatesTokenCount: 200,
-            totalTokenCount: 250,
           },
-        }),
-      };
-    },
-  }));
+        ],
+        usageMetadata: {
+          promptTokenCount: 50,
+          candidatesTokenCount: 200,
+          totalTokenCount: 250,
+        },
+      }),
+    };
+  },
+}));
 
+describe("Gemini25FlashTtsNode", () => {
   const nodeId = "gemini-2-5-flash-tts";
   const node = new Gemini25FlashTtsNode({
     nodeId,

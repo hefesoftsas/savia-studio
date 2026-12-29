@@ -125,7 +125,7 @@ their scripts and serialized inputs share the 256 KiB source limit.
 
 ## Start and build
 
-Install the workspace dependencies, then run `pnpm dev` from the repository
+Install the workspace dependencies, then run `bun run dev` from the repository
 root. The local stack builds Flows, checks its migrations, starts it on port
 8796 and gives the core API a private service binding. Savia's sidebar opens
 `/savia-flows`; choose an authorized tenant there.
@@ -143,7 +143,7 @@ When starting the module separately, build it first. Start the core API with
 Flows process. `scripts/dev-api-runtime.mjs` reads the local bridge key and adds
 the service only to the generated local core configuration. Connector Workers
 do not receive that key. Set `SAVIA_FLOWS_PUBLIC_ORIGIN` to the loopback Admin
-origin if its port differs from 5173; `pnpm dev` supplies the selected port.
+origin if its port differs from 5173; `bun run dev` supplies the selected port.
 The runner rejects non-loopback public origins.
 The Admin development proxy preserves its public Host header. Socket ticket
 CSRF checks and returned WebSocket URLs therefore use the browser's origin,
@@ -589,15 +589,12 @@ database recovery, key-protected triggers and editor sockets. Imported suites
 check the broader runtime and editor behavior; provider suites use mocks and
 do not establish live provider compatibility.
 
-All Flows test suites run one worker at a time without file parallelism; the
-root command runs packages sequentially. The editor build limits parallel file
-operations to eight. This bounds local memory and descriptor pressure when other
-development tools share the machine.
-
-A tracked pnpm patch corrects URL-escaped workspace paths in
-`@cloudflare/vitest-pool-workers@0.19.1`. It is needed for the current directory
-name containing a space. Run tests through each package's local Vitest binary
-or the root Flows commands so Workers tests resolve their matching peer context.
+Run `bun run flows:test` for the full suite. The root command runs packages
+sequentially. The API harness builds the test Worker once per shard and runs
+isolated Bun processes against local workerd instances. Set
+`SAVIA_BUN_WORKERS_PARALLELISM=1` for a serial API run on a constrained host.
+The container helpers have their own Bun suite. The editor build limits
+parallel file operations to eight.
 
 No paid provider, cloud resource or container service was activated or tested.
 Native Chrome verification exercised workflow creation, save/reload, node

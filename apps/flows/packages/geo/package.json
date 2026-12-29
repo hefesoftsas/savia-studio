@@ -6,7 +6,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./src/",
     "typecheck": "tsc --noEmit",
     "lint": "biome check",
     "check": "biome check --write",
@@ -21,7 +21,6 @@
     "@turf/helpers": "7.4.0",
     "@turf/turf": "7.4.0",
     "@types/d3-delaunay": "6.0.4",
-    "typescript": "5.9.3",
-    "vitest": "4.1.11"
+    "typescript": "5.9.3"
   }
 }

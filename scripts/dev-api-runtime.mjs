@@ -237,12 +237,9 @@ if (
 
   function launch() {
     const child = spawn(
-      "pnpm",
+      "bun",
       [
-        "--filter",
-        "@savia/api",
-        "exec",
-        "wrangler",
+        "run", "--cwd", "apps/api", "wrangler",
         "dev",
         "--local",
         "--ip",

@@ -80,7 +80,7 @@ async function loadPlaywright() {
     const require = createRequire(import.meta.url);
     const packagePath = resolve(
       repoRoot,
-      "node_modules/.pnpm/playwright@1.63.0/node_modules/playwright/index.mjs",
+      "node_modules/.bun/playwright@1.63.0/node_modules/playwright/index.mjs",
     );
     return import(pathToFileURL(packagePath));
   }

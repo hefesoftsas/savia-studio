@@ -73,7 +73,7 @@ function languageForPath(path) {
     name === "package.json" ||
     name === "package-lock.json" ||
     name === "npm-shrinkwrap.json" ||
-    name === "pnpm-lock.yaml" ||
+    name === "bun.lock" ||
     name === "yarn.lock"
   )
     languages.add("javascript-typescript");

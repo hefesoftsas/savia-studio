@@ -12,10 +12,10 @@ The Worker API calls the Node bridge over authenticated HTTP. Native database
 drivers run only in `apps/db-bridge`. Start the bridge before enabling sources:
 
 ```sh
-pnpm --filter @savia/db-bridge build
+bun run --cwd apps/db-bridge build
 DB_BRIDGE_SHARED_SECRET=replace-with-a-private-shared-secret \
 DB_BRIDGE_ALLOWED_HOSTS=database.internal \
-pnpm --filter @savia/db-bridge start
+bun run --cwd apps/db-bridge start
 ```
 
 Configure the API with `SQL_BRIDGE_URL` and the same secret in
@@ -101,7 +101,7 @@ operation mappings.
 
 ## Verification
 
-Run bridge unit tests with `pnpm --filter @savia/db-bridge test`. Run real CRUD
+Run bridge unit tests with `bun run --cwd apps/db-bridge test`. Run real CRUD
 checks against **disposable local databases** with `scripts/verify-database-sources.sh`.
 The script creates uniquely named test containers, runs the live suite, and removes
 only those containers. It requires Docker, available ports 15432/13306/11433/17017,
@@ -109,7 +109,7 @@ and capacity to run SQL Server (amd64 emulation may be required on Apple Silicon
 Engines run sequentially to limit memory use; set `SAVIA_DB_ENGINES` to run a subset.
 Its published test credentials are only for these loopback-bound fixtures.
 
-To use already running fixtures, run `pnpm --filter @savia/db-bridge test:live`.
+To use already running fixtures, run `bun run --cwd apps/db-bridge test:live`.
 `SAVIA_DB_ENGINES=postgres,mysql,mssql,mongodb` selects engines. A selected engine
 that cannot connect fails the run. The live suite creates and removes only its
 own randomly named resources in the fixture databases. Never point these tests

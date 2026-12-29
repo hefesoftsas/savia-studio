@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/",
+    "typecheck": "tsc --noEmit",
     "package": "node scripts/package.mjs",
     "test:host": "node scripts/test-host.mjs"
   },
@@ -22,7 +22,6 @@
     "@vscode/vsce": "3.7.1",
     "esbuild": "0.28.1",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.11",
     "fflate": "0.8.3",
     "wrangler": "^4.127.1"
   }

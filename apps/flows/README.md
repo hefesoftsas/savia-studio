@@ -15,8 +15,8 @@ guest has no network access or application bindings.
 From the repository root:
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm dev
+bun install --frozen-lockfile
+bun run dev
 ```
 
 Open **Savia Flows** in the Savia sidebar and select a tenant. The private
@@ -24,17 +24,17 @@ module Worker listens on `127.0.0.1:8796`; it requires Savia's signed backend
 context for management requests. The application is served at `/flows-ui/`.
 
 ```sh
-pnpm flows:build       # local API dry-run bundle and editor build
-pnpm flows:dev         # local Miniflare, migrations and scheduler
-pnpm flows:test        # runtime, API, editor and local persistence suites
-pnpm flows:typecheck
-pnpm flows:verify      # pinned node catalog and MIT notice integrity
+bun run flows:build       # local API dry-run bundle and editor build
+bun run flows:dev         # local Miniflare, migrations and scheduler
+bun run flows:test        # runtime, API, editor and local persistence suites
+bun run flows:typecheck
+bun run flows:verify      # pinned node catalog and MIT notice integrity
 ```
 
 Local data and automatically generated local keys are under `.wrangler/`.
 Keep `local-secrets.json` together with the corresponding local state when
 backing it up: it contains the encryption and form-signing keys. Neither file
-is committed. `pnpm dev` connects the module through the local dev registry;
+is committed. `bun run dev` connects the module through the local dev registry;
 `SAVIA_FLOWS_ENABLED=0` omits the module from that stack.
 
 See [the module guide](../../docs/guides/savia-flows.md) for capabilities,

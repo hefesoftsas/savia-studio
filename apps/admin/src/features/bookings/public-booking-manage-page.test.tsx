@@ -772,7 +772,7 @@ it.each([
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "This appointment was rescheduled. Review the updated time before making another change.",
       );
-      expect(screen.getByText(/Oct 7, 2026, 11:00 AM/)).toBeVisible();
+      expect(screen.getByText(/Oct 7, 2026(?:,| at) 11:00 AM/)).toBeVisible();
       expect(
         screen.queryByRole("button", { name: "Confirm reschedule" }),
       ).toBeNull();
@@ -885,7 +885,7 @@ it.each([
           : "This booking could not be cancelled",
       );
       if (outcome === "moved") {
-        expect(screen.getByText(/Oct 7, 2026, 11:00 AM/)).toBeVisible();
+        expect(screen.getByText(/Oct 7, 2026(?:,| at) 11:00 AM/)).toBeVisible();
         expect(
           screen.queryByRole("button", { name: "Confirm reschedule" }),
         ).toBeNull();
@@ -1056,7 +1056,7 @@ it.each([
           "This appointment was rescheduled. Review the updated time before making another change.",
         ),
       ).toHaveAttribute("role", "alert");
-      expect(screen.getByText(/Oct 7, 2026, 11:00 AM/)).toBeVisible();
+      expect(screen.getByText(/Oct 7, 2026(?:,| at) 11:00 AM/)).toBeVisible();
       expect(
         screen.queryByText("Your appointment has been updated."),
       ).toBeNull();
@@ -1376,7 +1376,7 @@ it("leaves the appointment unchanged when a reviewed change is backed out", asyn
   await screen.findByRole("heading", { name: "Choose a new time" });
   fireEvent.click(screen.getByRole("button", { name: "Stop rescheduling" }));
 
-  expect(screen.getByText(/Oct 5, 2026, 9:00 AM/)).toBeInTheDocument();
+  expect(screen.getByText(/Oct 5, 2026(?:,| at) 9:00 AM/)).toBeInTheDocument();
   expect(requests).not.toContain(`${managePath}/reschedule`);
 });
 
@@ -1943,7 +1943,7 @@ it.each(["conference ready", "appointment moved", "rescheduling disabled"])(
       expect(screen.getByRole("alert")).toHaveTextContent(
         "This appointment was rescheduled. Review the updated time before making another change.",
       );
-      expect(screen.getByText(/Oct 7, 2026, 11:00 AM/)).toBeVisible();
+      expect(screen.getByText(/Oct 7, 2026(?:,| at) 11:00 AM/)).toBeVisible();
       expect(screen.getByRole("button", { name: "Reschedule" })).toBeEnabled();
     }
   },

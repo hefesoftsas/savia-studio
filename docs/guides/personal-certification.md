@@ -1,6 +1,6 @@
 # Personal plugin certification
 
-Use the pinned checkout dependencies, Node 22.13 or later, pnpm, Git, unzip
+Use the pinned checkout dependencies, Node 22.13 or later, bun, Git, unzip
 and the Chromium build matching Playwright. The version check reads commit
 `ca05cdc62b50cbc726e28a85f96884da050edb11` locally. The command uses a fresh
 output directory, a temporary build and synthetic data. It does not publish

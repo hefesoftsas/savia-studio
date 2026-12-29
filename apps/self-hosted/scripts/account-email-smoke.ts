@@ -1,4 +1,4 @@
-/** Disposable real-SMTP check. Start Mailpit with `pnpm dev:mail` first. */
+/** Disposable real-SMTP check. Start Mailpit with `bun run dev:mail` first. */
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";

@@ -1,3 +1,4 @@
+import { acceptsAttachmentMediaType } from "./attachment-media-type";
 import { dialectFor } from "@savia/db/dialect";
 import { databaseConflict } from "@savia/db/errors";
 import {
@@ -758,12 +759,7 @@ export function registerOperations(app: Hono<Env>) {
         `El archivo debe pesar entre 1 byte y ${Math.ceil(policy.maxSize / (1024 * 1024))} MB.`,
         413,
       );
-    const acceptsMime = policy.accept.some(
-      (accepted) =>
-        accepted === mime ||
-        (accepted.endsWith("/*") && mime.startsWith(accepted.slice(0, -1))),
-    );
-    if (policy.accept.length && !acceptsMime)
+    if (!acceptsAttachmentMediaType(policy.accept, mime))
       return fail("El tipo de archivo no está permitido para este campo.", 422);
     const name =
       file.name.replace(/[\x00-\x1f\x7f/\\\\]/g, "_").slice(0, 200) ||
@@ -952,12 +948,7 @@ export function registerOperations(app: Hono<Env>) {
         `El archivo debe pesar entre 1 byte y ${Math.ceil(policy.maxSize / (1024 * 1024))} MB.`,
         413,
       );
-    const acceptsMime = policy.accept.some(
-      (accepted) =>
-        accepted === mime ||
-        (accepted.endsWith("/*") && mime.startsWith(accepted.slice(0, -1))),
-    );
-    if (policy.accept.length && !acceptsMime)
+    if (!acceptsAttachmentMediaType(policy.accept, mime))
       return fail("El tipo de archivo no está permitido para este campo.", 422);
     const limits = attachmentLimits(
       db,

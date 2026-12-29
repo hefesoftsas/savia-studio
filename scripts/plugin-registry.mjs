@@ -148,7 +148,7 @@ async function main(args) {
   const [command, ...rest] = args;
   if (!command || command === "--help") {
     console.log(
-      "Usage: pnpm registry publish <id> <version> <zip> <lockfile>\n       pnpm registry pull <lockfile> <directory>\nCredentials: SAVIA_PLUGIN_REGISTRY_URL and SAVIA_PLUGIN_REGISTRY_TOKEN (environment only).",
+      "Usage: bun run registry publish <id> <version> <zip> <lockfile>\n       bun run registry pull <lockfile> <directory>\nCredentials: SAVIA_PLUGIN_REGISTRY_URL and SAVIA_PLUGIN_REGISTRY_TOKEN (environment only).",
     );
     return;
   }
@@ -192,7 +192,7 @@ async function main(args) {
       await writeFile(target, bytes, { flag: "wx", mode: 0o600 });
       console.log(`Downloaded ${plugin.id}@${plugin.version}.`);
     }
-  } else throw new Error("Invalid arguments. Run pnpm registry --help.");
+  } else throw new Error("Invalid arguments. Run bun run registry --help.");
 }
 if (
   process.argv[1] &&

@@ -95,7 +95,7 @@ async function fixture(t) {
     repository: "hefesoftsas/savia-studio",
     revision: revision.trim(),
     tree: tree.trim(),
-    pnpmVersion: "11.24.0",
+    bunVersion: "11.24.0",
   };
 }
 
@@ -104,13 +104,13 @@ test("Preview warmup isolates both builds, reports failures safely, and stages p
   const bin = join(input.root, "test-bin");
   await mkdir(bin);
   await writeFile(
-    join(bin, "pnpm"),
+    join(bin, "bun"),
     `#!/bin/sh
 case "$*" in
   "--version") printf '11.24.0\\n' ;;
-  "--filter @savia/admin run build:assets")
+  "run --cwd apps/admin build:assets")
     test "$SAVIA_ADMIN_IGNORE_ENV_FILES" = true ;;
-  "--filter @savia/admin run build:plugin-editor")
+  "run --cwd apps/admin build:plugin-editor")
     if [ "\${TEST_FAIL_EDITOR:-0}" = 1 ]; then
       printf '%s\\n' PRIVATE_BUILD_LOG_FIXTURE >&2
       exit 17
@@ -190,7 +190,7 @@ test("stages and restores the exact public Preview frontend outputs", async (t) 
   assert.equal(manifest.revision, input.revision);
   assert.equal(manifest.tree, input.tree);
   assert.equal(manifest.nodeVersion, process.version);
-  assert.equal(manifest.pnpmVersion, input.pnpmVersion);
+  assert.equal(manifest.bunVersion, input.bunVersion);
   assert.equal(typeof manifest.buildEnvironmentSha256, "string");
   assert.equal(manifest.files.length, 3);
   assert.equal(JSON.stringify(manifest).includes(env.VITE_PUBLIC_LABEL), false);
@@ -274,7 +274,7 @@ test("rejects changed public build inputs and altered artifact files", async (t)
     /metadata|environment|input/i,
   );
   await assert.rejects(
-    restorePreviewFrontendArtifact({ ...input, pnpmVersion: "11.24.1", env }),
+    restorePreviewFrontendArtifact({ ...input, bunVersion: "11.24.1", env }),
     /metadata/i,
   );
 

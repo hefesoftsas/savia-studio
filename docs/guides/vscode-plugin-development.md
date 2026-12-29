@@ -24,7 +24,7 @@ so concurrent builds can keep their own VSIX and checksum.
 The build stages the verified package and checksum together before replacing
 the download and removes older versions only after both files are published.
 This includes Cloudflare deployments, setup scripts and the self-hosted Docker
-image. For local Vite development, run `pnpm --filter @savia/admin build:downloads`
+image. For local Vite development, run `bun run --cwd apps/admin build:downloads`
 once to prepare the download without building the entire interface.
 
 Install the downloadable **Savia Plugin Authoring** VSIX in desktop VS Code
@@ -151,11 +151,11 @@ filesystem operations. Work in directories controlled by the trusted operator.
 ## Development checks
 
 ```sh
-pnpm --filter @savia/vscode test
-pnpm --filter @savia/vscode typecheck
-pnpm --filter @savia/vscode build
-pnpm --filter @savia/vscode test:host
-pnpm --filter @savia/vscode package
+bun run --cwd apps/vscode test
+bun run --cwd apps/vscode typecheck
+bun run --cwd apps/vscode build
+bun run --cwd apps/vscode test:host
+bun run --cwd apps/vscode package
 ```
 
 Build stages a standalone extension with bundled dependencies and compiler assets;

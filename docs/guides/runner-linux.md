@@ -53,9 +53,9 @@ A Linux device key expires after 30 days. For renewal, create another key in **L
 The **Savia Runner Linux** GitHub Actions workflow checks and packages both architectures as workflow artifacts. To build on a glibc-based Linux host with Node.js 22 and Rust:
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm --filter @savia/runner typecheck
-pnpm --filter @savia/runner test
+bun install --frozen-lockfile
+bun run --cwd apps/runner typecheck
+bun run --cwd apps/runner test
 cargo test --locked --manifest-path apps/runner/native/Cargo.toml
 cargo build --locked --release --manifest-path apps/runner/native/Cargo.toml
 apps/runner/scripts/package-linux.sh \

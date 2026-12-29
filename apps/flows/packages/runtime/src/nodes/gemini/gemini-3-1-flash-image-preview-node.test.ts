@@ -3,31 +3,31 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { Gemini31FlashImagePreviewNode } from "./gemini-3-1-flash-image-preview-node";
 
-describe("Gemini31FlashImagePreviewNode", () => {
-  vi.mock("@google/genai", () => ({
-    GoogleGenAI: class MockGoogleGenAI {
-      models = {
-        generateContent: vi.fn().mockResolvedValue({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    inlineData: {
-                      data: "aGVsbG8=", // "hello" in base64
-                      mimeType: "image/png",
-                    },
+vi.mock("@google/genai", () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    models = {
+      generateContent: vi.fn().mockResolvedValue({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  inlineData: {
+                    data: "aGVsbG8=", // "hello" in base64
+                    mimeType: "image/png",
                   },
-                ],
-              },
+                },
+              ],
             },
-          ],
-        }),
-      };
-    },
-    Content: class MockContent {},
-  }));
+          },
+        ],
+      }),
+    };
+  },
+  Content: class MockContent {},
+}));
 
+describe("Gemini31FlashImagePreviewNode", () => {
   const nodeId = "gemini-3-1-flash-image-preview";
   const node = new Gemini31FlashImagePreviewNode({
     nodeId,

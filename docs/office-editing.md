@@ -199,7 +199,7 @@ Run from the repository root:
 
 ```sh
 node scripts/prepare-office-runtime.mjs
-pnpm dev
+bun run dev
 ```
 
 The preparation command downloads the five assets pinned by SHA-256 in
@@ -211,7 +211,7 @@ service worker. `/office/` is excluded from the PWA navigation and runtime cache
 
 For an isolated admin preview against an API on another local port, set
 `SAVIA_DEV_API_URL` when starting Vite, for example
-`SAVIA_DEV_API_URL=http://127.0.0.1:8798 pnpm --filter @savia/admin exec vite --port 5183`.
+`SAVIA_DEV_API_URL=http://127.0.0.1:8798 bun run --cwd apps/admin vite --port 5183`.
 The default proxy target remains port 8787. Start the matching authentication
 worker and configure its public origin and callback for that admin origin.
 
@@ -253,7 +253,7 @@ file to the selected R2 bucket using its exact `key`, `contentType` and
 Wrangler configuration and the inventory values:
 
 ```sh
-pnpm exec wrangler r2 object put "BUCKET/office-runtime/BUILD/soffice.wasm" \
+bun run wrangler r2 object put "BUCKET/office-runtime/BUILD/soffice.wasm" \
   --file "/ABSOLUTE/CACHE/PATH/upload/soffice.wasm.br" \
   --content-type application/wasm --content-encoding br --remote
 ```

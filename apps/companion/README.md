@@ -15,7 +15,7 @@ See the [implementation status](../../docs/companion/implementation-status.md),
 
 ## Prerequisites
 
-Use the repository-pinned pnpm and Node.js 22 or later. Install the stable Rust
+Use the repository-pinned bun and Node.js 22 or later. Install the stable Rust
 build toolchain and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 for your platform. macOS capture needs macOS 14.2+ and Xcode command-line tools
 with a SDK that includes CoreAudio process taps; Windows targets Windows 11 x64
@@ -31,9 +31,9 @@ machine. No Rust installation or permission settings were changed globally.
 From the monorepo root:
 
 ```sh
-pnpm install
-pnpm --filter @savia/companion desktop:dev
-pnpm --filter @savia/companion desktop:build
+bun install
+bun run --cwd apps/companion desktop:dev
+bun run --cwd apps/companion desktop:build
 ```
 
 `desktop:dev` runs Vite on **5181**, independently of Savia admin on 5173. The
@@ -76,10 +76,10 @@ limits the number of retained meetings; the app does not silently delete them.
 For browser layout preview and checks:
 
 ```sh
-pnpm --filter @savia/companion dev
-pnpm --filter @savia/companion build
-pnpm --filter @savia/companion typecheck
-pnpm --filter @savia/companion test
+bun run --cwd apps/companion dev
+bun run --cwd apps/companion build
+bun run --cwd apps/companion typecheck
+bun run --cwd apps/companion test
 cargo test --manifest-path apps/companion/src-tauri/Cargo.toml
 ```
 
@@ -109,7 +109,7 @@ window and is not saved. See the [desktop language guide](../../docs/companion/d
    transcription and summary models in **Keys and services**. Audio is sent through
    OpenRouter dedicated transcription or chat completions according to the selected
    model. Whisper uses the dedicated transcription route. See [model configuration](../../docs/companion/model-configuration.md). Do not put provider keys in any frontend `VITE_*` variable.
-   For the native local stack, run `COMPANION_ENABLED=true pnpm dev` from the
+   For the native local stack, run `COMPANION_ENABLED=true bun run dev` from the
    monorepo root; restart an already-running stack to apply the flag. The local
    launcher also reads these settings from `infra/secrets/assistant-api.dev.env`.
 3. Create a [personal API key](../../docs/guides/personal-api-keys.md) in **My account → API keys**, with recording read and upload permissions. Alternatively use a Savia OAuth access token for an **active tenant member or platform administrator**, scoped for
@@ -215,7 +215,7 @@ connecting a Savia workspace. The external OpenCode profile remains shared.
 From the repository root, with the desktop prerequisites installed, run
 
 ```sh
-pnpm --filter @savia/companion desktop:personal --bundles app -- --locked
+bun run --cwd apps/companion desktop:personal --bundles app -- --locked
 cargo test --locked --manifest-path apps/companion/src-tauri/Cargo.toml --features personal-chatgpt
 ```
 
@@ -299,8 +299,8 @@ content. Logs survive app restart and retain at most 512 KiB. See
 ## Inspect a sample
 
 ```sh
-pnpm --filter @savia/companion audio:inspect --help
-pnpm --filter @savia/companion audio:inspect /absolute/path/to/finalized-sample.wav
+bun run --cwd apps/companion audio:inspect --help
+bun run --cwd apps/companion audio:inspect /absolute/path/to/finalized-sample.wav
 ```
 
 The dependency-free inspector accepts finalized mono/stereo PCM16 RIFF/WAVE up

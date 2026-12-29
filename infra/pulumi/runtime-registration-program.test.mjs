@@ -203,7 +203,7 @@ const values=await pulumi.output(Object.fromEntries(Object.entries(program))).pr
 process.stdout.write(JSON.stringify({resources,values}));`,
       );
       const output = JSON.parse(
-        execFileSync(process.execPath, [script], {
+        execFileSync("node", [script], {
           cwd: join(dir, "infra/pulumi"),
           env: { ...process.env, PULUMI_CONFIG: JSON.stringify(config) },
           encoding: "utf8",

@@ -1,17 +1,17 @@
 # AGENTS.md
 
 Repo: Savia — general-purpose low-code platform (Cloudflare Workers +
-D1/R2, pnpm monorepo). Human docs in `docs/` (index: `docs/README.md`);
+D1/R2, Bun monorepo). Human docs in `docs/` (index: `docs/README.md`);
 onboarding in `docs/onboarding/`.
 Industry capabilities are optional solution packages, not assumptions of the platform core.
 
 ## Commands
 
-- `pnpm dev` local stack · `pnpm install` after dep changes
-- `pnpm test` (unit + contracts) · lanes: `test:unit:admin`, `test:unit:api`,
+- `bun run dev` local stack · `bun install` after dep changes
+- `bun run test` (unit + contracts) · lanes: `test:unit:admin`, `test:unit:api`,
   `test:unit:workspace`, `test:contracts`
-- `pnpm run typecheck` · `pnpm run lint` (Prettier)
-- One package: `pnpm --filter @savia/<name> test`
+- `bun run typecheck` · `bun run lint` (Prettier)
+- One package: `bun run --filter @savia/<name> test`
 
 ## Rules
 

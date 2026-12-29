@@ -178,13 +178,13 @@ function parseArguments(argumentsList) {
   const [directoryName, ...remaining] = argumentsList;
   if (!directoryName || remaining.length > 2) {
     fail(
-      "uso: pnpm extension:pack <directorio> [--output ruta/al/artefacto.zip].",
+      "uso: bun run extension:pack <directorio> [--output ruta/al/artefacto.zip].",
     );
   }
   if (remaining.length === 0) return { directoryName };
   if (remaining[0] !== "--output" || !remaining[1]) {
     fail(
-      "uso: pnpm extension:pack <directorio> [--output ruta/al/artefacto.zip].",
+      "uso: bun run extension:pack <directorio> [--output ruta/al/artefacto.zip].",
     );
   }
   return { directoryName, outputPath: remaining[1] };

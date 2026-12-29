@@ -305,21 +305,23 @@ async function main(image) {
       SAVIA_DOCKER_TEST_STATE_FILE: stateFile,
     };
     const runIntegration = async (round) => {
-      const report = join(temp, `report-${round}.json`);
+      const report = join(temp, `report-${round}.xml`);
       const output = await run(
-        join(root, "apps/self-hosted/node_modules/.bin/vitest"),
+        "bun",
         [
-          "run",
-          "test/docker.integration.test.ts",
-          "--maxWorkers=1",
-          "--reporter=json",
-          "--outputFile",
-          report,
+          "test",
+          "--no-env-file",
+          "--no-install",
+          "--isolate",
+          "--timeout=60000",
+          "./test/docker.integration.test.ts",
+          "--reporter=junit",
+          "--reporter-outfile=" + report,
         ],
         testEnv,
         join(root, "apps/self-hosted"),
       ).catch(async () => {
-        // Vitest errors may contain MFA or session data. Report only source
+        // Bun errors may contain MFA or session data. Report only source
         // line numbers from the integration test, never messages or URLs.
         const result = await readFile(report, "utf8").catch(() => "");
         const lines = [
@@ -339,16 +341,13 @@ async function main(image) {
       if (!secrets.includes(totpSecret)) secrets.push(totpSecret);
       if (containsSecret(output, secrets))
         throw new Error("Fixture credentials appeared in test output.");
-      const result = JSON.parse(await readFile(report, "utf8"));
-      if (containsSecret(JSON.stringify(result), secrets))
+      const result = await readFile(report, "utf8");
+      if (containsSecret(result, secrets))
         throw new Error("Fixture credentials appeared in test output.");
-      if (
-        !result.success ||
-        result.numPassedTests !== 2 ||
-        result.numPendingTests !== 0 ||
-        result.numFailedTests !== 0 ||
-        result.numTotalTests !== 2
-      )
+      const totals = result.match(/<testsuites\b[^>]*>/)?.[0] ?? "";
+      if (!/\btests="2"/.test(totals) || !/\bfailures="0"/.test(totals) ||
+          !/\bskipped="0"/.test(totals) || (result.match(/<testcase\b/g) ?? []).length !== 2 ||
+          /<(?:failure|error|skipped)\b/.test(result))
         throw new Error("Both integration tests must pass.");
       await checkLogs();
       return state.fixture;

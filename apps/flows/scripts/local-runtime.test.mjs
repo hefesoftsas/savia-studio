@@ -15,14 +15,13 @@ const require = createRequire(new URL("../api/package.json", import.meta.url));
 const { experimental_readRawConfig } = require("wrangler");
 
 test("retained provider test profiles cannot activate external services", async () => {
-  for (const profile of ["integration", "evaluation", "probe", "benchmark"]) {
-    const config = await readFile(
-      new URL(`../api/vitest.${profile}.config.mts`, import.meta.url),
-      "utf8",
-    );
-    assert.match(config, /^throw new Error\(/);
-    assert.match(config, /disabled in the local Savia Flows edition/);
+  const pkg = JSON.parse(await readFile(new URL("../api/package.json", import.meta.url), "utf8"));
+  for (const profile of ["test:integration", "eval:generate", "eval:probe", "benchmark:generate", "benchmark:brief"]) {
+    assert.equal(pkg.scripts[profile], undefined);
   }
+  const projects = await readFile(new URL("../../../scripts/bun-tests/workers/projects.ts", import.meta.url), "utf8");
+  assert.match(projects, /"flows-api":[\s\S]*?wrangler\.test\.jsonc/);
+  assert.doesNotMatch(projects, /wrangler\.(?:evaluation|integration)\.jsonc/);
   for (const profile of ["integration", "evaluation", "test"]) {
     const config = await readFile(
       new URL(`../api/wrangler.${profile}.jsonc`, import.meta.url),

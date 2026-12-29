@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
-import { listDurableObjectIds, runInDurableObject } from "cloudflare:test";
+import { listDurableObjectIds } from "cloudflare:test";
+import { objectTest } from "../../../scripts/bun-tests/workers/object-test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setupChannelFixture } from "./whatsapp-channel-fixture";
 import {
@@ -7,7 +8,6 @@ import {
   wakeWhatsappInput,
   isWhatsappRecoveryTick,
 } from "../src/whatsapp/queue";
-import type { WhatsappDispatcher } from "../src/whatsapp/dispatcher";
 
 // Keep native alarms in the future while explicitly exercising their handlers.
 // Only Date is faked; promises and test wait helpers retain real timing.
@@ -41,16 +41,10 @@ async function wake(
 it("coalesces duplicate wakes without postponing the durable alarm", async () => {
   const f = await fixture();
   expect((await wake(f.stub, f.scope)).status).toBe(202);
-  const first = await runInDurableObject(f.stub, async (_instance, ctx) =>
-    ctx.storage.getAlarm(),
-  );
+  const first = await objectTest(f.stub, "alarm");
   expect(first).toBeGreaterThanOrEqual(Date.now() - 1000);
   expect((await wake(f.stub, f.scope)).status).toBe(202);
-  expect(
-    await runInDurableObject(f.stub, async (_instance, ctx) =>
-      ctx.storage.getAlarm(),
-    ),
-  ).toBe(first);
+  expect(await objectTest(f.stub, "alarm")).toBe(first);
   expect(
     (await wake(f.stub, { ...f.scope, contact: "573009999999" })).status,
   ).toBe(409);
@@ -59,50 +53,28 @@ it("coalesces duplicate wakes without postponing the durable alarm", async () =>
 it("turns off its alarm after the conversation becomes empty", async () => {
   const f = await fixture();
   await wake(f.stub, f.scope);
-  await runInDurableObject(
-    f.stub,
-    async (instance: WhatsappDispatcher, ctx) => {
-      vi.spyOn(instance as any, "processBatch").mockResolvedValue(true);
-      await instance.alarm();
-      expect(await ctx.storage.getAlarm()).toBeNull();
-    },
-  );
+  const alarm = await objectTest<number | null>(f.stub, "run-alarm", {
+    mode: "empty", scope: f.scope,
+  });
+  expect(alarm).toBeNull();
 });
 
 it("retains a wake received during processing even if the earlier due query found no work", async () => {
   const f = await fixture();
   await wake(f.stub, f.scope);
-  await runInDurableObject(
-    f.stub,
-    async (instance: WhatsappDispatcher, ctx) => {
-      vi.spyOn(instance as any, "processBatch").mockImplementation(async () => {
-        await instance.fetch(
-          new Request("https://whatsapp-dispatch.internal/wake", {
-            method: "POST",
-            body: JSON.stringify(f.scope),
-          }),
-        );
-        return true;
-      });
-      await instance.alarm();
-      expect(await ctx.storage.getAlarm()).not.toBeNull();
-    },
-  );
+  const alarm = await objectTest<number | null>(f.stub, "run-alarm", {
+    mode: "wake", scope: f.scope,
+  });
+  expect(alarm).not.toBeNull();
 });
 
 it("keeps a durable retry scheduled when batch processing fails", async () => {
   const f = await fixture();
   await wake(f.stub, f.scope);
-  await runInDurableObject(
-    f.stub,
-    async (instance: WhatsappDispatcher, ctx) => {
-      vi.spyOn(instance as any, "processBatch").mockRejectedValue(
-        new Error("database unavailable"),
-      );
-      await expect(instance.alarm()).resolves.toBeUndefined();
-      expect(await ctx.storage.getAlarm()).toBeGreaterThan(Date.now());
-    },
-  );
+  const alarm = await objectTest<number | null>(f.stub, "run-alarm", {
+    mode: "fail", scope: f.scope,
+  });
+  expect(alarm).toBeGreaterThan(Date.now());
 });
 
 it("uses the same coordinator for repeated persisted input, and ignores unpersisted input", async () => {
@@ -132,14 +104,12 @@ it("uses the same coordinator for repeated persisted input, and ignores unpersis
   const id = first.find(
     (id) => !before.some((prior) => prior.toString() === id.toString()),
   )!;
-  await runInDurableObject(
-    env.WHATSAPP_DISPATCHER.get(id),
-    async (_instance, ctx) => {
-      expect(await ctx.storage.get("scope")).toEqual(f.scope);
-      expect(await ctx.storage.get("revision")).toBe(3);
-      expect(await ctx.storage.getAlarm()).not.toBeNull();
-    },
+  const state = await objectTest<{ scope: typeof f.scope; revision: number; alarm: number | null }>(
+    env.WHATSAPP_DISPATCHER.get(id), "state",
   );
+  expect(state.scope).toEqual(f.scope);
+  expect(state.revision).toBe(3);
+  expect(state.alarm).not.toBeNull();
 });
 
 it("runs WhatsApp recovery every five minutes while other minute jobs can continue", () => {
@@ -166,35 +136,18 @@ it("schedules an inbox retry at its due time instead of waiting for the recovery
     .bind(retryAt, messageId)
     .run();
   await wake(f.stub, f.scope);
-  await runInDurableObject(
-    f.stub,
-    async (instance: WhatsappDispatcher, ctx) => {
-      vi.spyOn(instance as any, "processBatch").mockResolvedValue(false);
-      await instance.alarm();
-      expect(await ctx.storage.getAlarm()).toBe(Date.parse(retryAt));
-    },
-  );
+  const alarm = await objectTest<number | null>(f.stub, "run-alarm", {
+    mode: "retry", scope: f.scope,
+  });
+  expect(alarm).toBe(Date.parse(retryAt));
 });
 
 it("preserves a fresh wake when the running batch fails", async () => {
   const f = await fixture();
   await wake(f.stub, f.scope);
-  await runInDurableObject(
-    f.stub,
-    async (instance: WhatsappDispatcher, ctx) => {
-      vi.spyOn(instance as any, "processBatch").mockImplementation(async () => {
-        await instance.fetch(
-          new Request("https://whatsapp-dispatch.internal/wake", {
-            method: "POST",
-            body: JSON.stringify(f.scope),
-          }),
-        );
-        throw new Error("batch failed after new message");
-      });
-      await instance.alarm().catch(() => undefined);
-      const alarm = await ctx.storage.getAlarm();
-      expect(alarm).toBeGreaterThan(Date.now());
-      expect(alarm).toBeLessThanOrEqual(Date.now() + 1000);
-    },
-  );
+  const alarm = await objectTest<number | null>(f.stub, "run-alarm", {
+    mode: "wake-fail", scope: f.scope,
+  });
+  expect(alarm).toBeGreaterThan(Date.now());
+  expect(alarm).toBeLessThanOrEqual(Date.now() + 1000);
 });

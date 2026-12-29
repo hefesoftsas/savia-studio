@@ -292,7 +292,7 @@ describe("pulumi backup", () => {
 
   it("builds wrangler D1 export commands", () => {
     const [command, args] = buildD1ExportCommand("savia-auth", "/out/a.sql");
-    assert.equal(command, "pnpm");
+    assert.equal(command, "bun");
     assert.ok(args.includes("d1"));
     assert.ok(args.includes("export"));
     assert.ok(args.includes("savia-auth"));
@@ -1025,7 +1025,7 @@ describe("pulumi backup", () => {
       key: "a/c.txt",
       destFile: "/out/a/c.txt",
     });
-    assert.equal(get, "pnpm");
+    assert.equal(get, "bun");
     assert.ok(getArgs.includes("get"));
     assert.ok(getArgs.includes("b/a/c.txt"));
     assert.ok(getArgs.includes("--remote"));

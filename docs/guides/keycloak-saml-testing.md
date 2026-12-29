@@ -10,7 +10,7 @@ Install the repository dependencies and make sure Docker is available, then run
 from the repository root:
 
 ```sh
-pnpm test:sso
+bun run test:sso
 ```
 
 The runner binds both services to loopback on dynamically selected ports. It
@@ -20,7 +20,7 @@ Set `SAVIA_KEYCLOAK_IMAGE` to an explicit alternative tag to check compatibility
 with a different Keycloak release.
 
 To run the same HTTP flow against a locally built Savia self-hosted image, set
-`SAVIA_SAML_APP_IMAGE` to its image tag before `pnpm test:sso`. The runner starts
+`SAVIA_SAML_APP_IMAGE` to its image tag before `bun run test:sso`. The runner starts
 that image on a dynamically selected loopback port with an ephemeral writable
 container layer and removes it at the end. Without this variable, it starts the
 self-hosted app directly in the current Node process against isolated SQLite

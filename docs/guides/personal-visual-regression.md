@@ -21,7 +21,7 @@ Serve the Admin app on loopback in one terminal. This can be Vite dev or a
 locally served production build.
 
 ```sh
-pnpm --filter @savia/admin dev --host 127.0.0.1
+bun run --cwd apps/admin dev --host 127.0.0.1
 ```
 
 In a second terminal, capture the routes.

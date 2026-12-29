@@ -161,17 +161,17 @@ Checks performed locally on 2026-10-01:
 
 | Check                                  | Result                            | Scope                                                                                                                                    |
 | -------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm --filter @savia/companion test`  | 9 tests passed                    | Five synthetic WAV tests and four client-boundary tests.                                                                                 |
-| `pnpm --filter @savia/companion build` | Passed                            | TypeScript and production web assets.                                                                                                    |
+| `bun run --cwd apps/companion test`  | 9 tests passed                    | Five synthetic WAV tests and four client-boundary tests.                                                                                 |
+| `bun run --cwd apps/companion build` | Passed                            | TypeScript and production web assets.                                                                                                    |
 | API test suite                         | 103 files, 769 tests passed       | Full API suite before two additional Companion regressions were added.                                                                   |
 | Companion API test files               | 13 tests passed                   | Current routes/service tests, including authentication, consent, generated OpenAPI, actual request-size bounds and a full 60-second WAV. |
 | Self-hosted test suite                 | 65 tests passed; 43 skipped       | External PostgreSQL, Docker and object-storage integration fixtures were unavailable.                                                    |
-| `pnpm run typecheck`                   | Passed                            | All packages in the repository's root typecheck command, including Companion.                                                            |
+| `bun run typecheck`                   | Passed                            | All packages in the repository's root typecheck command, including Companion.                                                            |
 | Browser preview                        | Wide and narrow layouts inspected | No console errors observed; browser capture is deliberately disabled.                                                                    |
 
 The full native `cargo test` run passed six unit and seven lifecycle tests without
 opening audio devices. `cargo fmt --check` passed. The final
-`pnpm --filter @savia/companion desktop:build --debug --bundles app` command built
+`bun run --cwd apps/companion desktop:build --debug --bundles app` command built
 the local macOS debug application bundle; distribution signing remains unqualified.
 An isolated compile-only harness checked the actual CPAL/WASAPI adapter source for
 `x86_64-pc-windows-msvc`. That check passed with expected unused-code warnings in
@@ -231,7 +231,7 @@ Synthetic codec fixtures and local R2 tests do not qualify live STT accuracy.
   device capture remain untested. The disposable harness and test progress files
   were removed; the local toolchain and usable macOS application build remain.
 
-- Final `pnpm --filter @savia/companion desktop:build --debug --bundles app`
+- Final `bun run --cwd apps/companion desktop:build --debug --bundles app`
   passed after all codec, overflow and UI changes. The macOS debug `.app` is
   available locally; it is not a signed distribution or a Windows installer.
 - Scoped Prettier and `git diff --check` passed. The YouTube WAV, screenshots,

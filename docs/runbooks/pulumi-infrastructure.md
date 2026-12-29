@@ -191,7 +191,7 @@ new tenant hostname and that a fresh authentication transaction completes.
 
 ```sh
 cd infra/pulumi
-npm ci --ignore-scripts  # standalone, outside pnpm workspace
+bun install --frozen-lockfile --ignore-scripts  # standalone Pulumi project
 pulumi login 's3://savia-pulumi-state-preview?endpoint=<account>.r2.cloudflarestorage.com&region=auto&s3ForcePathStyle=true'
 # passphrase from infra/secrets/ (gitignored), never committed:
 export PULUMI_CONFIG_PASSPHRASE="$(cat ../../infra/secrets/pulumi-passphrase)"
@@ -297,7 +297,7 @@ explicitly cleared so inherited process variables cannot activate services.
   deployments do not invoke it. Do not run it to recreate the retired index
   without a new user request. See the [RAG retirement inventory](cloudflare-cost-guard.md#rag-and-vector-retirement).
 
-`pnpm setup` now bootstraps application secrets, migrations and code from an
+`bun run setup` now bootstraps application secrets, migrations and code from an
 already adopted production stack. It validates the planned origin/bucket before
 applying IaC and refuses a missing stack or disagreement; it no longer creates
 D1/R2 resources independently. Local Miniflare manifests remain under each app

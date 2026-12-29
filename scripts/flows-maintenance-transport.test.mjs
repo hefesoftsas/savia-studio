@@ -65,7 +65,7 @@ test("starts a preview-only, loopback session with fixed binding and removes its
       return Response.json({ success: true });
     },
   });
-  assert.equal(command, "pnpm");
+  assert.equal(command, "bun");
   assert.equal(child.pid, 999999999);
   const config = JSON.parse(await readFile(configPath, "utf8"));
   assert.equal(config.workers_dev, false);

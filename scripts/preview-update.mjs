@@ -32,7 +32,7 @@ const order = ["db", ...Object.keys(roles)];
 const authBootstrapEmail = "BETTER_AUTH_BOOTSTRAP_EMAIL";
 const authBootstrapPassword = "BETTER_AUTH_BOOTSTRAP_PASSWORD";
 const usage =
-  "Usage: pnpm deploy:preview --branch <branch> <db|auth|request|api|web> [...] [--restore-auth-bootstrap] [--apply]";
+  "Usage: bun run deploy:preview --branch <branch> <db|auth|request|api|web> [...] [--restore-auth-bootstrap] [--apply]";
 
 async function readMigrations(directory) {
   const filenames = (await readdir(directory))
@@ -237,8 +237,8 @@ export async function runPreviewUpdate(
   const wrangler = (operation, args, commandEnv = runtimeEnv) =>
     execute(
       operation,
-      "pnpm",
-      ["--filter", "@savia/api", "exec", "wrangler", ...args],
+      "bun",
+      ["run", "--cwd", "apps/api", "wrangler", ...args],
       commandEnv,
     );
   const migrationsDirectory = join(directory, "migrations");
@@ -279,7 +279,7 @@ export async function runPreviewUpdate(
     const parallelBuild = Boolean(web && workerUpdates.length > 1);
     const buildEnv = Object.fromEntries(
       Object.entries(env).filter(([key]) =>
-        ["PATH", "HOME", "TMPDIR", "TEMP", "PNPM_HOME", "CI"].includes(key),
+        ["PATH", "HOME", "TMPDIR", "TEMP", "BUN_INSTALL", "CI"].includes(key),
       ),
     );
     buildEnv.SAVIA_ADMIN_IGNORE_ENV_FILES = "true";
@@ -304,25 +304,19 @@ export async function runPreviewUpdate(
     if (parallelBuild) {
       await execute(
         "typecheck web",
-        "pnpm",
-        ["--filter", "@savia/admin", "run", "typecheck"],
+        "bun",
+        ["run", "--cwd", "apps/admin", "typecheck"],
         buildEnv,
       );
-      // Let the initial pnpm command prepare the shared dependencies.
-      // Concurrent commands must fail on drift instead of reinstalling them.
-      buildEnv.pnpm_config_verify_deps_before_run = "error";
     }
 
     const buildWebAssets = async () => {
       if (!web) return;
       await execute(
         "build web",
-        "pnpm",
+        "bun",
         [
-          "--filter",
-          "@savia/admin",
-          "run",
-          parallelBuild ? "build:assets" : "build",
+          "run", "--cwd", "apps/admin", parallelBuild ? "build:assets" : "build",
         ],
         buildEnv,
       );

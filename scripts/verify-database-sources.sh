@@ -28,6 +28,6 @@ for engine in "${engines[@]}"; do
     sleep 2
   done
   if ! "$ready"; then echo "$engine did not become ready" >&2; exit 1; fi
-  SAVIA_DB_ENGINES="$engine" pnpm --filter @savia/db-bridge test:live
+  SAVIA_DB_ENGINES="$engine" bun run --cwd apps/db-bridge test:live
   docker rm -f "${run_id}-${engine}" >/dev/null
 done

@@ -206,7 +206,7 @@ else if (args[0] === "--context") {
       { mode: 0o700 },
     );
     await writeFile(
-      join(app, "node_modules/.bin/vitest"),
+      join(bin, "bun"),
       `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -214,17 +214,15 @@ const root = path.resolve(process.cwd(), "../..");
 const state = process.env.SAVIA_DOCKER_TEST_STATE_FILE;
 const args = process.argv.slice(2);
 if (fs.existsSync(state) && !fs.existsSync(path.join(root, "restarted"))) process.exit(2);
-fs.appendFileSync(path.join(root, "actions"), "vitest\\n");
+fs.appendFileSync(path.join(root, "actions"), "bun\\n");
 if (fs.existsSync(state) && fs.existsSync(path.join(root, "fail-integration"))) {
-  fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
+  fs.writeFileSync(args.find(arg => arg.startsWith("--reporter-outfile=")).slice("--reporter-outfile=".length), JSON.stringify({
     failureMessages: ["private response body at docker.integration.test.ts:314:8"],
   }));
   process.exit(1);
 }
 fs.writeFileSync(state, JSON.stringify({ totpURI: "otpauth://totp/Test?secret=MOCKTOTPSECRET", fixture: { fileId: "example", attachment:"bytes" } }));
-fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
-  success: true, numPassedTests: 2, numPendingTests: 0, numFailedTests: 0, numTotalTests: 2
-}));
+fs.writeFileSync(args.find(arg => arg.startsWith("--reporter-outfile=")).slice("--reporter-outfile=".length), '<testsuites tests="2" skipped="0" failures="0"><testsuite><testcase/><testcase/></testsuite></testsuites>' );
 `,
       { mode: 0o700 },
     );
@@ -246,11 +244,11 @@ fs.writeFileSync(args[args.indexOf("--outputFile") + 1], JSON.stringify({
       .split("\n");
     assert.deepEqual(actions, [
       "up",
-      "vitest",
+      "bun",
       "logs",
       "restart",
       "exec",
-      "vitest",
+      "bun",
       "logs",
       "down",
     ]);

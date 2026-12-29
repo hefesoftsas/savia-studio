@@ -10,7 +10,7 @@ export function createPlugin(name, workspace = root) {
     !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name)
   )
     throw new Error(
-      "Use a lowercase plugin name, for example: pnpm plugin:create tasks",
+      "Use a lowercase plugin name, for example: bun run plugin:create tasks",
     );
   const directory = join(workspace, "packages", `plugin-${name}`);
   mkdirSync(directory); // Refuse overwriting any existing directory.
@@ -26,7 +26,7 @@ export function createPlugin(name, workspace = root) {
     private: true,
     version: "0.0.0",
     type: "module",
-    scripts: { test: "vitest run", typecheck: "tsc --noEmit" },
+    scripts: { test: "bun test --isolate --no-env-file --no-install", typecheck: "tsc --noEmit" },
     dependencies: {
       "@savia/plugin-sdk": "workspace:*",
       "@savia/plugin-ui": "workspace:*",
@@ -37,7 +37,7 @@ export function createPlugin(name, workspace = root) {
       "@types/react": "^19.2.18",
       "@types/react-dom": "^19.2.3",
       typescript: "^5.9.3",
-      vitest: "^4.1.11",
+      "bun-types": "1.5.0",
     },
   });
   json("savia-extension.json", {
@@ -70,6 +70,7 @@ export function createPlugin(name, workspace = root) {
   });
   json("tsconfig.json", {
     compilerOptions: {
+      types: ["bun-types"],
       target: "ES2022",
       lib: ["ES2022", "DOM", "DOM.Iterable"],
       module: "ESNext",
@@ -111,7 +112,7 @@ export const { render, renderPanel } = plugin;
   mkdirSync(join(directory, "test"));
   writeFileSync(
     join(directory, "test", "collections.test.ts"),
-    `import { expect, it } from "vitest";
+    `import { expect, it } from "bun:test";
 import { createMockPluginApi } from "@savia/plugin-sdk/testing";
 
 it("creates and searches records through the plugin API", async () => {
@@ -128,14 +129,14 @@ it("creates and searches records through the plugin API", async () => {
   );
   writeFileSync(
     join(directory, "README.md"),
-    `# ${label}\n\nRun from the repository root:\n\n\`\`\`sh\npnpm install\npnpm dev\n# In a second terminal:\npnpm plugin:dev packages/plugin-${name} --tenant 0\npnpm --filter @savia/plugin-${name} test\npnpm --filter @savia/plugin-${name} typecheck\n\`\`\`\n\nThe development command targets local tenants only, installs immutable build versions,\nand refreshes the plugin inside Savia after successful builds, preserving the current route. Unsaved plugin forms reset when the plugin remounts.\nProduction packaging: \`pnpm store:pack packages/plugin-${name}\`.\nSee [Plugin development](../../docs/guides/plugin-development.md).\n`,
+    `# ${label}\n\nRun from the repository root:\n\n\`\`\`sh\nbun install\nbun run dev\n# In a second terminal:\nbun run plugin:dev packages/plugin-${name} --tenant 0\nbun run --filter @savia/plugin-${name} test\nbun run --filter @savia/plugin-${name} typecheck\n\`\`\`\n\nThe development command targets local tenants only, installs immutable build versions,\nand refreshes the plugin inside Savia after successful builds, preserving the current route. Unsaved plugin forms reset when the plugin remounts.\nProduction packaging: \`bun run store:pack packages/plugin-${name}\`.\nSee [Plugin development](../../docs/guides/plugin-development.md).\n`,
   );
   return directory;
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     console.log(
-      `Created ${createPlugin(process.argv[2])}\nRun pnpm install, then pnpm dev and pnpm plugin:dev <directory> --tenant 0.`,
+      `Created ${createPlugin(process.argv[2])}\nRun bun install, then bun run dev and bun run plugin:dev <directory> --tenant 0.`,
     );
   } catch (error) {
     console.error(error.message);

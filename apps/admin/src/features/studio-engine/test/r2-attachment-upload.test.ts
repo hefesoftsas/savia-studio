@@ -333,11 +333,12 @@ it("reports completed files before a later upload fails so only the failed file 
     file: second,
     status: "uploading",
   });
-  expect(onStatus).not.toHaveBeenCalledWith({
-    field: "contract",
-    file: second,
-    status: "uploaded",
-  });
+  // Compare File identity: Bun's deep equality treats distinct Files as equal.
+  expect(
+    onStatus.mock.calls.some(
+      ([event]) => event.file === second && event.status === "uploaded",
+    ),
+  ).toBe(false);
 });
 
 it.each(["temporary", "saved"] as const)(

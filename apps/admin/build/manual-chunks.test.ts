@@ -157,35 +157,35 @@ it("keeps optional workspace exports and routing out of the public locale graph"
   }
 });
 
-it("matches resolved package paths rather than .pnpm peer-dependency directory names", () => {
+it("matches resolved package paths rather than .bun peer-dependency directory names", () => {
   expect(
     saviaManualChunk(
-      "/repo/node_modules/.pnpm/react-dom@18.3.1_react@18.3.1/node_modules/react-dom/index.js",
+      "/repo/node_modules/.bun/react-dom@18.3.1_react@18.3.1/node_modules/react-dom/index.js",
     ),
   ).toBe("react-vendor");
   expect(
     saviaManualChunk(
-      "/repo/node_modules/.pnpm/platejs@52.3.15_react-dom@18.3.1_react@18.3.1/node_modules/platejs/dist/index.mjs",
+      "/repo/node_modules/.bun/platejs@52.3.15_react-dom@18.3.1_react@18.3.1/node_modules/platejs/dist/index.mjs",
     ),
   ).toBeUndefined();
   expect(
     saviaManualChunk(
-      "/repo/node_modules/.pnpm/@xyflow+react@12.10.2_@types+react-dom@18.3.7_react-dom@18.3.1_react@18.3.1/node_modules/@xyflow/react/dist/esm/index.mjs",
+      "/repo/node_modules/.bun/@xyflow+react@12.10.2_@types+react-dom@18.3.7_react-dom@18.3.1_react@18.3.1/node_modules/@xyflow/react/dist/esm/index.mjs",
     ),
   ).toBeUndefined();
   expect(
     saviaManualChunk(
-      "/repo/node_modules/.pnpm/@scalar+components@0.29.0_tailwindcss@4.3.3/node_modules/@scalar/components/dist/index.js",
+      "/repo/node_modules/.bun/@scalar+components@0.29.0_tailwindcss@4.3.3/node_modules/@scalar/components/dist/index.js",
     ),
   ).toBeUndefined();
   expect(
     saviaManualChunk(
-      "/repo/node_modules/.pnpm/vue-sonner@2.0.9_vue@3.5.32/node_modules/vue-sonner/lib/index.mjs",
+      "/repo/node_modules/.bun/vue-sonner@2.0.9_vue@3.5.32/node_modules/vue-sonner/lib/index.mjs",
     ),
   ).toBeUndefined();
   expect(
     saviaManualChunk(
-      "/repo/node_modules/.pnpm/@radix-ui+react-dialog@1.1.15_react-dom@18.3.1_react@18.3.1/node_modules/@radix-ui/react-dialog/dist/index.mjs",
+      "/repo/node_modules/.bun/@radix-ui+react-dialog@1.1.15_react-dom@18.3.1_react@18.3.1/node_modules/@radix-ui/react-dialog/dist/index.mjs",
     ),
   ).toBeUndefined();
 });
@@ -226,7 +226,7 @@ it("keeps public controls and private session hooks in separate chunks", () => {
 });
 
 it("groups only the private React Admin contexts and query client dependencies", () => {
-  const core = "/repo/node_modules/.pnpm/ra-core@5/node_modules/ra-core/dist/";
+  const core = "/repo/node_modules/.bun/ra-core@5/node_modules/ra-core/dist/";
   expect(privateContextChunk(core + "auth/usePermissions.js?import")).toBe(
     "session-hooks",
   );

@@ -12,7 +12,7 @@ import { SvgToPngNode } from "./svg-to-png-node";
 // Fake RESSOURCES bucket backed by the on-disk TTFs, so the node can load
 // fonts the same way it would from R2.
 const fontsRoot = fileURLToPath(new URL("../../fonts", import.meta.url));
-// Font binaries are fetched on demand (pnpm fonts:fetch), not committed.
+// Use scripts/fetch-fonts.mjs to populate the local font binaries.
 // Tests that need real glyph rendering skip when they are absent.
 const fontsPresent = existsSync(join(fontsRoot, "inter/Inter_400Regular.ttf"));
 const staticBucket = {

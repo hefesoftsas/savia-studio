@@ -32,12 +32,9 @@ if (
 // A short-lived authenticated remote session can only read /health on preview.
 // It publishes no Worker, routes, or public endpoint and cannot target production.
 const child = spawn(
-  "pnpm",
+  "bun",
   [
-    "--dir",
-    "apps/api",
-    "exec",
-    "wrangler",
+    "run", "--cwd", "apps/api", "wrangler",
     "dev",
     "--remote",
     "--config",

@@ -68,6 +68,9 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
       - name: Require successful CI for the current main commit
         if: inputs.mode == 'deploy'
         run: node scripts/self-service-ci.mjs
@@ -77,7 +80,7 @@ jobs:
         id: target
         run: node scripts/docker-provider.mjs prepare
       - name: Check release isolation, SSH handling and simulated provider calls
-        run: node --test scripts/self-service-ci.test.mjs scripts/docker-provider*.test.mjs
+        run: bun test --isolate --timeout=90000 scripts/self-service-ci.test.mjs scripts/docker-provider*.test.mjs
       - name: Build from the tracked source without runner configuration
         env:
           IMAGE: ${{ steps.target.outputs.image }}
@@ -90,11 +93,8 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --tag "$IMAGE" -
           node scripts/docker-provider.mjs check
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 11.24.0
       - name: Install the integration test dependencies
-        run: pnpm --filter @savia/self-hosted... --filter @savia/api... install --frozen-lockfile --ignore-scripts
+        run: bun install --filter @savia/self-hosted --filter @savia/api --frozen-lockfile --ignore-scripts
       - name: Exercise authentication, storage and recovery on the runner
         env:
           IMAGE: ${{ steps.target.outputs.image }}

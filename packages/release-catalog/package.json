@@ -16,7 +16,7 @@
     "./assistant-operations": "./src/assistant-operations.ts"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -26,7 +26,6 @@
   "devDependencies": {
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "typescript": "^5.9.3"
   }
 }

@@ -10,7 +10,7 @@
  * - Keeps test environment clean and fast
  *
  * Usage:
- * - Referenced in vitest.config.ts as poolOptions.workers.main
+ * - Re-exported by scripts/bun-tests/workers/flows-entry.ts
  * - Referenced in wrangler.test.jsonc as workflow class_name
  * - Only used during test execution
  * - Does NOT affect production builds

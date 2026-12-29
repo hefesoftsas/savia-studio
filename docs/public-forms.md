@@ -261,7 +261,7 @@ previous challenge's error.
 
 ## Local development
 
-The local stack (`pnpm dev`) sets `SAVIA_DISABLE_CAPTCHA=1`, which skips
+The local stack (`bun run dev`) sets `SAVIA_DISABLE_CAPTCHA=1`, which skips
 anonymous verification so links can be published and submitted without Turnstile
 credentials. The bypass is honored only when `SAVIA_PUBLIC_ORIGIN` is a localhost
 origin; with any other origin the flag is ignored and the normal provider
@@ -275,7 +275,7 @@ requires a fresh challenge for a new submission.
 Never set `SAVIA_DISABLE_CAPTCHA` outside local
 development.
 
-For the same reason, `pnpm dev` sets `SAVIA_MOCK_QUOTES=1` (override with
+For the same reason, `bun run dev` sets `SAVIA_MOCK_QUOTES=1` (override with
 `SAVIA_MOCK_QUOTES=0`): quote execution and plate lookup return fixed
 simulation data instead of calling providers, so the whole public flow can be
 exercised without credentials. Availability, policy, and validation checks

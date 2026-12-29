@@ -8,5 +8,9 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["src", "vitest.config.ts", "worker-configuration.d.ts"]
+  "include": [
+    "../../scripts/bun-tests/types.d.ts",
+    "src",
+    "worker-configuration.d.ts"
+  ]
 }

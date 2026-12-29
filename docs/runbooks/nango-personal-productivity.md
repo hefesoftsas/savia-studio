@@ -52,7 +52,7 @@ To disable it, clear `NANGO_FALLBACK_API_KEY` in the matching GitHub environment
 and deploy again. The secret uploader explicitly deletes the API Worker binding
 when the value is absent or blank; other Worker secrets remain unchanged.
 
-Para desarrollo local, agregue esas variables al archivo `infra/secrets/assistant-api.dev.env` y reinicie `pnpm dev`; el lanzador las pasa al Worker de la API. No se deben poner en `.env` del Admin.
+Para desarrollo local, agregue esas variables al archivo `infra/secrets/assistant-api.dev.env` y reinicie `bun run dev`; el lanzador las pasa al Worker de la API. No se deben poner en `.env` del Admin.
 
 ## Configuración en Nango y proveedores
 

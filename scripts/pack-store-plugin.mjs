@@ -211,7 +211,7 @@ function packageStorePlugin({ portDir, outputPath, versionOverride }) {
   try {
     mkdirSync(join(stagingRoot, "dist"), { recursive: true });
     execFileSync(
-      // pnpm shims resolve their dependencies relative to their physical bin directory.
+      // Use the installed binary's physical path across workspace symlinks.
       realpathSync(esbuildBin),
       [
         entry,

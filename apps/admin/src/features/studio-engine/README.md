@@ -21,11 +21,11 @@ El motor está repartido en tres piezas:
 Desde la raíz del monorepo:
 
 ```sh
-pnpm dev
+bun run dev
 ```
 
 Eso levanta el admin en `http://127.0.0.1:5173` con Studio en `/#/studio`. No
-hace falta un servidor aparte: `pnpm dev` aplica la migración
+hace falta un servidor aparte: `bun run dev` aplica la migración
 `0022_dynamic_crm.sql` en el D1 de Savia.
 
 Para credenciales de integraciones externas, configura `CRM_INTEGRATION_KEY`
@@ -35,11 +35,11 @@ se conserva a propósito (secretos de despliegue existentes).
 ## Verificación
 
 ```sh
-pnpm --filter @savia/admin test
-pnpm --filter @savia/studio-server test
-pnpm --filter @savia/studio-shared test
-pnpm --filter @savia/studio-server typecheck
-pnpm --filter @savia/studio-shared typecheck
+bun run --cwd apps/admin test
+bun run --cwd packages/studio-server test
+bun run --cwd packages/studio-shared test
+bun run --cwd packages/studio-server typecheck
+bun run --cwd packages/studio-shared typecheck
 ```
 
 Las pruebas del motor usan D1/R2 efímeros de Wrangler contra

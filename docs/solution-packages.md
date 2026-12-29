@@ -181,7 +181,7 @@ desinstalación destructiva ni borrado automático de registros.
 
 Hosted solution manifests are maintained with the first-party plugins. See the
 [hosted release procedure](runbooks/public-repository-operations.md).
-`pnpm dev` aplica la migración local; el despliegue debe aplicar las migraciones
+`bun run dev` aplica la migración local; el despliegue debe aplicar las migraciones
 D1 antes de servir la nueva versión del API.
 
 Las rutas se ofrecen bajo `/v1/studio/:tenantId/api/solutions` (alias heredado `/v1/dynamic-crm/...`) o

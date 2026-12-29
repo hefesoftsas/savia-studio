@@ -5,7 +5,7 @@ push to `main` triggers the existing release workflow. The workflow checks out
 the exact tested commit and rejects superseded or foreign-repository runs.
 
 CI and automatic Preview use GitHub Actions that declare the Node.js 24 runner
-runtime. Their project commands still use Node.js 22 and the configured pnpm
+runtime. Their project commands still use Node.js 22 and the configured bun
 version. The Preview upload and download actions retain ZIP artifacts.
 
 Updates to the VS Code validation workflow run its extension checks and publish
@@ -76,7 +76,7 @@ verified frontend origin, toolchain, and file hashes. An unavailable or
 mismatched artifact leads to the usual build from source. Preview compiles
 Admin and the standalone plugin editor from explicit build settings and skips
 dotenv files. The artifact proof includes that policy. The warmup workflow
-checks the main push range before setting up pnpm or restoring its cache. It skips release
+checks the main push range before setting up Bun. It skips release
 tooling and other non-runtime changes, as well as scoped backend-only changes.
 Set `SAVIA_PREVIEW_HOSTED_FRONTEND_REVISION` to the pinned plugin commit only
 after confirming that the hosted assembly changes frontend inputs. Every push
@@ -221,8 +221,8 @@ check retains the full repository contract suite and adds the Flows offline
 maintenance/recovery tests for this scope. Public source security checks remain
 active.
 
-Flows API tests run in two independent Vitest file shards. The first shard also
-runs the Node tests for the container helpers. The root/native suites, the
+Flows API tests run in two independent Bun file shards. The first shard also
+runs the container helper tests with Bun. The root/native suites, the
 app/runtime/geo/utils suites, and the types/recovery checks run alongside the
 API shards. The **Flows runtime and preview readiness** check requires all
 five jobs to succeed. Infrastructure-only runs skip this group.
@@ -241,7 +241,7 @@ tests, all three deployment-helper test files, and Auth typechecking. Shared cod
 dependencies, other workflows, unknown paths, or mixed scopes restore full CI and
 Flows checks.
 
-Before submitting infrastructure changes, run `pnpm infra:preflight` with the
+Before submitting infrastructure changes, run `bun run infra:preflight` with the
 repository-pinned Pulumi CLI and installed `infra/pulumi` dependencies. See the
 [ownership runbook](../runbooks/pulumi-environment-ownership.md#local-cli-preflight)
 for its isolation guarantees and the separate live read-only audit.
@@ -391,7 +391,7 @@ changes test all four consumers. Mixed and uncertain changes retain full checks.
 The assistant API profile covers the API assistant source, MCP and the shared
 assistant API client. It requires all API shards, the MCP suite, the shared
 client and MCP type checks, API and Admin type checks, and assistant consumer
-tests. Focused API and assistant API profiles run six Vitest file shards and
+tests. Focused API and assistant API profiles run six Bun file shards and
 one native backup-gate check. Full CI uses three API shards. In both cases,
 shard 1 runs the native check as a separate required step. The mixed frontend
 and assistant profile covers the assistant client in the complete Admin suite.
@@ -654,45 +654,31 @@ both API shards and readiness checks to succeed. All seven package suites remain
 
 ### Unit test scheduling
 
-Admin uses six shards and Studio Server uses two. Each shard runs up to two
-isolated Vitest workers. The CI configurations extend the regular package
-configurations, including the Admin DOM setup and Studio Server database
-fixtures. Ordinary local test commands and the coverage workflow are unchanged.
+Admin uses six shards and Studio Server uses two. Bun balances each suite
+using the measured durations in `scripts/admin-test-durations.json` and
+`scripts/studio-server-test-durations.json`. Admin runs two isolated files
+at a time with the DOM preload. Each Studio Server shard runs its database
+fixtures sequentially. The contract suite checks that the shards include each
+discovered file exactly once, including a new file with no timing history.
 
-The local action in `.github/actions/setup-unit-tests/action.yml` installs
-root tooling, each tested package and the workspaces its tests import directly.
-For example, the live bookings test in Admin imports API routes. When adding a
-cross-package fixture, include its workspace in the corresponding action filter.
-The pnpm cache key includes the frozen lockfile, the action and the project
-manifest. This keeps each partial cache separate from the full installation
-used by the Core workspace job. That job sets `SAVIA_CI_WORKSPACE_TESTS=true`
-so Studio Shared can run two isolated workers with its usual jsdom environment.
-Other commands retain the single-worker default.
+The action in `.github/actions/setup-unit-tests/action.yml` installs Bun,
+Node.js for build tools, the root tooling and each test project's dependencies
+from the frozen lockfile. It also includes cross-workspace imports used only
+by tests, such as the API routes exercised by Admin's booking fixtures.
+When adding a cross-package fixture, update the matching install filter.
 
-On full runs the required **Contract tests** check rejects missing, skipped,
-cancelled or failed results from any of the twelve unit jobs.
+The Core job discovers the other package suites and limits concurrency to
+three packages. On full runs the required **Contract tests** check rejects
+missing, skipped, cancelled or failed results from any of the twelve unit jobs.
+See [Testing with Bun](bun-testing.md) for the Worker environment, coverage
+and instructions for refreshing durations.
 
-Vitest discovers the files before the sequencer assigns them to shards.
-The sequencer places expensive files first in the lightest shard and starts
-them first inside that shard. Each discovered file runs once. New files get
-a one-second estimate. Stale entries cannot add tests or remove them.
-
-The weights in `scripts/admin-test-durations.json` and
-`scripts/studio-server-test-durations.json` are medians from six successful
-serial CI runs on 2026-12-29 UTC. To refresh them, use serial measurements
-with `--maxWorkers=1`. Measure the time between successive file results and
-use the Vitest test time as a lower bound. For the first file, add one second
-to its reported time. Round the median to the nearest 50 ms, with a 50 ms
-minimum. Parallel file completions overlap and cannot be used for that
-calculation.
-
-To reproduce a single job from the repository root with dependencies installed,
-use the same package directory, shard and configuration as CI.
+To reproduce a job from the repository root, run its package script.
 
 ```sh
-pnpm --filter @savia/admin exec vitest run --shard 1/6 --config ../../scripts/admin-vitest.config.mts
-pnpm --filter @savia/studio-server exec vitest run --shard 1/2 --config ../../scripts/studio-server-vitest.config.mts
-node --test scripts/weighted-test-sequencer.test.mjs scripts/contract-check-gate.test.mjs scripts/github-workflows.test.mjs
+bun run --cwd apps/admin test --shard=1/6
+bun run --cwd packages/studio-server test --shard=1/2
+bun test --isolate --timeout=90000 scripts/bun-tests/shards.test.mjs scripts/contract-check-gate.test.mjs scripts/github-workflows.test.mjs
 ```
 
 The first full CI measurement on 2026-11-06 completed in 4m21s versus 5m07s for

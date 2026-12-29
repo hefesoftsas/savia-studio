@@ -43,7 +43,7 @@ Tenant SMTP connections require TLS or STARTTLS, a valid sender address, and a p
 
 The default compose stack includes Mailpit. Its SMTP listener is available to the host at `127.0.0.1:1025`, and its inbox UI at `http://127.0.0.1:8025`. From the Savia dev container, use the compose service hostname `mailpit` for the SMTP host.
 
-Run `pnpm dev:mail` to start Mailpit, then `pnpm dev`. The local launcher defaults to Mailpit at `127.0.0.1:1025` unless `SAVIA_SMTP_HOST` is configured. Open the inbox at `http://127.0.0.1:8025`; no mail leaves the local simulator.
+Run `bun run dev:mail` to start Mailpit, then `bun run dev`. The local launcher defaults to Mailpit at `127.0.0.1:1025` unless `SAVIA_SMTP_HOST` is configured. Open the inbox at `http://127.0.0.1:8025`; no mail leaves the local simulator.
 
 For local account-message testing, set:
 
@@ -57,7 +57,7 @@ SAVIA_SMTP_FROM=savia@example.test
 
 Username and password can be omitted for Mailpit. `SAVIA_SMTP_ALLOW_INSECURE=true` explicitly permits unencrypted SMTP for local development. Do not use that mode for a tenant's saved SMTP connection or production mail. To test tenant-level SMTP configuration, use a public test SMTP service with TLS or STARTTLS.
 
-Run `pnpm --filter @savia/self-hosted test:email` with Mailpit running for a disposable end-to-end check. It creates isolated temporary databases, checks actual SMTP delivery, verifies the sign-in gate and email link, resets a password, rejects token replay, and checks session revocation. It removes its temporary databases on exit and leaves captured test messages in Mailpit.
+Run `bun run --cwd apps/self-hosted test:email` with Mailpit running for a disposable end-to-end check. It creates isolated temporary databases, checks actual SMTP delivery, verifies the sign-in gate and email link, resets a password, rejects token replay, and checks session revocation. It removes its temporary databases on exit and leaves captured test messages in Mailpit.
 
 ## API
 

@@ -8,7 +8,7 @@
     "verify": "node verify.mjs",
     "bundle": "node bundle.mjs",
     "smoke": "node prepare-smoke.mjs && sh smoke.sh",
-    "test": "node --test test/*.test.mjs",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -6,7 +6,7 @@ type ThesvgIconComponent = ComponentType<SvgIconProps>;
 
 // Share the same module as direct provider imports when it is already loaded.
 const thesvgIconLoaders = import.meta.glob<{ default: ThesvgIconComponent }>(
-  // A negative file alias can resolve across pnpm's symlink while the
+  // A negative file alias can resolve across a workspace symlink while the
   // positive glob stays in node_modules. Exclude the barrel on both paths.
   ["@thesvg-icon-dist/*.js", "!**/index.js", "!**/types.js"],
 );

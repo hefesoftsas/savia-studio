@@ -3,13 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run $VITEST_SHARD_ARGS"
+    "test": "bun ../../scripts/bun-tests/workers/run.ts api",
+    "test:backup": "bun ../../scripts/bun-tests/workers/run.ts api-backup"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.1.2",
     "miniflare": "5.20260828.0-alpha",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.0",
     "wrangler": "^4.127.1"
   },
   "dependencies": {

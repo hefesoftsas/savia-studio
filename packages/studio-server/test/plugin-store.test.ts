@@ -346,13 +346,13 @@ describe("plugin store file attachments", () => {
     });
     expect(draft.status).toBe(201);
     const id = draft.json.data.id as string;
-    const update = (version: number, title: string, contents: string) => {
+    const update = (version: number, title: string, contents: string, type = "application/json; charset=utf-8") => {
       const form = new FormData();
       form.set("record", JSON.stringify({ _version: version, title }));
       form.set("field", "originals");
       form.set(
         "file",
-        new File([contents], "originals.json", { type: "application/json" }),
+        new File([contents], "originals.json", { type }),
       );
       return app(tenant).request(
         `http://localhost/api/records/${object}/${id}`,
@@ -362,6 +362,8 @@ describe("plugin store file attachments", () => {
     };
     const attachments = async () =>
       (await api(tenant, `/files/${object}/${id}?field=originals`)).json.data;
+    expect((await update(1, "Wrong type", "archive", "text/plain; charset=utf-8")).status).toBe(422);
+    expect(await attachments()).toHaveLength(0);
     const original = await update(1, "Prepared", "first archive");
     expect(original.status, await original.clone().text()).toBe(200);
     const first = (await attachments())[0];
@@ -3132,7 +3134,7 @@ const ECHO_ARTIFACT = new URL(
   import.meta.url,
 );
 
-// Requiere `pnpm store:pack store-ports/http-echo`. En CI sin artefacto se omite.
+// Requiere `bun store:pack store-ports/http-echo`. En CI sin artefacto se omite.
 const hasEchoArtifact = existsSync(ECHO_ARTIFACT);
 const maybeEcho = hasEchoArtifact ? it : it.skip;
 

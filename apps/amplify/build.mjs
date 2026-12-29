@@ -40,7 +40,6 @@ function run(program, args, overrides = {}) {
     "LC_ALL",
     "SYSTEMROOT",
     "CI",
-    "PNPM_CONFIG_STRICT_DEP_BUILDS",
   ];
   const env = Object.fromEntries(
     allowed
@@ -70,7 +69,7 @@ async function buildAdmin(work) {
     if (file.startsWith("downloads/") || file.startsWith(".")) continue;
     await cp(join(publicRoot, file), join(publicDir, file));
   }
-  run("pnpm", ["--filter", "@savia/admin", "run", "build:assets"], {
+  run("bun", ["run", "--cwd", "apps/admin", "build:assets"], {
     SAVIA_ADMIN_IGNORE_ENV_FILES: "true",
     SAVIA_ADMIN_PUBLIC_DIR: publicDir,
     SAVIA_ADMIN_OUT_DIR: admin,

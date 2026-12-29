@@ -78,7 +78,6 @@ jobs:
     runs-on: ubuntu-24.04
     environment: production-app
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       SAVIA_BACKUP_ENVIRONMENT: production
     steps:
       - name: Check out source
@@ -98,18 +97,17 @@ jobs:
             exit 1
           fi
 
-      - name: Set up pnpm
+      - name: Set up Bun
         if: ${{ success() && !cancelled() }}
-        uses: pnpm/action-setup@v4
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
 
       - name: Set up Node.js
         if: ${{ success() && !cancelled() }}
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Prepare hosted first-party plugins
         uses: ./.github/actions/prepare-hosted-plugins
@@ -118,7 +116,7 @@ jobs:
 
       - name: Install dependencies
         if: ${{ success() && !cancelled() }}
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Prepare first-party MCP services and optional Store archives
         if: ${{ success() && !cancelled() }}

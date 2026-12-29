@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --local --ip 127.0.0.1 --port 8798",
-    "test": "vitest run --maxWorkers=1 --no-file-parallelism && node --test test/workerd.mjs",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/ ./test/workerd.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -15,7 +15,6 @@
     "@cloudflare/workers-types": "5.20260901.1",
     "@types/node": "^22.0.0",
     "typescript": "^5.9.0",
-    "vitest": "^4.1.11",
     "wrangler": "^4.127.1"
   }
 }

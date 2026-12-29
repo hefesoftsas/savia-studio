@@ -56,12 +56,9 @@ async function requestRoute(path, timeoutMs) {
 
 function startRemoteSession(configPath) {
   const child = spawn(
-    "pnpm",
+    "bun",
     [
-      "--dir",
-      "apps/api",
-      "exec",
-      "wrangler",
+      "run", "--cwd", "apps/api", "wrangler",
       "dev",
       "--remote",
       "--config",

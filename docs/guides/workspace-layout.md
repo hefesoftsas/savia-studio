@@ -168,7 +168,7 @@ Run `node scripts/certify-personal.mjs <new-output-directory>` to build and
 exercise the personal screens locally with synthetic data. The browser probes
 check keyboard and touch interactions, computed accessible names, horizontal
 overflow, dark mode and module isolation. They also check tablet shortcuts,
-drawer focus and returning to a wider window. Run `pnpm run test:visual:requests`
+drawer focus and returning to a wider window. Run `bun run test:visual:requests`
 for the Requests toolbar and menus in Chromium and WebKit. For the Studio
 cards, use the synthetic fixture at
 `/src/features/studio-engine/test/fixtures/mobile-studio-preview.html` on the

@@ -337,7 +337,7 @@ The opt-in browser check requires Chrome with the WebMCP testing API, Docker
 and the dependencies described in the [remote MCP guide](../remote-mcp.md#local-verification-and-troubleshooting).
 
 ```sh
-SAVIA_E2E_WEBMCP=1 pnpm test:e2e:mcp
+SAVIA_E2E_WEBMCP=1 bun run test:e2e:mcp
 ```
 
 To check a complete MCP client → Chrome DevTools MCP → WebMCP call,
@@ -349,7 +349,7 @@ profile on exit.
 
 ```sh
 devtools="$(command -v chrome-devtools-mcp)" &&
-  SAVIA_E2E_WEBMCP=1 SAVIA_E2E_CHROME_DEVTOOLS_MCP_BIN="$devtools" pnpm test:e2e:mcp
+  SAVIA_E2E_WEBMCP=1 SAVIA_E2E_CHROME_DEVTOOLS_MCP_BIN="$devtools" bun run test:e2e:mcp
 ```
 
 The disposable fixture exercises OAuth and MFA, the general and curated

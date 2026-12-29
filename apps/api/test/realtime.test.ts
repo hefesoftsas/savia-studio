@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { objectTest } from "../../../scripts/bun-tests/workers/object-test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./combined-app";
@@ -534,9 +534,8 @@ describe("Realtime hub", () => {
     );
     socket.send('{"type":"subscribe"}');
     expect(await closed).toBe(1008);
-    await runInDurableObject(stub, async (_instance, state) => {
-      expect(state.getWebSocketAutoResponse()?.request).toBe("ping");
-      expect(state.getWebSocketAutoResponse()?.response).toBe("pong");
+    expect(await objectTest(stub, "auto-response")).toEqual({
+      request: "ping", response: "pong",
     });
   });
 
@@ -546,29 +545,12 @@ describe("Realtime hub", () => {
       principalId: "cleanup-user",
       topics: ["records"],
     });
-    await runInDurableObject(stub, async (_instance, state) => {
-      for (let i = 0; i < 200; i++)
-        state.storage.sql.exec(
-          "INSERT INTO realtime_tickets VALUES (?, ?, ?, ?)",
-          `expired-${i}`,
-          "old",
-          '["records"]',
-          0,
-        );
-    });
+    await objectTest(stub, "seed-expired-tickets");
     await issueTicket(stub, {
       principalId: "cleanup-user",
       topics: ["records"],
     });
-    await runInDurableObject(stub, async (_instance, state) => {
-      expect(
-        state.storage.sql
-          .exec<{ count: number }>(
-            "SELECT count(*) AS count FROM realtime_tickets WHERE expires = 0",
-          )
-          .one().count,
-      ).toBe(72);
-    });
+    expect(await objectTest(stub, "count-expired-tickets")).toBe(72);
     (await connectSocket(stub, ticket)).socket.close();
   });
 

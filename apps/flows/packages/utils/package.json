@@ -12,7 +12,7 @@
     "dist/**"
   ],
   "scripts": {
-    "test": "vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./src/",
     "build": "tsc",
     "dev": "tsc --watch",
     "typecheck": "tsc --noEmit",
@@ -27,7 +27,6 @@
   },
   "devDependencies": {
     "@types/d3-geo": "3.1.1",
-    "typescript": "5.9.3",
-    "vitest": "4.1.11"
+    "typescript": "5.9.3"
   }
 }

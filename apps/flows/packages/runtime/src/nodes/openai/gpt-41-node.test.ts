@@ -3,18 +3,19 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { Gpt41Node } from "./gpt-41-node";
 
+vi.mock("openai", () => ({
+  default: class MockOpenAI {
+    chat = {
+      completions: {
+        create: vi.fn().mockResolvedValue({
+          choices: [{ message: { content: "mocked response" } }],
+        }),
+      },
+    };
+  },
+}));
+
 describe("Gpt41Node", () => {
-  vi.mock("openai", () => ({
-    default: class MockOpenAI {
-      chat = {
-        completions: {
-          create: vi.fn().mockResolvedValue({
-            choices: [{ message: { content: "mocked response" } }],
-          }),
-        },
-      };
-    },
-  }));
   const nodeId = "gpt-4-1";
   const node = new Gpt41Node({
     nodeId,

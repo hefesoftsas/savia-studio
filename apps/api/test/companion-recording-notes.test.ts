@@ -587,11 +587,13 @@ describe("saved Companion recording notes", () => {
       model: string;
       durationSeconds: number;
     }) => void)[] = [];
+    const started = Promise.withResolvers<void>();
     const service = makeService().service as any;
     service.transcribe = vi.fn(
       () =>
         new Promise((resolve) => {
           finishTranscriptions.push(resolve);
+          started.resolve();
         }),
     );
     const firstApp = app(owner, service);
@@ -606,7 +608,7 @@ describe("saved Companion recording notes", () => {
         });
       const first = post(firstApp);
       const second = post(secondApp);
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await Promise.race([started.promise, first, second]);
       for (const finish of finishTranscriptions) {
         finish({
           text: "Discuss the launch date.",

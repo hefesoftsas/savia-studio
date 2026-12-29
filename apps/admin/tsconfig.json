@@ -19,6 +19,6 @@
     "jsx": "react-jsx",
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "vite.config.ts"],
+  "include": ["../../scripts/bun-tests/types.d.ts", "src", "vite.config.ts"],
   "exclude": ["src/features/studio-engine/test"]
 }

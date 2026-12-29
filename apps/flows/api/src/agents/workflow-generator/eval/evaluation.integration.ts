@@ -32,20 +32,8 @@ import { checkDelivered, deliveredText } from "./output-checks";
  * Cases are text-only by design: the pool stubs the image and sandbox wasm, and
  * a request that reached one of those would execute a stub rather than a node.
  *
- *   pnpm --filter '@savia/flows-api' eval:generate
- *
- * `EVAL_RUNS` sets samples per case (default 1). Generation is stochastic, so a
- * single sample says very little — raise it when comparing two models, and
- * expect the cost to rise with it.
- *
- * `EVAL_MODEL` swaps the synthesis tier for one run, as `provider:model`, so a
- * comparison is two commands rather than two edits to `config.ts`:
- *
- *   EVAL_RUNS=3 EVAL_MODEL=anthropic:claude-opus-5 pnpm --filter '@savia/flows-api' eval:generate
- *
- * Both are printed before the first call. An `EVAL_MODEL` that fails to parse
- * is ignored rather than fatal, and the printed line is the only thing that
- * distinguishes that from a sweep that ran.
+ * This upstream provider evaluation is archived. Savia's local Bun suites
+ * exercise the generator with isolated fixtures.
  */
 
 const bindings = env as unknown as Bindings;

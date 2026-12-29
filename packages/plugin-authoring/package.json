@@ -8,7 +8,7 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 --preload ../../scripts/bun-tests/plugin-authoring.ts ./test/",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -18,7 +18,6 @@
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "typescript": "^5.9.3"
   }
 }

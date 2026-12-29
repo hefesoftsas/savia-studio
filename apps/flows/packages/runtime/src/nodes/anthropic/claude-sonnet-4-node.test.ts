@@ -3,18 +3,19 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { ClaudeSonnet4Node } from "./claude-sonnet-4-node";
 
+vi.mock("@anthropic-ai/sdk", () => ({
+  APIError: class MockError extends Error {},
+  default: class MockAnthropic {
+    messages = {
+      create: vi.fn().mockResolvedValue({
+        content: [{ type: "text", text: "mocked response" }],
+        usage: { input_tokens: 10, output_tokens: 20 },
+      }),
+    };
+  },
+}));
+
 describe("ClaudeSonnet4Node", () => {
-  vi.mock("@anthropic-ai/sdk", () => ({
-    APIError: class MockError extends Error {},
-    default: class MockAnthropic {
-      messages = {
-        create: vi.fn().mockResolvedValue({
-          content: [{ type: "text", text: "mocked response" }],
-          usage: { input_tokens: 10, output_tokens: 20 },
-        }),
-      };
-    },
-  }));
   const nodeId = "claude-sonnet-4";
   const node = new ClaudeSonnet4Node({
     nodeId,

@@ -4,12 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "pnpm build && node dist/index.js",
+    "dev": "bun run build && node dist/index.js",
     "start": "node dist/index.js",
     "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --external:pg --external:mysql2/* --external:mssql --external:mongodb --external:@hono/node-server --external:hono --external:hono/* --external:zod --outfile=dist/index.js",
-    "test": "vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/",
     "typecheck": "tsc --noEmit",
-    "test:live": "SAVIA_DB_LIVE=1 vitest run --config vitest.live.config.ts"
+    "test:live": "SAVIA_DB_LIVE=1 bun test --no-env-file --no-install --isolate --timeout=60000 ./test/live/"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.9",
@@ -26,7 +26,6 @@
     "@types/node": "^24.10.1",
     "@types/pg": "^8.15.6",
     "esbuild": "0.28.1",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "typescript": "^5.9.3"
   }
 }

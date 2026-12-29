@@ -11,7 +11,7 @@ cleanup() {
     wait "$pid" 2>/dev/null || true
   fi
   if [ "$deployed" = true ]; then
-    if ! pnpm --dir apps/api exec wrangler delete --config "$session/worker.json" --force >"$session/delete.log" 2>&1; then
+    if ! bun run --cwd apps/api wrangler delete --config "$session/worker.json" --force >"$session/delete.log" 2>&1; then
       echo "Temporary Preview repair Worker cleanup failed" >&2
       return 1
     fi
@@ -19,12 +19,12 @@ cleanup() {
   rm -rf "$session"
 }
 trap cleanup EXIT
-if ! pnpm --dir apps/api exec wrangler deploy --config "$session/worker.json" >"$session/deploy.log" 2>&1; then
+if ! bun run --cwd apps/api wrangler deploy --config "$session/worker.json" >"$session/deploy.log" 2>&1; then
   echo "Temporary Preview repair Worker could not be deployed" >&2
   exit 1
 fi
 deployed=true
-setsid pnpm --dir apps/api exec wrangler dev --remote --config "$session/session.json" \
+setsid bun run --cwd apps/api wrangler dev --remote --config "$session/session.json" \
   --ip 127.0.0.1 --port 18877 --inspector-port 0 --show-interactive-dev-session=false \
   >"$session/wrangler.log" 2>&1 &
 pid=$!

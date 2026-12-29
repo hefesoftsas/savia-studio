@@ -115,12 +115,9 @@ export async function buildOfficeRuntimeUploadPlan({
     const objectPath = `${bucket}/${expectedKey}`;
     plan.push({
       objectPath,
-      executable: "pnpm",
+      executable: "bun",
       args: [
-        "--filter",
-        "@savia/api",
-        "exec",
-        "wrangler",
+        "run", "--cwd", "apps/api", "wrangler",
         "r2",
         "object",
         "put",

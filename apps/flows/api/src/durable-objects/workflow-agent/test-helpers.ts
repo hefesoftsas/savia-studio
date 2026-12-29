@@ -1,5 +1,6 @@
 import type { D1Migration } from "cloudflare:test";
 import { applyD1Migrations, env } from "cloudflare:test";
+import { WorkerdWebSocket } from "../../../../../../scripts/bun-tests/workers/flow-storage-test";
 
 import { getAgentByName } from "../agent-utils";
 import type { WorkflowAgent } from "./workflow-agent";
@@ -30,6 +31,8 @@ export interface TestSocket<Frame> {
   frames: Frame[];
 }
 
+const socketCloses = new WeakMap<WebSocket, Promise<number>>();
+
 /**
  * Opens one of the merged agent's two protocols.
  *
@@ -41,26 +44,26 @@ export async function openSocket<Frame>(
   kind: "generation" | "editor",
   headers: Record<string, string>
 ): Promise<TestSocket<Frame>> {
-  const stub = await getAgentByName(testEnv.WORKFLOW_AGENT, workflowId);
+  await getAgentByName(testEnv.WORKFLOW_AGENT, workflowId);
   const path = kind === "generation" ? "generate" : "ws";
-  const response = await stub.fetch(
-    `https://agent.internal/org-test/${path}/${workflowId}`,
-    {
-      headers: {
-        Upgrade: "websocket",
-        "X-Agent-Protocol": kind,
-        ...headers,
-      },
-    }
-  );
-
-  const socket = response.webSocket;
-  if (!socket) throw new Error(`No websocket in response (${response.status})`);
-
+  // Connect through workerd's real HTTP listener so close frames reach Bun.
+  const base = (env as unknown as { SAVIA_TEST_URL: string }).SAVIA_TEST_URL;
+  const url = new URL(`/org-test/${path}/${workflowId}`, base);
+  url.protocol = "ws:";
+  const socket = new WorkerdWebSocket(url.href, { headers: {
+    "x-savia-test-agent": workflowId, "x-partykit-room": workflowId,
+    "X-Agent-Protocol": kind, ...headers,
+  } });
   const frames: Frame[] = [];
-  socket.accept();
+  socketCloses.set(socket, new Promise((resolve) => {
+    socket.addEventListener("close", (event) => resolve(event.code), { once: true });
+  }));
   socket.addEventListener("message", (event) => {
     frames.push(JSON.parse(event.data as string) as Frame);
+  });
+  await new Promise<void>((resolve, reject) => {
+    socket.addEventListener("open", () => resolve(), { once: true });
+    socket.addEventListener("error", () => reject(new Error("WebSocket connection failed")), { once: true });
   });
 
   return { socket, frames };
@@ -69,7 +72,7 @@ export async function openSocket<Frame>(
 /** Frames arrive asynchronously; give the event loop a few turns to deliver. */
 export async function settle(): Promise<void> {
   for (let i = 0; i < 10; i++) await Promise.resolve();
-  await scheduler.wait(50);
+  await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
 /**
@@ -88,7 +91,7 @@ export async function waitFor<Frame>(
   while (Date.now() < deadline) {
     const found = frames.find(predicate);
     if (found) return found;
-    await scheduler.wait(25);
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error("Expected frame did not arrive in time");
 }
@@ -109,7 +112,7 @@ export async function waitForFrames<Frame>(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (frames.filter(predicate).length >= count) return;
-    await scheduler.wait(25);
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(
     `Expected ${count} matching frames, saw ${frames.filter(predicate).length}`
@@ -121,6 +124,13 @@ export function waitForClose(
   socket: WebSocket,
   timeoutMs = 5000
 ): Promise<number> {
+  const observed = socketCloses.get(socket);
+  if (observed) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Socket did not close in time")), timeoutMs);
+      observed.then((code) => { clearTimeout(timer); resolve(code); });
+    });
+  }
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error("Socket did not close in time")),

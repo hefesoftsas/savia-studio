@@ -30,12 +30,7 @@ const RUNTIME_IGNORED_PATHS = new Set([
   ".github/workflows/codeql.yml",
   ".github/workflows/coverage.yml",
   "scripts/codeql-plan.mjs",
-  "scripts/admin-test-sequencer.mjs",
-  "scripts/weighted-test-sequencer.mjs",
-  "scripts/studio-server-vitest.config.mts",
   "scripts/studio-server-test-durations.json",
-  "packages/studio-shared/vitest.config.ts",
-  "scripts/admin-vitest.config.mts",
   "scripts/admin-test-durations.json",
   "scripts/contract-check-gate.mjs",
   "scripts/preview-release-plan.mjs",
@@ -89,6 +84,7 @@ function documentationOrTestPath(path) {
   return (
     path.startsWith("docs/") ||
     path.startsWith("documentation/") ||
+    path.startsWith("scripts/bun-tests/") ||
     /(?:^|\/)(?:test|tests|__tests__)\//.test(path) ||
     /\.(?:test|spec)\.[^/]+$/.test(path)
   );
@@ -107,6 +103,9 @@ export function releaseAssetFlags(paths) {
     storePluginsChanged: paths.some(
       (path) =>
         path === "deployment/hosted-plugins.json" ||
+        path === "deployment/hosted-libraries.lock" ||
+        path === "scripts/compose-hosted-plugins.ts" ||
+        path === "scripts/prepare-hosted-tools.ts" ||
         path === ".github/actions/prepare-hosted-plugins/action.yml" ||
         path.startsWith("deployment/plugins/") ||
         path.startsWith("store-ports/") ||

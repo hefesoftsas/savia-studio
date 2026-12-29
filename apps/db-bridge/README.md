@@ -10,11 +10,11 @@ See [the source guide](../../docs/external-database-sources.md) for configuratio
 write policies, metadata synchronization, deployment order, and limitations.
 
 ```sh
-pnpm --filter @savia/db-bridge build
+bun run --cwd apps/db-bridge build
 DB_BRIDGE_SHARED_SECRET=local-test DB_BRIDGE_ALLOWED_HOSTS=127.0.0.1 \
-  pnpm --filter @savia/db-bridge start
-pnpm --filter @savia/db-bridge test
-pnpm --filter @savia/db-bridge typecheck
+  bun run --cwd apps/db-bridge start
+bun run --cwd apps/db-bridge test
+bun run --cwd apps/db-bridge typecheck
 ```
 
 `DB_BRIDGE_PORT` defaults to 8791; `DB_BRIDGE_HOST` defaults to 127.0.0.1.
@@ -23,6 +23,6 @@ with `SQL_BRIDGE_URL` and matching `SQL_BRIDGE_SECRET`. All database routes requ
 a bearer token and honor the configured hostname allowlist. `GET /health` is public.
 No database credentials are included in health responses or error messages.
 
-`pnpm --filter @savia/db-bridge test:live` requires disposable local fixtures;
+`bun run --cwd apps/db-bridge test:live` requires disposable local fixtures;
 use `scripts/verify-database-sources.sh` to provision and clean them up. Default
 unit tests skip the live suite. A selected but unavailable engine fails live tests.

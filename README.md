@@ -51,9 +51,9 @@ docker compose up --build --wait --wait-timeout 600
 
 Open [Admin](http://127.0.0.1:5173/) or the
 [API reference](http://127.0.0.1:8787/docs). The container installs the pinned
-pnpm dependencies, applies local migrations, and starts the development stack
+bun dependencies, applies local migrations, and starts the development stack
 with live reload. [Mailpit](http://127.0.0.1:8025/) captures development email.
-The container supplies Node and pnpm.
+The container supplies Node.js and Bun.
 
 In VS Code, **Dev Containers: Reopen in Container** opens the same Compose
 service, forwards the application ports, and verifies readiness. See the
@@ -62,10 +62,10 @@ data, optional secrets, and troubleshooting.
 
 ## Local development
 
-Use `pnpm dev` to start the stack with live reload.
+Use `bun run dev` to start the stack with live reload.
 
 ```sh
-pnpm dev
+bun run dev
 ```
 
 The command starts Admin, API, Auth, and the private connector gateway. MCP
@@ -80,7 +80,7 @@ Workers. It owns `apps/api/.wrangler/state` to avoid SQLite locks during reload.
 Keep that state directory dedicated to this runtime. The launcher generates
 Worker configurations and private `.dev.vars` under
 `apps/api/.wrangler/local-runtime` from local files and `infra/secrets/`.
-It preserves the originals and conceals their values. With `pnpm dev`, Admin
+It preserves the originals and conceals their values. With `bun run dev`, Admin
 calls the local API through the Vite origin, even if a shell variable or
 `.env.local` specifies another API URL. To choose a different API for
 standalone frontend work, start Vite directly as described in the
@@ -101,7 +101,7 @@ node scripts/reset-savia-local-state.mjs --confirm-local-reset
 ```
 
 PostgreSQL serves as a source for legacy imports. Start it when needed with
-`pnpm legacy:postgres`. Before importing, validate it with
+`bun run legacy:postgres`. Before importing, validate it with
 `POSTGRES_URL=... sh scripts/verify-postgres-source.sh`.
 
 ### Extension connections
@@ -113,7 +113,7 @@ The private connector Worker runs the adapters.
 For local testing, create the Git-ignored
 `infra/secrets/connector-gateway.dev.env` with
 `EXTENSION_CONNECTIONS_ENCRYPTION_KEY`, a base64-encoded 32-byte key.
-`pnpm dev` passes it to the API and connector gateway, applies migrations,
+`bun run dev` passes it to the API and connector gateway, applies migrations,
 and configures their service bindings.
 
 ## Admin authentication
@@ -151,12 +151,13 @@ On a fresh checkout, install the [local test dependencies](docs/onboarding/03-lo
 before running the verification commands.
 
 ```sh
-pnpm typecheck
-pnpm test
+bun run typecheck
+bun run test
 sh scripts/verify-local-stack.sh
 ```
 
-Use `pnpm test:coverage` to run JavaScript and TypeScript coverage and build the
+See [Testing with Bun](docs/guides/bun-testing.md) for package tests and CI shards.
+Use `bun run test:coverage` to run JavaScript and TypeScript coverage and build the
 merged report. See the [coverage guide](docs/guides/test-coverage.md) for test
 groups, CI reports, and coverage scope.
 
@@ -194,7 +195,7 @@ SAVIA_MCP_SHARED_SECRET=use-a-long-random-value
 SAVIA_MCP_SHARED_SECRET=use-the-same-long-random-value
 ```
 
-Restart `pnpm dev`. MCP listens on `127.0.0.1:8789` and the API reaches it at
+Restart `bun run dev`. MCP listens on `127.0.0.1:8789` and the API reaches it at
 `http://127.0.0.1:8789/mcp`. In production, configure
 `OPENROUTER_API_KEY`, `ASSISTANT_SETTINGS_ENCRYPTION_KEY`, and
 `SAVIA_MCP_SHARED_SECRET` as secrets in the GitHub `production` environment.

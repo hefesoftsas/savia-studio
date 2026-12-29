@@ -50,6 +50,9 @@ jobs:
     name: Pulumi minimum Node.js runtime
     runs-on: ubuntu-24.04
     steps:
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
@@ -60,7 +63,7 @@ jobs:
           package-manager-cache: false
 
       - name: Validate dependency-free output and worker rendering
-        run: node --test infra/pulumi/outputs.test.mjs infra/pulumi/worker-config.test.mjs
+        run: bun test --isolate --timeout=90000 infra/pulumi/outputs.test.mjs infra/pulumi/worker-config.test.mjs
 
   unit:
     name: Pulumi unit tests
@@ -69,34 +72,33 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
 
       - name: Set up Node.js
         uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Install API runtime dependencies
-        run: pnpm install --frozen-lockfile --filter @savia/api...
+        run: bun install --frozen-lockfile --filter @savia/api
 
       - name: Install pinned infrastructure toolchain
         uses: ./.github/actions/install-pulumi
 
       - name: Verify real CLI behavior without cloud access
-        run: node --test infra/pulumi/cli-preflight.integration.mjs
+        run: bun test --isolate --timeout=90000 ./infra/pulumi/cli-preflight.integration.mjs
 
       - name: Test retired Vectorize state safeguards
-        run: node --test scripts/retire-vector-state.test.mjs scripts/verify-retired-vector-secrets.test.mjs
+        run: bun test --isolate --timeout=90000 scripts/retire-vector-state.test.mjs scripts/verify-retired-vector-secrets.test.mjs
 
       - name: Validate all infrastructure programs
-        run: npm --prefix infra/pulumi run typecheck
+        run: bun run --cwd infra/pulumi typecheck
 
       - name: Run Pulumi helper tests
-        run: node --test infra/pulumi/*.test.mjs
+        run: bun test --isolate --timeout=90000 infra/pulumi/*.test.mjs
 
   preview:
     name: Pulumi preview
@@ -117,6 +119,9 @@ jobs:
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_STATE_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_SECRET_ACCESS_KEY }}
     steps:
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
       - name: Check out source
         uses: actions/checkout@v5.1.0
         with:
@@ -135,11 +140,11 @@ jobs:
 
       - name: Install program dependencies
         working-directory: infra/pulumi
-        run: npm ci --ignore-scripts
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Validate infrastructure program
         working-directory: infra/pulumi
-        run: npm run typecheck
+        run: bun run typecheck
 
       - name: Review or apply the infrastructure plan
         env:
@@ -161,7 +166,6 @@ jobs:
       group: savia-cloudflare-preview
       cancel-in-progress: false
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       GH_TOKEN: ${{ github.token }}
       PRODUCTION_OPERATIONS_ENABLED: ${{ vars.PRODUCTION_OPERATIONS_ENABLED }}
       PULUMI_BACKEND_URL: ${{ secrets.PULUMI_BACKEND_URL }}
@@ -175,14 +179,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v5.0.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - uses: ./.github/actions/install-pulumi
       - name: Audit actual metadata and readable checkpoints
         if: ${{ inputs.operation == 'ownership-audit' }}

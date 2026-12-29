@@ -1,7 +1,7 @@
 # Application icons
 
 Savia's four-leaf mark lives in `assets/brand/savia-mark.svg`. Run
-`pnpm favicons:generate` to render the icons and splash artwork with Sharp.
+`bun run favicons:generate` to render the icons and splash artwork with Sharp.
 The web manifest is maintained separately.
 
 ## Android installation and launch
@@ -36,7 +36,7 @@ Give changed artwork new versioned URLs. The gateway can cache those files
 for a year. Keep earlier files in `public/` for installed versions. Preserve
 the manifest URL, `id`, start URL, scope and shortcuts.
 
-Run `pnpm --filter @savia/admin exec vitest run build/pwa-launch.test.ts` to
+Run `bun run --cwd apps/admin test build/pwa-launch.test.ts` to
 verify opacity, safe areas and first paint. For device QA, install the Preview
 URL from Chrome on Android, close the app and launch it from the home screen.
 Check that the leaves appear directly on white and stay centered when the

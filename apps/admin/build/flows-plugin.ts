@@ -69,7 +69,7 @@ function flowsCsp(request: import("node:http").IncomingMessage): string {
 
 function buildFlows(): Promise<void> {
   return new Promise((fulfill, reject) => {
-    const child = spawn("pnpm", ["exec", "vite", "build"], {
+    const child = spawn("bun", ["run", "vite", "build"], {
       cwd: root,
       stdio: "inherit",
     });
@@ -174,7 +174,7 @@ export function flowsPlugin(): Plugin {
           response.statusCode = 503;
           response.setHeader("content-type", "text/plain; charset=utf-8");
           response.end(
-            "Savia Flows assets are not built. Run pnpm flows:build first.",
+            "Savia Flows assets are not built. Run bun run flows:build first.",
           );
         }
       });

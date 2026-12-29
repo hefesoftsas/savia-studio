@@ -8,10 +8,10 @@
     "skipLibCheck": true
   },
   "include": [
+    "../../scripts/bun-tests/types.d.ts",
     "src/app.ts",
     "src/index.ts",
     "src/registry.ts",
-    "vitest.config.ts",
     "worker-configuration.d.ts"
   ]
 }

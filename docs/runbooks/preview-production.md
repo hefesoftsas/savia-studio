@@ -154,8 +154,8 @@ If a released feature disappears after **Actualizar y recargar**:
    and version ID; a health check alone does not identify its frontend release.
 
    ```sh
-   pnpm --filter @savia/api exec wrangler deployments status --name savia-preview
-   pnpm --filter @savia/api exec wrangler deployments list --name savia-preview
+   bun run --cwd apps/api wrangler deployments status --name savia-preview
+   bun run --cwd apps/api wrangler deployments list --name savia-preview
    ```
 
 2. Inspect the visible interface and the script URL in its rendered document.
@@ -170,8 +170,8 @@ If a released feature disappears after **Actualizar y recargar**:
    successful CI run; do not infer it from the most recent deployment alone.
 
    ```sh
-   pnpm --filter @savia/api exec wrangler versions view <verified-version-id> --name savia-preview
-   pnpm --filter @savia/api exec wrangler rollback <verified-version-id> --name savia-preview --message "Restore verified preview release"
+   bun run --cwd apps/api wrangler versions view <verified-version-id> --name savia-preview
+   bun run --cwd apps/api wrangler rollback <verified-version-id> --name savia-preview --message "Restore verified preview release"
    ```
 
    This restores the gateway code and assets without reverting bound D1/R2

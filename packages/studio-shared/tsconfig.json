@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["@cloudflare/workers-types", "node"]
   },
-  "include": ["src", "vitest.config.ts"]
+  "include": ["../../scripts/bun-tests/types.d.ts", "src"]
 }

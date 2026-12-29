@@ -187,7 +187,7 @@ test("manual update publishes the prepared Workers and migrations when the check
           calls.push(checking ? "check db" : "db");
         } else if (args.includes("wrangler")) {
           if (args.includes("--dry-run")) {
-            assert.equal(env.pnpm_config_verify_deps_before_run, "error");
+            assert.equal(args[0], "run");
             assert.equal(env.CLOUDFLARE_API_TOKEN, undefined);
           }
           const config = await recordWorkerBundle(args);
@@ -227,12 +227,12 @@ test("manual update publishes the prepared Workers and migrations when the check
           assert.equal(env.SAVIA_CI_FLOWS_ENABLED, "false");
           assert.equal(env.SAVIA_ADMIN_IGNORE_ENV_FILES, "true");
           if (args.at(-1) === "typecheck") {
-            assert.equal(env.pnpm_config_verify_deps_before_run, undefined);
+            assert.deepEqual(args.slice(0, 3), ["run", "--cwd", "apps/admin"]);
             calls.push("typecheck web");
             return;
           }
           assert.equal(args.at(-1), "build:assets");
-          assert.equal(env.pnpm_config_verify_deps_before_run, "error");
+          assert.equal(args[0], "run");
           webOutput = env.SAVIA_ADMIN_OUT_DIR;
           assert.match(webOutput, /savia-preview-update-.*[/\\]web-assets$/);
           calls.push("build web");
@@ -366,7 +366,7 @@ test("manual update stops without writes if migrations change while preparing th
           migrationSnapshot(args, ["--check", "--allow-pending"]);
           return;
         }
-        assert.equal(command, "pnpm");
+        assert.equal(command, "bun");
         assert.ok(args.includes("--dry-run"));
         await recordWorkerBundle(args);
         await writeFile(migration, "SELECT 2;");
@@ -407,7 +407,7 @@ test("manual Preview stops a compiled Worker that cannot start before applying c
             migrationSnapshot(args, ["--check", "--allow-pending"]);
             return;
           }
-          assert.equal(command, "pnpm", "must not apply database migrations");
+          assert.equal(command, "bun", "must not apply database migrations");
           assert.ok(args.includes("--dry-run"), "must not publish the Worker");
           await recordWorkerBundle(
             args,
@@ -456,7 +456,7 @@ test("an Auth-only Preview update preserves credentials and uses only the branch
       }),
       run: async (command, args) => {
         if (command === "git") return { stdout: "dev-auth\n" };
-        assert.equal(command, "pnpm");
+        assert.equal(command, "bun");
         const config = await recordWorkerBundle(args);
         assert.equal(config.name, names.workers.auth);
         assert.equal(config.keep_vars, true);
@@ -640,7 +640,7 @@ test("manual Auth recovery publishes the missing bootstrap secret with the valid
               migrations.push(check ? "check" : "apply");
               return;
             }
-            assert.equal(command, "pnpm");
+            assert.equal(command, "bun");
             assert.ok(args.includes("deploy"));
             const config = await recordWorkerBundle(args);
             assert.equal(config.vars.BETTER_AUTH_BOOTSTRAP_PASSWORD, undefined);
@@ -907,15 +907,15 @@ test("a web-only Preview update only needs the gateway and API Workers", async (
           });
           assert.ok(!downloads.some((file) => file.endsWith(".vsix")));
         }
-        commands.push([command, args[1], args.includes("--dry-run")]);
+        commands.push([command, args[2], args.includes("--dry-run")]);
       },
     },
   );
   assert.equal(result.status, "updated");
   assert.deepEqual(commands, [
-    ["pnpm", "@savia/admin", false],
-    ["pnpm", "@savia/api", true],
-    ["pnpm", "@savia/api", false],
+    ["bun", "apps/admin", false],
+    ["bun", "apps/api", true],
+    ["bun", "apps/api", false],
   ]);
   await assert.rejects(stat(publicDirectory), { code: "ENOENT" });
 });
@@ -1301,7 +1301,7 @@ test("writes provided stdin to the spawned command and closes it", async () => {
   };
 
   const result = await execFileWithInput(
-    "pnpm",
+    "bun",
     ["secret", "put", "ENCRYPTION_KEY"],
     { input: "secret-value", cwd: "/workspace/savia" },
     spawnImpl,
@@ -1311,7 +1311,7 @@ test("writes provided stdin to the spawned command and closes it", async () => {
   assert.equal(stdinEnded, true);
   assert.equal(result.stdout, "wrangler ok");
   assert.equal(result.stderr, "");
-  assert.equal(calls[0][0], "pnpm");
+  assert.equal(calls[0][0], "bun");
   assert.deepEqual(calls[0][1], ["secret", "put", "ENCRYPTION_KEY"]);
   assert.equal(calls[0][2].cwd, "/workspace/savia");
 });
@@ -1332,7 +1332,7 @@ test("does not leave child stdin errors unhandled", async () => {
   };
   await assert.rejects(
     execFileWithInput(
-      "pnpm",
+      "bun",
       ["secret", "put"],
       { input: "secret" },
       () => child,

@@ -186,7 +186,7 @@ scheduler tick.
 The executor is a bounded D1 scheduler (up to 100 steps and 50 due schedules per tick).
 It runs with the API scheduled handler. Production configuration schedules one
 tick per minute. Preview uses the same cadence in workflow-only mode, without
-history maintenance. Local `pnpm dev` uses
+history maintenance. Local `bun run dev` uses
 the existing development scheduled-event runner. Delays have scheduler-granularity timing,
 not second-accurate delivery.
 
@@ -204,9 +204,9 @@ Run the normal migration runner for the selected host.
 Focused verification:
 
 ```sh
-pnpm --filter @savia/studio-shared exec vitest run test/workflows.test.ts
-pnpm --filter @savia/studio-server exec vitest run test/workflows.test.ts test/managed-workflow.test.ts --hookTimeout=120000
-pnpm --filter @savia/admin exec vitest run src/features/studio-engine/test/workflows.test.tsx --maxWorkers=1
+bun run --cwd packages/studio-shared test test/workflows.test.ts
+bun run --cwd packages/studio-server test test/workflows.test.ts test/managed-workflow.test.ts --timeout=120000
+bun run --cwd apps/admin test src/features/studio-engine/test/workflows.test.tsx
 ```
 
 `apps/flows/scripts/browser-smoke.mjs` is the replacement browser verification

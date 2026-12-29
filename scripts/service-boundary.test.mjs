@@ -15,7 +15,11 @@ const coreHosts = [
   .map((path) => join(repository, path))
   .filter(existsSync);
 
-const forbiddenSolutions = ["legacy-api", "/.hosted-plugins/", "/deployment/plugins/"];
+const forbiddenSolutions = [
+  "legacy-api",
+  "/.hosted-plugins/",
+  "/deployment/plugins/",
+];
 const coreTypecheckPackages = [
   "@savia/api",
   "@savia/admin",
@@ -27,9 +31,7 @@ const coreTypecheckPackages = [
   "@savia/connector-gateway",
   "@savia/release-catalog",
 ];
-const excludedTypecheckPackages = [
-  "@savia/legacy-api",
-];
+const excludedTypecheckPackages = ["@savia/legacy-api"];
 
 function sourceFiles(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -81,16 +83,14 @@ test("core typecheck excludes optional packages and legacy services", () => {
     "string",
     "package.json must define typecheck:core",
   );
+  const checkedPackages = command.split(" && ").map((step) => {
+    const match = /^bun run --cwd (\S+) (?:tsc --noEmit|typecheck)$/.exec(step);
+    assert.ok(match, `Unexpected typecheck command: ${step}`);
+    const manifest = join(repository, match[1], "package.json");
+    return JSON.parse(readFileSync(manifest, "utf8")).name;
+  });
   for (const packageName of coreTypecheckPackages)
-    assert.match(
-      command,
-      new RegExp(
-        `--filter ${packageName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-      ),
-    );
+    assert.ok(checkedPackages.includes(packageName), packageName);
   for (const packageName of excludedTypecheckPackages)
-    assert.doesNotMatch(
-      command,
-      new RegExp(packageName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
-    );
+    assert.ok(!checkedPackages.includes(packageName), packageName);
 });

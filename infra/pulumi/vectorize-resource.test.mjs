@@ -1,3 +1,4 @@
+import { runPulumiProbe } from "./run-pulumi-probe.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -72,31 +73,5 @@ test("missing or incompatible adopted Vectorize index fails closed", async () =>
 });
 
 test("serialized Vectorize provider reconstructs without capturing execution credentials", async () => {
-  const pulumi = await import("@pulumi/pulumi");
-  const { createRequire } = await import("node:module");
-  const previous = process.env.SAVIA_VECTORIZE_TEST_TOKEN;
-  process.env.SAVIA_VECTORIZE_TEST_TOKEN = "VECTORIZE_CREDENTIAL_CANARY";
-  try {
-    const provider = makeVectorizeProvider(async (input) => ({
-      read: async () => ({
-        name: input.name,
-        config: { dimensions: 1024, metric: "cosine" },
-      }),
-    }));
-    const serialized = await pulumi.runtime.serializeFunction(() => provider);
-    assert.equal(
-      serialized.text.includes(process.env.SAVIA_VECTORIZE_TEST_TOKEN),
-      false,
-    );
-    const exports = {};
-    new Function("exports", "require", serialized.text)(
-      exports,
-      createRequire(import.meta.url),
-    );
-    const restored = exports[serialized.exportName]();
-    assert.deepEqual((await restored.create(inputs)).outs, inputs);
-  } finally {
-    if (previous === undefined) delete process.env.SAVIA_VECTORIZE_TEST_TOKEN;
-    else process.env.SAVIA_VECTORIZE_TEST_TOKEN = previous;
-  }
+  await runPulumiProbe("serializeVectorize", inputs);
 });

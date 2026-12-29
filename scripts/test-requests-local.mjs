@@ -4,28 +4,22 @@ import { fileURLToPath } from "node:url";
 // Run serially so the local Workers fixtures and browser have predictable resources.
 const checks = [
   [
-    "@savia/admin",
-    "vitest",
-    "run",
+    "apps/admin",
+    "test",
     "src/features/savia-request",
     "src/features/savia-flows",
     "src/components/ui/help-tooltip.test.tsx",
-    "--maxWorkers=2",
-    "--testTimeout=90000",
-    "--hookTimeout=90000",
+    "--timeout=90000",
   ],
   [
-    "@savia/request",
-    "vitest",
-    "run",
-    "--maxWorkers=1",
-    "--testTimeout=90000",
-    "--hookTimeout=90000",
+    "apps/savia-request",
+    "test",
+    "--timeout=90000",
   ],
-  ["@savia/admin", "tsc", "--noEmit"],
-  ["@savia/request", "tsc", "--noEmit"],
+  ["apps/admin", "tsc", "--noEmit"],
+  ["apps/savia-request", "tsc", "--noEmit"],
   [
-    "@savia/self-hosted",
+    "apps/self-hosted",
     "playwright",
     "test",
     "--config",
@@ -37,8 +31,8 @@ for (const [workspace, tool, ...args] of checks) {
   const label = workspace + " " + tool;
   console.log("\n" + label);
   const result = spawnSync(
-    "pnpm",
-    ["--filter", workspace, "exec", tool, ...args],
+    "bun",
+    ["run", "--cwd", workspace, tool, ...args],
     {
       cwd: fileURLToPath(new URL("../", import.meta.url)),
       stdio: "inherit",

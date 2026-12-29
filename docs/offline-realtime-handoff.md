@@ -118,7 +118,7 @@ está. Vigilar dashboard el primer mes.
 
 - Preview despliega solo con push a `main` (CI → deploy). Verificado:
   `/sw.js` 200, `/openapi.json` con `ticket` y `offline/collections`.
-- Local: `pnpm dev` (admin 5173, api 8787, auth 8788). Legacy `:8790` **no lo
+- Local: `bun run dev` (admin 5173, api 8787, auth 8788). Legacy `:8790` **no lo
   levanta `dev-local.sh`** — normal sin Docker.
 - CI honesto a recordar: `public-release-hygiene` rechaza placas literales
   (rompió un build por poner una placa de ejemplo en un test), `schema.test.ts` exige conteo

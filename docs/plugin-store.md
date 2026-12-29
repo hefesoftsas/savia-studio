@@ -38,7 +38,7 @@ retain their original entry points and shared dependency contract. A
 different release, a new asset digest or an entry with initialization
 logic uses the standalone package. Keep those files available.
 
-1. Bump the module version and run `pnpm store:pack:personal pages` (omit
+1. Bump the module version and run `bun store:pack:personal pages` (omit
    `pages` to build all five). Review and approve the exact immutable ZIP
    in `dist/plugin-store/` through the private release process.
 2. As a trusted operator, run
@@ -326,7 +326,7 @@ un solo ESM autocontenido, incorpora el CSS importado en `dist/plugin.js`,
 valida y comprime). El shell recibe los colores del tema del host:
 
 ```bash
-pnpm store:pack store-ports/quotes-ui
+bun store:pack store-ports/quotes-ui
 # dist/plugin-store/custom.quotes-ui-1.0.0.store.zip + SHA-256
 ```
 
@@ -339,7 +339,7 @@ npx esbuild src/plugin.tsx --bundle --format=esm --outfile=dist/plugin.js
 
 ## Publicar en ambientes
 
-`pnpm store:publish` empaqueta y sube todos los ports (o una lista)
+`bun store:publish` empaqueta y sube todos los ports (o una lista)
 a un ambiente, con la sesión de un administrador del espacio:
 
 ```bash
@@ -347,13 +347,13 @@ export SAVIA_API_URL=https://api.tudominio.com
 export SAVIA_SESSION_COOKIE="$(...)"  # header Cookie completo del navegador
 
 # Solo empaquetar, sin red:
-pnpm store:publish --tenant agency:101 --dry-run
+bun store:publish --tenant agency:101 --dry-run
 # Subir todo:
-pnpm store:publish --tenant agency:101
+bun store:publish --tenant agency:101
 # Subir e instalar, solo algunos:
-pnpm store:publish --tenant agency:101 --install --ports quotes-ui,collections
+bun store:publish --tenant agency:101 --install --ports quotes-ui,collections
 # Por dominio en lugar de tenant:
-pnpm store:publish --domain platform --install
+bun store:publish --domain platform --install
 ```
 
 Repite por ambiente (dev, staging, producción) cambiando
@@ -361,7 +361,7 @@ Repite por ambiente (dev, staging, producción) cambiando
 rama sin escribirla a mano:
 
 ```bash
-pnpm store:publish --preview-branch chibchombiano26/mi-rama --tenant agency:101 --install
+bun store:publish --preview-branch chibchombiano26/mi-rama --tenant agency:101 --install
 # apiUrl = https://savia-agencies-preview-<slug>.workers.dev
 ```
 
@@ -478,7 +478,7 @@ convención para terceros). El catálogo muestra los ZIP subidos al
 espacio.
 
 The public workspace includes `store-ports/http-echo`. Run
-`pnpm store:pack store-ports/http-echo` to build a sample ZIP. Upload the ZIP
+`bun store:pack store-ports/http-echo` to build a sample ZIP. Upload the ZIP
 to a tenant, install it to provision its requirements, then activate it.
 
 Hosted first-party ports and their packaging fixtures are maintained in the
@@ -514,7 +514,7 @@ Ver ADR 0004.
 - Estado por tenant: `packages/studio-server/src/extensions.ts`,
   migraciones `0068_plugin_store.sql` / `0022_plugin_store.sql` y
   `0069_plugin_store_config.sql` / `0023_plugin_store_config.sql`.
-- Empaquetador: `scripts/pack-store-plugin.mjs` (`pnpm store:pack`).
+- Empaquetador: `scripts/pack-store-plugin.mjs` (`bun store:pack`).
 - Example port: `store-ports/http-echo/`.
 - UI: `apps/admin/src/features/studio-engine/plugin-store.tsx`,
   `custom-plugin-frame.tsx` y `store-connections.tsx`.
@@ -995,7 +995,7 @@ or create an action receipt. A second, authenticated operation can use
 server URL, credentials or audience.
 
 [Example Tasks](../packages/plugin-example-tasks/store.json) contains both
-presets. Build it with `pnpm store:pack packages/plugin-example-tasks`, upload
+presets. Build it with `bun store:pack packages/plugin-example-tasks`, upload
 and install the ZIP in a commercial tenant, then select each preset on its
 own [tenant server](remote-mcp.md#tenant-servers). Public templates and
 authenticated calls have separate operation IDs. A server using OAuth may

@@ -7,7 +7,7 @@
     "dev": "wrangler dev --local --ip 127.0.0.1 --port 8797",
     "migrate:local": "wrangler d1 migrations apply flow-lab-local --local",
     "setup:local": "node scripts/setup-local.mjs",
-    "test": "vitest run --maxWorkers=1"
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000"
   },
   "dependencies": {
     "fast-xml-parser": "^5.2.5",
@@ -18,7 +18,6 @@
     "@cloudflare/workers-types": "5.20260901.1",
     "@types/node": "^22.0.0",
     "typescript": "^5.9.0",
-    "vitest": "^4.1.11",
     "wrangler": "^4.127.1"
   }
 }

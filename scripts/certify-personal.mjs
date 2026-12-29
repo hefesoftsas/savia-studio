@@ -45,54 +45,42 @@ function run(check, command, ...args) {
 try {
   run(
     "Packaging and dependency boundaries",
-    process.execPath,
-    "--test",
+    "bun",
+    "test",
+    "--isolate",
     "scripts/personal-plugins.test.mjs",
-    "apps/admin/scripts/personal-modules.node.mjs",
+    "./apps/admin/scripts/personal-modules.node.mjs",
     "scripts/verify-runner-soak.test.mjs",
     "scripts/personal-visual/certification.test.mjs",
   );
   run(
     "Installation, restore, reservations and isolation",
-    "pnpm",
-    "--filter",
-    "@savia/api",
-    "exec",
-    "vitest",
-    "run",
+    "bun",
+    "run", "--cwd", "apps/api", "test",
     "test/personal-plugin-lifecycle.test.ts",
     "test/bookings.test.ts",
     "test/tenant-workspaces.test.ts",
     "test/companion-runner-credentials.test.ts",
     "test/companion-runner-presence.test.ts",
-    "--maxWorkers=1",
   );
   run(
     "Host and public appointments",
-    "pnpm",
-    "--filter",
-    "@savia/admin",
-    "exec",
-    "vitest",
-    "run",
+    "bun",
+    "run", "--cwd", "apps/admin", "test",
     "src/bootstrap.test.tsx",
     "src/features/personal-plugins/",
     "test/public-booking-live-flow.test.tsx",
-    "--maxWorkers=1",
   );
   run(
     "Runner protocol compatibility",
     process.execPath,
     "scripts/check-runner-versions.mjs",
   );
-  run("Runner", "pnpm", "--filter", "@savia/companion", "test");
+  run("Runner", "bun", "run", "--cwd", "apps/companion", "test");
   run(
     "Production assets",
-    "pnpm",
-    "--filter",
-    "@savia/admin",
-    "exec",
-    "vite",
+    "bun",
+    "run", "--cwd", "apps/admin", "vite",
     "build",
   );
   run(

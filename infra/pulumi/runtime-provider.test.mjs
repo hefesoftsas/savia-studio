@@ -1,71 +1,11 @@
+import * as pulumi from "@pulumi/pulumi";
+import { runPulumiProbe } from "./run-pulumi-probe.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeRuntimeProvider } from "./runtime-provider.mjs";
-import * as pulumi from "@pulumi/pulumi";
-import { randomUUID } from "node:crypto";
-import { createRequire } from "node:module";
 
 test("serialized provider code never captures execution-time credentials", async () => {
-  const canary = `credential-canary-${randomUUID()}`;
-  const previous = process.env.SAVIA_SERIALIZATION_TEST_TOKEN;
-  process.env.SAVIA_SERIALIZATION_TEST_TOKEN = canary;
-  try {
-    const provider = makeRuntimeProvider((inputs) => ({
-      readSnapshot: async () => {
-        if (!process.env.SAVIA_SERIALIZATION_TEST_TOKEN)
-          throw new Error("Missing execution-time credential");
-        return {
-          workerVersions: inputs.workers.map((w) => ({
-            ...w,
-            versionId: "v1",
-          })),
-          namespaceIds: [],
-          attachments: [],
-        };
-      },
-      verifyArtifact: async () => {},
-      publish: async () => {},
-      recover: async () => {},
-      pause: async () => {},
-    }));
-    const serialized = await pulumi.runtime.serializeFunction(() => provider);
-    assert.equal(serialized.text.includes(canary), false);
-    assert.match(serialized.text, /SAVIA_SERIALIZATION_TEST_TOKEN/);
-    const exports = {};
-    new Function("exports", "require", serialized.text)(
-      exports,
-      createRequire(import.meta.url),
-    );
-    const restored = exports[serialized.exportName]();
-    const identity = {
-      accountId: "a".repeat(32),
-      environment: "preview",
-      workers: [{ name: "savia-preview", cloudId: "b".repeat(32) }],
-      mode: "adopt",
-      adoptionManifest: {
-        accountId: "a".repeat(32),
-        environment: "preview",
-        resources: [
-          { kind: "worker", name: "savia-preview", cloudId: "b".repeat(32) },
-        ],
-      },
-    };
-    assert.equal((await restored.check({}, identity)).failures, undefined);
-    const created = await restored.create(identity);
-    const updated = await restored.update(created.id, created.outs, {
-      ...identity,
-      mode: "release",
-      artifactDigest: "c".repeat(64),
-      configDigest: "d".repeat(64),
-      artifactDirectory: "/private/unit-artifact",
-    });
-    assert.equal(updated.outs.status, "ready");
-    assert.equal(JSON.stringify(updated).includes(canary), false);
-  } finally {
-    if (previous === undefined)
-      delete process.env.SAVIA_SERIALIZATION_TEST_TOKEN;
-    else process.env.SAVIA_SERIALIZATION_TEST_TOKEN = previous;
-  }
+  await runPulumiProbe("serializeRuntime");
 });
 
 test("provider refresh is read-only and delete runs explicit runtime retirement", async () => {

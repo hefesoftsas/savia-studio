@@ -192,8 +192,8 @@ For [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), run
    canonical API resource, issuer, public origin and anonymous rate limiter.
    Route `/mcp`, `/mcp/*` and `/.well-known/*` through the Admin gateway.
    Check the deployed routes, TLS and browser origin policy.
-3. Run `pnpm run test:e2e:mcp` with local Docker and Playwright Chromium.
-   Use `pnpm run test:e2e:mcp --postgres` for a separate PostgreSQL run.
+3. Run `bun run test:e2e:mcp` with local Docker and Playwright Chromium.
+   Use `bun run test:e2e:mcp --postgres` for a separate PostgreSQL run.
    The disposable test includes dynamic registration, MFA, audience isolation,
    tenant-specific Store installation, a public template and a private read.
    The MCP SDK verifies automatic discovery and PKCE. The Auth test suite checks
@@ -470,7 +470,7 @@ MCP session. OAuth refresh is handled by the client, not by the MCP gateway.
 
 ## Local verification and troubleshooting
 
-For an isolated browser-to-MCP integration check, run `pnpm test:e2e:mcp`.
+For an isolated browser-to-MCP integration check, run `bun run test:e2e:mcp`.
 The [disposable Docker browser suite](guides/self-hosted-docker.md#disposable-browser-mcp-integration)
 uses Playwright for actual login, MFA enrollment and OAuth consent, then verifies
 PKCE token exchange, modern tool discovery, collection reads, write-scope denial
@@ -480,7 +480,7 @@ To include the installed Codex client in the same disposable environment, set
 the absolute path to a binary that supports the app-server MCP APIs.
 
 ```sh
-SAVIA_E2E_CODEX_BIN="$(command -v codex)" pnpm run test:e2e:mcp --postgres
+SAVIA_E2E_CODEX_BIN="$(command -v codex)" bun run test:e2e:mcp --postgres
 ```
 
 The client uses its own dynamic registration, PKCE verifier, loopback callback
@@ -516,9 +516,9 @@ loopback URL; use the deployed HTTPS environment for account-level verification.
 ```sh
 curl -i http://127.0.0.1:8787/mcp
 curl http://127.0.0.1:8787/.well-known/oauth-protected-resource/mcp
-pnpm --filter @savia/auth test
-pnpm --filter @savia/mcp test
-pnpm --filter @savia/api test
+bun run --cwd apps/auth test
+bun run --cwd apps/mcp test
+bun run --cwd apps/api test
 ```
 
 An unauthenticated MCP request returns 401 with a `WWW-Authenticate` discovery

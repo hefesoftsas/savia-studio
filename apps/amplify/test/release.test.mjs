@@ -157,7 +157,7 @@ test("Amplify workflow separates verification from guarded publication", async (
   assert.match(build, /default: verify/);
   assert.match(
     build,
-    /pnpm run amplify:build[\s\S]+pnpm run amplify:smoke[\s\S]+zip -qr/,
+    /bun run amplify:build[\s\S]+bun run amplify:smoke[\s\S]+zip -qr/,
   );
   assert.match(build, /GITHUB_REPOSITORY_ID.*1470838962/);
   assert.doesNotMatch(
@@ -179,5 +179,5 @@ test("Amplify workflow separates verification from guarded publication", async (
     publish,
     /sha256sum --check --strict[\s\S]+self-service-ci.mjs[\s\S]+release.mjs target[\s\S]+configure-aws-credentials@[a-f0-9]{40}[\s\S]+release.mjs deploy/,
   );
-  assert.doesNotMatch(publish, /pnpm install|pnpm run|secrets\.|amplify push/);
+  assert.doesNotMatch(publish, /bun install|bun run|secrets\.|amplify push/);
 });

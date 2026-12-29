@@ -10,10 +10,18 @@
   },
   "omittedFiles": [
     "apps/api/.dev.vars.example",
+    "apps/api/vitest.benchmark.config.mts",
+    "apps/api/vitest.config.mts",
+    "apps/api/vitest.evaluation.config.mts",
+    "apps/api/vitest.integration.config.mts",
+    "apps/api/vitest.probe.config.mts",
     "apps/api/wrangler.jsonc",
     "apps/app/.env.development",
     "apps/app/.env.production",
-    "apps/app/wrangler.jsonc"
+    "apps/app/wrangler.jsonc",
+    "packages/geo/vitest.config.ts",
+    "packages/runtime/vitest.config.ts",
+    "packages/utils/vitest.config.ts"
   ],
   "files": [
     {
@@ -2633,36 +2641,6 @@
       "importedSha256": "333d7f6f66ccc934fc640a98d67de6209271a1ab0664a2534df30b8970d0cbe1"
     },
     {
-      "source": "apps/api/vitest.benchmark.config.mts",
-      "path": "api/vitest.benchmark.config.mts",
-      "upstreamSha256": "122295e8a71f6461c9d7a6c163824e052e5b887e8d9094a8d5f1a3180083be9f",
-      "importedSha256": "122295e8a71f6461c9d7a6c163824e052e5b887e8d9094a8d5f1a3180083be9f"
-    },
-    {
-      "source": "apps/api/vitest.config.mts",
-      "path": "api/vitest.config.mts",
-      "upstreamSha256": "f9d60d578119287b6153b4845e045cce7914042d6eb1df491f5a6aad4dcf326c",
-      "importedSha256": "f9d60d578119287b6153b4845e045cce7914042d6eb1df491f5a6aad4dcf326c"
-    },
-    {
-      "source": "apps/api/vitest.evaluation.config.mts",
-      "path": "api/vitest.evaluation.config.mts",
-      "upstreamSha256": "7c48bb4e4ea79b812299c0523f5fa3352364523fa89a64ffb9dd0bd58511e546",
-      "importedSha256": "7c48bb4e4ea79b812299c0523f5fa3352364523fa89a64ffb9dd0bd58511e546"
-    },
-    {
-      "source": "apps/api/vitest.integration.config.mts",
-      "path": "api/vitest.integration.config.mts",
-      "upstreamSha256": "7d3ca4d35d8152ed1736691e0a455cdc5fa69ac4157c56b10c0767ad76f00599",
-      "importedSha256": "7d3ca4d35d8152ed1736691e0a455cdc5fa69ac4157c56b10c0767ad76f00599"
-    },
-    {
-      "source": "apps/api/vitest.probe.config.mts",
-      "path": "api/vitest.probe.config.mts",
-      "upstreamSha256": "d97f7a03df1f06e45832a0658e100f6a9a15b12e36c498235301563c8fae3dcd",
-      "importedSha256": "d97f7a03df1f06e45832a0658e100f6a9a15b12e36c498235301563c8fae3dcd"
-    },
-    {
       "source": "apps/api/wrangler.evaluation.jsonc",
       "path": "api/wrangler.evaluation.jsonc",
       "upstreamSha256": "f4516ec7dbba7030b8890454b058bf603ba0a40d9da2549e203a1ad35d88cc29",
@@ -5145,12 +5123,6 @@
       "path": "packages/geo/tsconfig.json",
       "upstreamSha256": "272f44aa2862ed97bd82aa7ef287b125d9fb3addb5cf14ca1bef858e8f1c8d4a",
       "importedSha256": "272f44aa2862ed97bd82aa7ef287b125d9fb3addb5cf14ca1bef858e8f1c8d4a"
-    },
-    {
-      "source": "packages/geo/vitest.config.ts",
-      "path": "packages/geo/vitest.config.ts",
-      "upstreamSha256": "0c9167cf017ad20db87a602a992b8e02d7066c39d74093901b0abc6579cd99c7",
-      "importedSha256": "0c9167cf017ad20db87a602a992b8e02d7066c39d74093901b0abc6579cd99c7"
     },
     {
       "source": "packages/runtime/biome.json",
@@ -11253,12 +11225,6 @@
       "importedSha256": "a5399ca787c7f41dd6135e2565cb72daad375523c0c792b23b398d6803208146"
     },
     {
-      "source": "packages/runtime/vitest.config.ts",
-      "path": "packages/runtime/vitest.config.ts",
-      "upstreamSha256": "8c0ff050ccc4d81074cc2348e54d93c024ea6f50ce0959dfb6705e862be0dcc3",
-      "importedSha256": "8c0ff050ccc4d81074cc2348e54d93c024ea6f50ce0959dfb6705e862be0dcc3"
-    },
-    {
       "source": "packages/types/biome.json",
       "path": "packages/types/biome.json",
       "upstreamSha256": "b91c7734c49dd1ddb65920d529936a3a32f14424f8183d48fe7fb9d3cde812d2",
@@ -11557,12 +11523,6 @@
       "path": "packages/utils/tsconfig.json",
       "upstreamSha256": "74a327faafecff632b29969f36a9bbe7f3a4180c2a0bf052e6f1c8eb17b7bc0f",
       "importedSha256": "74a327faafecff632b29969f36a9bbe7f3a4180c2a0bf052e6f1c8eb17b7bc0f"
-    },
-    {
-      "source": "packages/utils/vitest.config.ts",
-      "path": "packages/utils/vitest.config.ts",
-      "upstreamSha256": "aa7858f05b2261348f1502fa076550b0930672e0df3f054a22e8a8d9b68fb32e",
-      "importedSha256": "aa7858f05b2261348f1502fa076550b0930672e0df3f054a22e8a8d9b68fb32e"
     }
   ],
   "retiredFiles": [

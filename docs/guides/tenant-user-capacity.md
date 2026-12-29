@@ -44,8 +44,8 @@ OpenAPI/Scalar reference.
 
 ## Verification
 
-- API: `pnpm --filter @savia/api exec vitest run test/tenant-user-capacity.test.ts test/identity.test.ts`
+- API: `bun run --cwd apps/api test test/tenant-user-capacity.test.ts test/identity.test.ts`
 - Native PostgreSQL: set `SAVIA_TEST_POSTGRES_URL` to a disposable server with
   database creation rights, then run
-  `pnpm --filter @savia/self-hosted exec vitest run test/tenant-user-capacity.test.ts test/postgres-migrations.test.ts --maxWorkers=1`.
+  `bun run --cwd apps/self-hosted test test/tenant-user-capacity.test.ts test/postgres-migrations.test.ts`.
   Tests create and remove isolated databases.

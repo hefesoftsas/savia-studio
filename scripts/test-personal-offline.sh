@@ -2,7 +2,7 @@
 # Run from the prepared directory described in docs/guides/runner-resilience.md.
 set -eu
 root=$(pwd -P)
-modules=${PLAYWRIGHT_STORE:-"$root/node_modules/.pnpm"}
+modules=${PLAYWRIGHT_STORE:-"$root/node_modules/.bun"}
 output=${1:-report}
 case "$output" in
   ''|.|..|*[!a-zA-Z0-9_-]*) echo "Use a new, simple directory name for the report." >&2; exit 2 ;;

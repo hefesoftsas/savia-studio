@@ -69,23 +69,20 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     needs: [desktop-tests]
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: Build NSIS installer
-        run: pnpm --filter @savia/companion exec tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+        run: bun run --cwd apps/companion tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
       - name: Stage download
         shell: bash
         run: |
@@ -111,24 +108,22 @@ jobs:
     timeout-minutes: 45
     needs: [desktop-tests]
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       # Presence flags only (never secret values): the secrets context is not
       # available in steps.if, so derive booleans here where it is allowed.
       HAS_APPLE_DISTRIBUTION_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
       HAS_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY != '' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: Import Apple Developer ID certificate (optional)
         if: env.HAS_APPLE_DISTRIBUTION_CERTIFICATE == 'true'
         env:
@@ -161,7 +156,7 @@ jobs:
             unset APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
             export APPLE_SIGNING_IDENTITY="-"
           fi
-          pnpm --filter @savia/companion exec tauri build --target aarch64-apple-darwin --bundles dmg -- --locked
+          bun run --cwd apps/companion tauri build --target aarch64-apple-darwin --bundles dmg -- --locked
       - name: Verify Apple silicon bundle
         env:
           HAS_APPLE_SIGNING_IDENTITY: ${{ env.HAS_APPLE_SIGNING_IDENTITY }}
@@ -219,19 +214,16 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @savia/companion test
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd apps/companion test
 
   publish:
     name: Publish complete preview release

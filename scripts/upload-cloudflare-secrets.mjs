@@ -200,8 +200,7 @@ async function main() {
   for (const plan of plans) {
     try {
       execFileSync(
-        "pnpm",
-        ["exec", "wrangler", "secret", "bulk", "--config", plan.config],
+        "bun", ["run", "wrangler", "secret", "bulk", "--config", plan.config],
         {
           cwd: join(root, "apps", plan.app),
           input: JSON.stringify(plan.secrets),

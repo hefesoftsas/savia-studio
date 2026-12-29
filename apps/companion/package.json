@@ -12,7 +12,7 @@
     "./runner-origin": "./src/client.ts"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs && vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/ ./src/",
     "audio:inspect": "node scripts/inspect-wav.mjs",
     "dev": "vite",
     "typecheck": "tsc --noEmit",
@@ -20,7 +20,7 @@
     "desktop:dev": "node scripts/desktop.mjs dev",
     "desktop:build": "node scripts/desktop.mjs build",
     "desktop:personal": "node scripts/desktop.mjs build --features personal-chatgpt --config src-tauri/tauri.personal.conf.json",
-    "test:ui": "vitest run"
+    "test:ui": "bun test --no-env-file --no-install --isolate --timeout=30000 ./src/"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.11.0",
@@ -44,7 +44,6 @@
     "@vitejs/plugin-react": "^6.1.1",
     "jsdom": "^28.1.0",
     "typescript": "^5.9.3",
-    "vite": "8.2.4",
-    "vitest": "^4.1.11"
+    "vite": "8.2.4"
   }
 }

@@ -3,33 +3,33 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { Gemini25FlashImageUnderstandingNode } from "./gemini-2-5-flash-image-understanding-node";
 
-describe("Gemini25FlashImageUnderstandingNode", () => {
-  vi.mock("@google/genai", () => ({
-    GoogleGenAI: class MockGoogleGenAI {
-      models = {
-        generateContent: vi.fn().mockResolvedValue({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: "This image shows a beautiful landscape with mountains in the background and a lake in the foreground. The scene appears to be during sunset with warm golden lighting.",
-                  },
-                ],
-              },
-              finishReason: "STOP",
+vi.mock("@google/genai", () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    models = {
+      generateContent: vi.fn().mockResolvedValue({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: "This image shows a beautiful landscape with mountains in the background and a lake in the foreground. The scene appears to be during sunset with warm golden lighting.",
+                },
+              ],
             },
-          ],
-          usageMetadata: {
-            promptTokenCount: 150,
-            candidatesTokenCount: 25,
-            totalTokenCount: 175,
+            finishReason: "STOP",
           },
-        }),
-      };
-    },
-  }));
+        ],
+        usageMetadata: {
+          promptTokenCount: 150,
+          candidatesTokenCount: 25,
+          totalTokenCount: 175,
+        },
+      }),
+    };
+  },
+}));
 
+describe("Gemini25FlashImageUnderstandingNode", () => {
   const nodeId = "gemini-2-5-flash-image-understanding";
   const node = new Gemini25FlashImageUnderstandingNode({
     nodeId,

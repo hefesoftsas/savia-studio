@@ -42,7 +42,7 @@ the scheduled handler against an isolated Wrangler D1 database without opening
 the admin UI.
 
 ```sh
-pnpm --filter @savia/request exec vitest run src/server/monitoring.test.ts
+bun run --cwd apps/savia-request test src/server/monitoring.test.ts
 ```
 
 The admin integration dashboard reads the saved snapshot and records review

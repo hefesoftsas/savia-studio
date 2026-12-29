@@ -13,7 +13,7 @@ const ARTIFACT = new URL(
   import.meta.url,
 );
 
-// Requiere `pnpm store:pack store-ports/collections`. En CI sin artefacto se omite.
+// Requiere `bun store:pack store-ports/collections`. En CI sin artefacto se omite.
 const maybe = existsSync(ARTIFACT) ? it : it.skip;
 
 let platform: Awaited<

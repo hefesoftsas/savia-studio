@@ -143,7 +143,7 @@ target setup.
 6. Inspect a short finalized PCM16 WAV copy using:
 
    ```sh
-   pnpm --filter @savia/companion audio:inspect /absolute/path/to/sample.wav
+   bun run --cwd apps/companion audio:inspect /absolute/path/to/sample.wav
    ```
 
 7. Record metrics and listening findings; reject silent or missing-source output.

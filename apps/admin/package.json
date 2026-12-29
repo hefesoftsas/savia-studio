@@ -6,16 +6,16 @@
   "scripts": {
     "dev": "vite",
     "dev:preview": "node --import tsx build/dev-preview.ts",
-    "build": "pnpm run typecheck && pnpm run build:downloads && vite build && pnpm run verify:build",
-    "build:assets": "pnpm run build:downloads && vite build && pnpm run verify:build",
+    "build": "bun run typecheck && bun run build:downloads && vite build && bun run verify:build",
+    "build:assets": "bun run build:downloads && vite build && bun run verify:build",
     "build:downloads": "node ../../scripts/prepare-vscode-download.mjs",
     "build:plugin-editor": "vite build --config vite.plugin-editor.config.ts",
-    "build:worker": "pnpm run build",
+    "build:worker": "bun run build",
     "generate:api": "tsx scripts/generate-openapi-types.ts && prettier --write src/api/generated/openapi.ts",
     "generate:studio-api": "orval --config src/features/studio-engine/orval.config.ts && prettier --write src/features/studio-engine/generated/studio.ts",
-    "typecheck": "pnpm run generate:api && tsc --noEmit",
-    "test": "vitest run --maxWorkers=1 $VITEST_SHARD_ARGS",
-    "test:watch": "vitest",
+    "typecheck": "bun run generate:api && tsc --noEmit",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 --environment=jsdom --parallel=2 --preload ../../scripts/bun-tests/admin/preload.ts --timings=../../scripts/admin-test-durations.json",
+    "test:watch": "bun test --no-env-file --no-install --isolate --timeout=30000 --environment=jsdom --preload ../../scripts/bun-tests/admin/preload.ts --timings=../../scripts/admin-test-durations.json --watch",
     "verify:navigation": "node ../../scripts/check-navigation-build.mjs",
     "verify:build": "node ../../scripts/check-spa-build.mjs",
     "measure:build": "node ../../scripts/measure-spa-build.mjs dist"
@@ -146,7 +146,6 @@
     "typescript": "^5.9.3",
     "vite": "8.2.4",
     "vite-plugin-pwa": "^1.3.0",
-    "vitest": "^4.1.11",
     "wrangler": "^4.127.1"
   }
 }

@@ -1,3 +1,4 @@
+import { acceptsAttachmentMediaType } from "./attachment-media-type";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { databaseConflict } from "@savia/db/errors";
@@ -70,12 +71,7 @@ export async function updateRecordWithAttachment(
     });
   const mime = file.type || "application/octet-stream";
   if (
-    policy.accept.length &&
-    !policy.accept.some(
-      (accepted) =>
-        accepted === mime ||
-        (accepted.endsWith("/*") && mime.startsWith(accepted.slice(0, -1))),
-    )
+    !acceptsAttachmentMediaType(policy.accept, mime)
   )
     throw new HTTPException(422, {
       message: "El tipo de archivo no está permitido para este campo.",

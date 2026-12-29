@@ -306,7 +306,8 @@ export class S3ObjectStore {
           bytes: async () => new Uint8Array(await response.arrayBuffer()),
           text: () => response.text(),
           json: <T>() => response.json() as Promise<T>,
-          blob: () => response.blob(),
+          // Preserve S3's content type without runtime-specific charset inference.
+          blob: async () => new Blob([await response.arrayBuffer()], { type: output.ContentType ?? "" }),
         }),
         {
           bodyUsed: { enumerable: true, get: () => response.bodyUsed },

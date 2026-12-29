@@ -1,5 +1,3 @@
-/// <reference types="vitest/jsdom" />
-
 import { StrictMode } from "react";
 import {
   act,
@@ -238,12 +236,18 @@ describe("App", () => {
       render(<App services={services} />);
 
       await waitFor(() => expect(window.location.hash).toBe("#/tenants"));
-      expect(
-        await screen.findByRole("link", { name: "Tenants" }),
-      ).toBeVisible();
+      // The breadcrumb can briefly have the same accessible name as the
+      // sidebar link while navigation settles. Check the actual destination.
+      await waitFor(() =>
+        expect(
+          screen
+            .queryAllByRole("link", { name: "Tenants" })
+            .find((link) => link.getAttribute("href") === "#/tenants"),
+        ).toBeVisible(),
+      );
       expect(screen.getByRole("link", { name: "Usuarios" })).toBeVisible();
       for (const link of screen.getAllByRole("link")) {
-        expect(link.getAttribute("href")).not.toMatch(
+        expect(link.getAttribute("href") ?? "").not.toMatch(
           /#\/(bookings|pages|studio|plugin-studio|my-day|my-integrations|office-suite|savia-flows|companion-recordings)(?:[/?]|$)/,
         );
       }

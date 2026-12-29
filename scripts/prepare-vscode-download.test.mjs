@@ -49,17 +49,17 @@ test("all admin distribution builds prepare the VSIX through the common asset bu
   );
   assert.ok(
     manifests >= 0 &&
-      manifests < docker.indexOf("pnpm install --frozen-lockfile"),
+      manifests < docker.indexOf("bun install --frozen-lockfile"),
   );
   assert.match(docker, /solutions\/\*\/manifest\.json/);
   assert.ok(
     docker.includes("COPY --from=build /runtime/solutions ./solutions"),
   );
   assert.ok(!docker.includes("COPY --from=build /srv/solutions"));
-  assert.match(docker, /RUN pnpm --filter @savia\/admin run build:assets/);
+  assert.match(docker, /RUN bun run --cwd apps\/admin build:assets/);
   assert.doesNotMatch(
     docker,
-    /RUN pnpm --filter @savia\/admin exec vite build/,
+    /RUN bun run --cwd apps\/admin vite build/,
   );
 });
 

@@ -1,7 +1,7 @@
 // Pure naming/validation for Savia Cloudflare infrastructure.
 // Mirrors scripts/render-cloudflare-production-config.mjs isolation rules
 // so Pulumi stateful resources (D1/R2) can never collide across environments.
-// No Pulumi imports here: this file is unit-tested with `node --test`.
+// No Pulumi imports here: this file is unit-tested with `bun test`.
 
 export const DEFAULT_DOCUMENTS_BUCKET = "savia-documents";
 export const DEFAULT_PUBLIC_ORIGIN = "https://savia.hefesoft.com";
