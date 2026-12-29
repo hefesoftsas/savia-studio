@@ -42,6 +42,22 @@ using Savia's existing employee settings. That operation cannot delegate
 tools. A tenant tool that relies on the connecting model can instead accept
 draft text through a trusted solution operation.
 
+### Tool names in the editor and in chat
+
+Savia sends a display title with each entry in `tools/list`. A recording
+search appears as **Listar mis reuniones grabadas** and the calendar query
+as **Ver mis citas**. The editor accepts these titles, localized summaries
+and technical names in the search field. Use **Show technical details** to
+inspect the identifier. Tools with the same title retain their descriptions
+in the editor so you can distinguish the resources they use.
+
+The display text is separate from the operation grant and the `name` used
+by `tools/call`. Existing links, OAuth scopes and calls continue to work.
+Refresh the client's tool list to pick up a new title. Clients can display
+`title` or `annotations.title`, and some interfaces still show the identifier.
+ChatGPT also receives short activity labels. Check the tool result for the
+outcome of an action.
+
 ### Connect a personal workspace plugin
 
 Enable the plugin in **Plugins** and allow the intended roles in workspace
@@ -264,6 +280,10 @@ For [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), run
    tool call fails. Never log bearer tokens, form tokens or comparison codes.
 
 ## General MCP endpoint
+
+The general server also publishes Spanish display titles. A legacy CRM
+alias and the corresponding Studio operation share the same display title.
+Use the existing technical name when calling either version directly.
 
 Savia also exposes the general Streamable HTTP endpoint at
 `<SAVIA_API_RESOURCE>/mcp`. The following sections describe that endpoint

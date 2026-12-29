@@ -341,6 +341,20 @@ export async function verifyTenantPlugin({
       "savia_list_my_day_bookings",
       "savia_read_my_day_widgets",
     ]);
+    const labels = {
+      savia_list_companion_sessions: "Listar mis reuniones grabadas",
+      savia_list_my_day_bookings: "Ver mis citas",
+      savia_read_my_day_widgets: "Ver mis widgets de Mi día",
+    };
+    for (const tool of personalTools.tools) {
+      expect(tool.title).toBe(labels[tool.name]);
+      expect(tool.annotations.title).toBe(tool.title);
+      expect(tool.annotations.readOnlyHint).toBe(true);
+      expect(tool._meta["openai/toolInvocation/invoking"]).toMatch(
+        /^.{1,63}…$/u,
+      );
+      expect(tool._meta["openai/toolInvocation/invoked"]).toMatch(/^.{1,64}$/u);
+    }
     for (const [name, args] of [
       ["savia_read_my_day_widgets", {}],
       [

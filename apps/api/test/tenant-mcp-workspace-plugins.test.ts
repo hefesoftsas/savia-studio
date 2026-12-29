@@ -43,6 +43,20 @@ async function createServer(operations: string[]) {
   return base + "/mcp/workspace-plugins/" + data.id;
 }
 
+it("provides meaningful display names for the complete workspace catalog", async () => {
+  const { operations } = await catalog(admin());
+  const missing = operations.filter(
+    (op) =>
+      !op.title ||
+      op.title === op.name ||
+      op.title.length > 63 ||
+      /^(Consultar|Modificar) información del (espacio|complemento)$/.test(
+        op.title,
+      ),
+  );
+  expect(missing.map((op) => op.id)).toEqual([]);
+});
+
 it("publishes version-pinned OAuth operations and read-only presets for installed personal plugins", async () => {
   const client = admin();
   const data = await catalog(client);

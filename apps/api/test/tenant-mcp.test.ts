@@ -36,6 +36,15 @@ it("advertises the workspace and portable schemas for both public form tools", a
   expect(body.properties).not.toHaveProperty("tenantId");
   expect(body.required).toEqual(["objectName", "kind"]);
   expect(publish.annotations.readOnlyHint).toBe(false);
+  expect(publish.title).toBe("Publicar un formulario");
+  expect(publish.annotations.title).toBe(publish.title);
+  expect(publish._meta).toMatchObject({
+    "openai/toolInvocation/invoking": "Publicando el formulario…",
+    "openai/toolInvocation/invoked": "Publicación del formulario",
+    securitySchemes: [
+      { type: "oauth2", scopes: ["savia.api.read", "savia.api.write"] },
+    ],
+  });
   expect(tools).toContainEqual(
     expect.objectContaining({
       name: expect.stringMatching(/^savia_get_public_forms_/),
@@ -180,6 +189,7 @@ it("uses tenant-bound collections, forms and installed plugin tools, and drops d
         tools: [
           {
             name: "example",
+            title: "Consultar el estado de una tarea",
             actionId: "example",
             description: "A task example",
             write: false,
@@ -212,6 +222,11 @@ it("uses tenant-bound collections, forms and installed plugin tools, and drops d
     .run();
   const { data } = (await (await admin()).json()) as any;
   const plugin = data.presets.find((p: any) => p.plugin === "custom.tasks");
+  const selected = data.operations.find(
+    (op: any) => op.id === plugin.operations[0],
+  );
+  expect(selected.title).toBe("Consultar el estado de una tarea");
+  expect(selected.name).toMatch(/^savia_example_/);
   const operations = [
     ...plugin.operations,
     "GET /v1/studio/9471/api/records/tasks",
@@ -226,6 +241,9 @@ it("uses tenant-bound collections, forms and installed plugin tools, and drops d
   });
   expect(create.status, await create.clone().text()).toBe(200);
   const url = base + "/mcp/" + ((await create.json()) as any).data.id;
+  const list = await mcp(url, "tools/list");
+  expect(list.text).toContain(selected.title);
+  expect(list.text).toContain(selected.name);
   const call = async (key: string, args: unknown = {}, client = mcp) =>
     (
       await client(url, "tools/call", {

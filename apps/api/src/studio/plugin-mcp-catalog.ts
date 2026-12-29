@@ -200,6 +200,7 @@ export function pluginMcpServersForInstallation(
       tools.push({
         name: tool.name,
         actionId: action.id,
+        label: tool.title ?? ("mcp" in action ? action.mcp?.label : undefined),
         ...(action.kind === "record-read" ? { collection: action.object } : {}),
         description: tool.description,
         method: "POST",

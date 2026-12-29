@@ -1,3 +1,4 @@
+import { titledTools } from "./tool-title";
 import { registerEmployeeTools } from "./employee-tools";
 import { registerAgentTools } from "./agent-tools";
 import { createHash } from "node:crypto";
@@ -72,7 +73,7 @@ export function createSaviaMcpServer(
   const apiUrl =
     options?.apiUrl ?? process.env.SAVIA_API_URL ?? "http://127.0.0.1:8787";
   const mcpSharedSecret = options?.mcpSharedSecret;
-  const server = new FastMCP({
+  const mcp = new FastMCP({
     name: "savia-domain-api",
     version: "0.1.0",
     auth: mcpSharedSecret
@@ -98,9 +99,10 @@ export function createSaviaMcpServer(
         }
       : undefined,
   });
+  const server = titledTools(mcp);
   const clientForRequest = () =>
     mcpSharedSecret
-      ? getDelegatedClient(server, apiUrl, options?.apiFetch)
+      ? getDelegatedClient(mcp, apiUrl, options?.apiFetch)
       : configuredClient;
 
   /**
@@ -581,7 +583,7 @@ export function createSaviaMcpServer(
       clientForRequest().getStudioRecordLinks(object, id),
   );
 
-  server.resource(
+  mcp.resource(
     {
       uri: "savia://domains",
       name: "savia_domains",
@@ -591,7 +593,7 @@ export function createSaviaMcpServer(
     async () => JSON.stringify(await clientForRequest().listDomains()),
   );
 
-  server.prompt(
+  mcp.prompt(
     {
       name: "savia_operate_domain",
       description:
@@ -621,5 +623,5 @@ export function createSaviaMcpServer(
   registerTrustedAssistantExtensions(server, clientForRequest);
   registerStoreAssistantTools(server, clientForRequest);
 
-  return server;
+  return mcp;
 }

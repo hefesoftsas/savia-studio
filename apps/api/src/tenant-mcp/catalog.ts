@@ -55,6 +55,7 @@ type Operation = {
 export type Tool = {
   id: string;
   name: string;
+  label?: string;
   description: string;
   group: string;
   plugin?: string;

@@ -17,7 +17,7 @@ const storeActionInput = z.object({
  * readOnlyHint es veraz aunque el modelo pida otra acción.
  */
 export function registerStoreAssistantTools(
-  server: FastMCP,
+  server: Pick<FastMCP, "tool">,
   clientForRequest: () => SaviaApiClient,
 ): void {
   const readOnly = { readOnlyHint: true } as const;

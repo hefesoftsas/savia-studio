@@ -1,4 +1,5 @@
 import type { MessageCatalog } from "@/i18n/core";
+import type { AppLocale } from "@/i18n/app-locale";
 import type { TenantMcpOperation } from "./tenant-mcp-servers-client";
 
 // Only host-owned keys are translated. Keep user-defined plugin labels intact.
@@ -152,7 +153,7 @@ export function displayGroup(
     : group;
 }
 
-export function operationTitle(
+export function operationSummary(
   op: TenantMcpOperation,
   translate: (
     key: keyof typeof personalOperations | "Inspect plugin",
@@ -168,4 +169,15 @@ export function operationTitle(
     /\s+\((GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/[^)]*\)$/,
     "",
   );
+}
+
+// The server's MCP display title is in Spanish. Keep the editor's translated
+// copy for other locales and for servers running an older API.
+export function operationTitle(
+  op: TenantMcpOperation,
+  translate: Parameters<typeof operationSummary>[1],
+  locale: AppLocale,
+) {
+  if (locale === "es" && op.title?.trim()) return op.title.trim();
+  return operationSummary(op, translate);
 }

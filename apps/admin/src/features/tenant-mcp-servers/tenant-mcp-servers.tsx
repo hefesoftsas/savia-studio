@@ -6,9 +6,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useMessages } from "@/i18n/core";
+import { useAppLocale, useMessages } from "@/i18n/core";
 import { tenantMcpMessages } from "./messages";
-import { displayGroup, operationTitle, searchText } from "./operation-labels";
+import {
+  displayGroup,
+  operationSummary,
+  operationTitle,
+  searchText,
+} from "./operation-labels";
 import {
   TenantMcpServersClient,
   type TenantMcpOperation,
@@ -570,6 +575,7 @@ function OperationPicker({
   onChange: (selected: string[]) => void;
 }) {
   const t = useMessages(tenantMcpMessages);
+  const locale = useAppLocale();
   const id = useId();
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -595,6 +601,7 @@ function OperationPicker({
         label: string;
         plugin?: string;
         items: TenantMcpOperation[];
+        titleCounts: Map<string, number>;
       }
     >();
     for (const operation of operations) {
@@ -613,8 +620,13 @@ function OperationPicker({
         label: displayGroup(group, plugin, t),
         plugin,
         items: [],
+        titleCounts: new Map<string, number>(),
       };
       if (operation.id.startsWith("plugin-record:")) entry.label = group;
+      // Count before filtering so two records or forms with the same title
+      // keep their distinguishing text even when just one matches a search.
+      const title = operationTitle(operation, t, locale);
+      entry.titleCounts.set(title, (entry.titleCounts.get(title) ?? 0) + 1);
       entry.items.push(operation);
       grouped.set(key, entry);
     }
@@ -638,15 +650,16 @@ function OperationPicker({
           entry.label,
           operation.id,
           operation.name,
+          operation.title,
           operation.description,
           operation.group,
           operation.plugin,
-          operationTitle(operation, t),
+          operationSummary(operation, t),
         ].some((value) => value && searchText(value).includes(query)),
       );
       return items.length ? [{ ...entry, items }] : [];
     });
-  }, [operations, search, t, aliases, technical, selectedIds]);
+  }, [operations, search, t, locale, aliases, technical, selectedIds]);
   const unavailable = selected.filter((value) => !availableIds.has(value));
   const duplicateLabels = useMemo(() => {
     const labels = new Set<string>();
@@ -803,7 +816,12 @@ function OperationPicker({
                       {items.map((operation) => {
                         const description =
                           operation.description || operation.name;
-                        const title = operationTitle(operation, t);
+                        const title = operationTitle(operation, t, locale);
+                        const summary = operationSummary(operation, t);
+                        const showSummary =
+                          summary !== title &&
+                          (operation.id.startsWith("personal:") ||
+                            (groups[index].titleCounts.get(title) ?? 0) > 1);
                         return (
                           <label
                             key={operation.id}
@@ -838,6 +856,11 @@ function OperationPicker({
                                     : t("Read only")}
                                 </Badge>
                               </span>
+                              {showSummary && !technical && (
+                                <span className="text-xs break-words text-muted-foreground">
+                                  {summary}
+                                </span>
+                              )}
                               {technical && (
                                 <span className="grid gap-1 break-all font-mono text-xs text-muted-foreground">
                                   {title !== description && (

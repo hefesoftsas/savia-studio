@@ -9,7 +9,7 @@ const identifier = z
   .regex(/^[A-Za-z0-9_-]+$/);
 
 export function registerEmployeeTools(
-  server: FastMCP,
+  server: Pick<FastMCP, "tool">,
   client: () => SaviaApiClient,
 ) {
   server.tool(

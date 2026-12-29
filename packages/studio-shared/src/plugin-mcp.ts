@@ -78,9 +78,18 @@ export const storeMcpInputSchema = z
         });
   });
 
+// Plain, single-line display copy. Leave room for the activity ellipsis on
+// clients with a 64-character limit. Machine names remain independent.
+export const storeMcpTitleSchema = z
+  .string()
+  .trim()
+  .max(63)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,'’&()+-]*$/u);
+
 export const storeMcpToolSchema = z
   .object({
     name: z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,99}$/),
+    title: storeMcpTitleSchema.optional(),
     actionId: solutionIdSchema,
     description: descriptionSchema,
     write: z.boolean(),

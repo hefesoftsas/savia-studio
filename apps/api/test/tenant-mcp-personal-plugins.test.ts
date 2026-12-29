@@ -98,7 +98,23 @@ it("lists version-pinned personal plugin presets and serves only explicitly sele
       name: string;
       annotations: { readOnlyHint: boolean };
     }[];
-  const names = (await list()).map((tool) => tool.name);
+  const listed = await list();
+  const names = listed.map((tool) => tool.name);
+  expect(listed).toContainEqual(
+    expect.objectContaining({
+      name: listSessions.name,
+      title: "Listar mis reuniones grabadas",
+      _meta: expect.objectContaining({
+        "openai/toolInvocation/invoking": "Buscando tus reuniones grabadas…",
+        "openai/toolInvocation/invoked": "Tus reuniones grabadas",
+      }),
+      annotations: expect.objectContaining({
+        title: "Listar mis reuniones grabadas",
+        readOnlyHint: true,
+      }),
+    }),
+  );
+  expect(readDay).toMatchObject({ title: "Ver mis widgets de Mi día" });
   expect(names.sort()).toEqual(
     [readDay.name, saveDay.name, listSessions.name].sort(),
   );

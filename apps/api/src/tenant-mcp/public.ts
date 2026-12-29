@@ -77,6 +77,7 @@ export async function publicCatalog(
         id,
         name: toolName(tool.name, id),
         plugin: server.plugin,
+        label: tool.label,
         description: tool.description,
         group: server.label,
         public: true,
