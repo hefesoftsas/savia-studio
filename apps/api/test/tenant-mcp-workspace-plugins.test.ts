@@ -45,6 +45,11 @@ async function createServer(operations: string[]) {
 
 it("provides meaningful display names for the complete workspace catalog", async () => {
   const { operations } = await catalog(admin());
+  expect(new Set(operations.map((op) => op.name)).size).toBe(operations.length);
+  for (const op of operations) {
+    expect(op.name).toMatch(/^[a-z][a-z0-9_]{0,63}$/);
+    if (op.legacyName) expect(op.legacyName).not.toBe(op.name);
+  }
   const missing = operations.filter(
     (op) =>
       !op.title ||
@@ -95,7 +100,10 @@ it("publishes version-pinned OAuth operations and read-only presets for installe
     "GET /v1/tenants/9471/booking",
   );
   const agenda = operation(data.operations, myDay, "my-day:bookings:read");
-  expect(agenda.name).toBe("savia_list_my_day_bookings");
+  expect(agenda).toMatchObject({
+    name: "ver_mis_citas",
+    legacyName: "savia_list_my_day_bookings",
+  });
   for (const op of [page, document, booking, agenda])
     expect(op.write).toBe(false);
   expect(pageWrite.write).toBe(true);

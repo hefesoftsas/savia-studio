@@ -49,9 +49,9 @@ it("requires the workspace account for personal tools while preserving authorize
     expect(operation).toBeDefined();
     return operation!;
   };
-  const list = personal("savia_list_companion_sessions");
-  const read = personal("savia_read_companion_session");
-  const rename = personal("savia_rename_companion_session");
+  const list = personal("listar_mis_reuniones_grabadas");
+  const read = personal("consultar_reunion_grabada");
+  const rename = personal("renombrar_reunion_grabada");
   const created = await member.admin("POST", {
     name: "Personal and forms",
     handle: "personal-and-forms",
@@ -127,8 +127,13 @@ it("requires the workspace account for personal tools while preserving authorize
     server.id;
   for (const [name, args] of [
     [list.name, {}],
+    ["savia_list_companion_sessions", {}],
     [read.name, { path: { id: first } }],
     [rename.name, { path: { id: first }, body: { name: "Forbidden" } }],
+    [
+      "savia_rename_companion_session",
+      { path: { id: first }, body: { name: "Forbidden" } },
+    ],
   ] as const) {
     const result = await call(platform, name, args);
     expect(result.isError).toBe(true);

@@ -8,6 +8,7 @@ import type { Tool } from "./catalog";
 import { invokeOperation, type Dispatch } from "./invoke";
 import { needsWorkspaceMember } from "./scope";
 import { toolDisplayTitle } from "./tool-title";
+import { indexTenantTools, toolDescription } from "./tool-directory";
 
 const failure = (text: string): CallToolResult => ({
   isError: true,
@@ -83,6 +84,7 @@ export function serveTenantMcp(
   const available = anonymous
     ? tools.filter((tool) => tool.public && !tool.write && tool.execute)
     : tools;
+  const directory = indexTenantTools(available);
   // The gateway builds the resource URL from the configured public origin.
   const websiteUrl = new URL(request.url).origin;
   const handler = createMcpHandler(() => {
@@ -104,8 +106,8 @@ export function serveTenantMcp(
       { capabilities: { tools: {} } },
     );
     server.setRequestHandler("tools/list", async () => ({
-      tools: available.map((tool) => {
-        const { name, description, inputSchema, write } = tool;
+      tools: directory.list.map(({ name, tool }) => {
+        const { inputSchema, write } = tool;
         const title = toolDisplayTitle(tool);
         const securitySchemes = anonymous
           ? [{ type: "noauth" }]
@@ -121,7 +123,7 @@ export function serveTenantMcp(
         return {
           name,
           title,
-          description,
+          description: toolDescription(name, tool),
           inputSchema: inputSchema as McpTool["inputSchema"],
           securitySchemes,
           _meta: { securitySchemes, ...activityMetadata(title) },
@@ -136,7 +138,7 @@ export function serveTenantMcp(
       }),
     }));
     server.setRequestHandler("tools/call", async ({ params }) => {
-      const tool = available.find((t) => t.name === params.name);
+      const tool = directory.resolve(params.name);
       if (!tool) return failure("Tool unavailable.");
       if (
         !anonymous &&

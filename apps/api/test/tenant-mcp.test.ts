@@ -23,8 +23,8 @@ it("advertises the workspace and portable schemas for both public form tools", a
   };
   const { tools } = await readResult("tools/list");
   expect(tools).toHaveLength(2);
-  const publish = tools.find((tool: { name: string }) =>
-    tool.name.startsWith("savia_post_public_forms_"),
+  const publish = tools.find(
+    (tool: { name: string }) => tool.name === "publicar_formulario",
   );
   const body = publish.inputSchema.properties.body;
   expect(body.properties.publicTitle).toMatchObject({
@@ -47,7 +47,10 @@ it("advertises the workspace and portable schemas for both public form tools", a
   });
   expect(tools).toContainEqual(
     expect.objectContaining({
-      name: expect.stringMatching(/^savia_get_public_forms_/),
+      name: "consultar_formularios_publicos",
+      description: expect.stringContaining(
+        "formularios públicos de una colección",
+      ),
       annotations: expect.objectContaining({ readOnlyHint: true }),
     }),
   );
@@ -105,9 +108,9 @@ it("checks tenant administration, restricts discovery and execution, and revokes
   expect(init.text).toContain("savia-tenant");
   const list = await mcp(url, "tools/list", {}, true);
   expect(list.text).toContain(employee.name);
-  expect(list.text).toContain("public-forms");
+  expect(list.text).toContain("publicar_formulario");
   expect((await fixture().mcp(url, "tools/list")).text).not.toContain(
-    "public-forms",
+    "publicar_formulario",
   );
   const call = { name: employee.name, arguments: { message: "Hi" } };
   expect(

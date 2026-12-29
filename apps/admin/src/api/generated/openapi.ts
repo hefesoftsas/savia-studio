@@ -409,6 +409,7 @@ export interface paths {
                 operations: {
                   id: string;
                   name: string;
+                  legacyName?: string;
                   title: string;
                   description: string;
                   group: string;

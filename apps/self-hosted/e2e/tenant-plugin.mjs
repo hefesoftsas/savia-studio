@@ -337,14 +337,14 @@ export async function verifyTenantPlugin({
       );
     const personalTools = await personalRpc("tools/list", {});
     expect(personalTools.tools.map((tool) => tool.name).sort()).toEqual([
-      "savia_list_companion_sessions",
-      "savia_list_my_day_bookings",
-      "savia_read_my_day_widgets",
+      "listar_mis_reuniones_grabadas",
+      "ver_mi_dia",
+      "ver_mis_citas",
     ]);
     const labels = {
-      savia_list_companion_sessions: "Listar mis reuniones grabadas",
-      savia_list_my_day_bookings: "Ver mis citas",
-      savia_read_my_day_widgets: "Ver mis widgets de Mi día",
+      listar_mis_reuniones_grabadas: "Listar mis reuniones grabadas",
+      ver_mis_citas: "Ver mis citas",
+      ver_mi_dia: "Ver mis widgets de Mi día",
     };
     for (const tool of personalTools.tools) {
       expect(tool.title).toBe(labels[tool.name]);
@@ -356,25 +356,32 @@ export async function verifyTenantPlugin({
       expect(tool._meta["openai/toolInvocation/invoked"]).toMatch(/^.{1,64}$/u);
     }
     for (const [name, args] of [
-      ["savia_read_my_day_widgets", {}],
+      ["ver_mi_dia", {}],
       [
-        "savia_list_my_day_bookings",
+        "ver_mis_citas",
         {
           from: "2026-01-01T00:00:00Z",
           to: "2026-01-02T00:00:00Z",
         },
       ],
-      ["savia_list_companion_sessions", {}],
+      ["listar_mis_reuniones_grabadas", {}],
     ]) {
       const call = await personalRpc("tools/call", { name, arguments: args });
       expect(call.isError, name).not.toBe(true);
       const result = JSON.parse(call.content[0].text);
-      if (name === "savia_read_my_day_widgets")
-        expect(result.data.version).toBe(1);
-      else if (name === "savia_list_my_day_bookings")
-        expect(result.data).toEqual([]);
+      if (name === "ver_mi_dia") expect(result.data.version).toBe(1);
+      else if (name === "ver_mis_citas") expect(result.data).toEqual([]);
       else expectSessionPage(result, expectedSessions);
     }
+    const legacySessions = await personalRpc("tools/call", {
+      name: "savia_list_companion_sessions",
+      arguments: {},
+    });
+    expect(legacySessions.isError).not.toBe(true);
+    expectSessionPage(
+      JSON.parse(legacySessions.content[0].text),
+      expectedSessions,
+    );
     expect(
       (
         await personalRpc("tools/call", {
@@ -408,15 +415,11 @@ export async function verifyTenantPlugin({
         expect(privateTools.sort()).toEqual(
           personalTools.tools.map((tool) => tool.name).sort(),
         );
-        for (const name of [
-          "savia_read_my_day_widgets",
-          "savia_list_companion_sessions",
-        ]) {
+        for (const name of ["ver_mi_dia", "listar_mis_reuniones_grabadas"]) {
           const result = await authenticated(name, {});
           expect(result.isError, name).not.toBe(true);
           const data = JSON.parse(result.content[0].text);
-          if (name === "savia_read_my_day_widgets")
-            expect(data.data.version).toBe(1);
+          if (name === "ver_mi_dia") expect(data.data.version).toBe(1);
           else expectSessionPage(data, expectedSessions);
         }
         console.log(
@@ -482,7 +485,7 @@ async function verifyMemberRelink({
 }) {
   const { data } = await (await member.request.get(path)).json();
   const list = data.operations.find(
-    (op) => op.name === "savia_list_companion_sessions",
+    (op) => op.name === "listar_mis_reuniones_grabadas",
   );
   const forms = data.operations.find((op) => op.id === "GET /v1/public-forms");
   const published = await member.request.post(path, {
@@ -693,7 +696,7 @@ async function publishPersonalServer(member, section, origin) {
     .click();
   await editor
     .getByRole("checkbox", {
-      name: /Listar mis sesiones|List my recording sessions|Listar minhas sessões/,
+      name: /Listar mis reuniones grabadas|List my recording sessions|Listar minhas sessões/,
     })
     .check();
   await editor.getByLabel(/^(Alias de URL|URL alias)/).fill("personal-tools");

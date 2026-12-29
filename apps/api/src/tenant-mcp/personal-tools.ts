@@ -151,7 +151,7 @@ export function personalTools(
         revision: z
           .string()
           .regex(/^[a-f0-9]{64}$/)
-          .describe("Revision returned by savia_read_my_day_widgets"),
+          .describe("Revision returned when reading the current My Day layout"),
       });
       const { $schema, ...body } = z.toJSONSchema(delegated, {
         target: "draft-7",

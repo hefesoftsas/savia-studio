@@ -16,7 +16,7 @@ import { operationCatalog } from "./catalog";
 import type { TenantMcpFeatures } from "./plugin-tools";
 import { mcpWorkspaceActor } from "./scope";
 import { serveTenantMcp } from "./server";
-import { toolDisplayTitle } from "./tool-title";
+import { toolDisplayTitle, toolCallName } from "./tool-title";
 
 const config = z
   .object({
@@ -40,6 +40,7 @@ const listSchema = z.object({
     z.object({
       id: z.string(),
       name: z.string(),
+      legacyName: z.string().optional(),
       title: z.string(),
       description: z.string(),
       group: z.string(),
@@ -257,7 +258,6 @@ export function registerTenantMcpRoutes(
           operations: tools.map((tool) => {
             const {
               id,
-              name,
               description,
               group,
               write,
@@ -265,9 +265,11 @@ export function registerTenantMcpRoutes(
               coreOperationId,
               public: anonymous,
             } = tool;
+            const name = toolCallName(tool);
             return {
               id,
               name,
+              ...(name !== tool.name ? { legacyName: tool.name } : {}),
               title: toolDisplayTitle(tool),
               description,
               group,
