@@ -12,18 +12,18 @@ import {
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { useMessages } from "@/i18n/core";
 import { useDeferredMenu } from "@/components/admin/use-deferred-menu";
+import { pageActionLoaders } from "./page-actions";
 import { pagesSidebarMessages } from "./pages-sidebar-messages";
 import { usePagesIndex } from "./use-pages-index";
 import type { PageSummary } from "./client";
 import "./pages.css";
 
-const loadPageCreateOptions = () =>
-  import("./page-create-options").then((module) => module.PageCreateOptions);
-const loadPageDeleteDialog = () =>
-  import("./pages-delete-dialog").then((module) => module.PagesDeleteDialog);
-function preparePageDeleteDialog() {
-  void loadPageDeleteDialog().catch(() => undefined);
-}
+const actions = pageActionLoaders(
+  () =>
+    import("./page-create-options").then((module) => module.PageCreateOptions),
+  () =>
+    import("./pages-delete-dialog").then((module) => module.PagesDeleteDialog),
+);
 
 export function PageCreateMenu({
   parentId,
@@ -34,7 +34,7 @@ export function PageCreateMenu({
 }) {
   const t = useMessages(pagesSidebarMessages);
   const { Menu, opening, failed, triggerProps } = useDeferredMenu(
-    loadPageCreateOptions,
+    actions.loadCreateMenu,
   );
   const label = parentId ? t("Add inside") : t("New page");
   const trigger = (
@@ -98,11 +98,15 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
     if (active) setOpen(true);
   }, [active]);
   const activeParents: string[] = [];
-  const parentLookup = new Map(pages.map((page) => [page.id, page]));
-  let activeParent = currentId ? parentLookup.get(currentId)?.parentId : null;
+  const byId = new Map(pages.map((page) => [page.id, page]));
+  const current = currentId ? byId.get(currentId) : undefined;
+  const role = current?.role;
+  // A deployment can retire a lazy chunk while a document stays open.
+  useEffect(() => actions.prepare(role), [role]);
+  let activeParent = current?.parentId;
   while (activeParent && !activeParents.includes(activeParent)) {
     activeParents.push(activeParent);
-    activeParent = parentLookup.get(activeParent)?.parentId;
+    activeParent = byId.get(activeParent)?.parentId;
   }
   const ancestorKey = JSON.stringify(activeParents);
   useEffect(() => {
@@ -110,7 +114,6 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
     if (parents.length)
       setExpanded((current) => new Set([...current, ...parents]));
   }, [currentId, ancestorKey]);
-  const byId = new Map(pages.map((page) => [page.id, page]));
   const children = (id: string | null) =>
     pages
       .filter(
@@ -137,7 +140,8 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
     setDeleteError(false);
     try {
       const currentPage = pages.find((page) => page.id === deleteTarget.id);
-      if (!currentPage) throw new Error("Page no longer available");
+      if (currentPage?.role !== "owner")
+        throw new Error("Page no longer available");
       await client.remove(currentPage.id, currentPage.version);
       if (activePageId.current === deleteTarget.id) navigate("/pages");
       setDeleteTarget(null);
@@ -198,8 +202,8 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
               className="pages-tree-action pages-tree-delete"
               aria-label={`${t("Delete item")} ${page.title}`}
               title={`${t("Delete item")} ${page.title}`}
-              onPointerEnter={preparePageDeleteDialog}
-              onFocus={preparePageDeleteDialog}
+              onPointerEnter={actions.prepareDelete}
+              onFocus={actions.prepareDelete}
               onClick={(event) => {
                 deleteTrigger.current = event.currentTarget;
                 deleteTitle.current = page.title;
@@ -207,7 +211,7 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
                 setDeleteError(false);
                 setDeleteTarget(page);
                 if (!DeleteDialog)
-                  void loadPageDeleteDialog().then(
+                  void actions.loadDeleteDialog().then(
                     (dialog) => setDeleteDialog(() => dialog),
                     () => {
                       setDeleteTarget(null);

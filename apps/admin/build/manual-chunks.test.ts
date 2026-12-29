@@ -409,6 +409,7 @@ it("keeps Pages retry entries outside their normal route chunk", () => {
   for (const [file, chunk] of [
     ["pages-page.tsx", "pages-page"],
     ["pages-sidebar.tsx", "pages-home"],
+    ["page-actions.ts", "pages-home"],
   ]) {
     expect(group(root + file)).toBe(chunk);
     expect(group(root + file + "?pages-retry")).toBeNull();
