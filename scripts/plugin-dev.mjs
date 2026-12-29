@@ -81,7 +81,7 @@ export async function runPluginDev(args) {
     !Number.isSafeInteger(Number(values.tenant))
   )
     throw new Error(
-      "Usage: pnpm plugin:dev <directory> --tenant <local tenant ID> [--once] [--origin http://127.0.0.1:8787] [--admin-origin http://127.0.0.1:5173]",
+      "Usage: bun run plugin:dev <directory> --tenant <local tenant ID> [--once] [--origin http://127.0.0.1:8787] [--admin-origin http://127.0.0.1:5173]",
     );
   const origin = localOrigin(values.origin ?? "http://127.0.0.1:8787");
   const runtime = join(root, "apps/api/.wrangler/local-runtime");
@@ -89,7 +89,7 @@ export async function runPluginDev(args) {
     join(runtime, "plugin-development-key"),
     "utf8",
   ).catch(() => {
-    throw new Error("Start pnpm dev first to prepare the local plugin host.");
+    throw new Error("Start bun run dev first to prepare the local plugin host.");
   });
   const health = await fetch(`${origin}/__dev/plugins/health`, {
     headers: { authorization: `Bearer ${key}` },
@@ -98,7 +98,7 @@ export async function runPluginDev(args) {
   });
   if (!health.ok || !(await health.json()).development)
     throw new Error(
-      "Local plugin host unavailable. Restart pnpm dev with the current checkout.",
+      "Local plugin host unavailable. Restart bun run dev with the current checkout.",
     );
   const localVars = parseEnv(
     await readFile(join(runtime, "core/.dev.vars"), "utf8"),

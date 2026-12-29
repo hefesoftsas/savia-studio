@@ -98,7 +98,7 @@ immutable first recovery snapshots. No browser storage is used.
 ## Verify and operate
 
 ```sh
-pnpm run test:cost-guard
+bun run test:cost-guard
 node scripts/cloudflare-cost-guard/deploy.mjs prepare
 node scripts/cloudflare-cost-guard/deploy.mjs check
 ```

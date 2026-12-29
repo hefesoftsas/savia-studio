@@ -6,20 +6,20 @@
   `legacy-api`, `admin`) + `legacy-exporter`.
 - `packages/`: `db` (Drizzle migrations, source of truth for the schema),
   `studio-shared`, `studio-server`.
-- `scripts/`: Node tooling (`dev-local.sh`, imports, CI checks).
+- `scripts/`: Bun and Node.js tooling (`dev-local.sh`, imports, CI checks).
 - `infra/`: Cloudflare; redirect to `infra/cloudflare`.
 
-## Commands (root, pnpm)
+## Commands (root, Bun)
 
-| Command                                            | What it does                                                                  |
-| -------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `pnpm dev`                                         | full local stack                                                              |
-| `pnpm test`                                        | unit + contracts                                                              |
-| `pnpm run test:unit:admin` / `:api` / `:workspace` | lanes per area                                                                |
-| `pnpm run test:contracts`                          | `node --test` without heavy deps                                              |
-| `pnpm run typecheck`                               | `tsc --noEmit` per package                                                    |
-| `pnpm run lint`                                    | `prettier --check` (currently red on main from old files; don't add new ones) |
-| `pnpm --filter @savia/api test`                    | tests for one package                                                         |
+| Command                                           | What it does                                                                  |
+| ------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `bun run dev`                                     | full local stack                                                              |
+| `bun run test`                                    | unit + contracts                                                              |
+| `bun run test:unit:admin` / `:api` / `:workspace` | lanes per area                                                                |
+| `bun run test:contracts`                          | Bun contract tests and release fixtures                                       |
+| `bun run typecheck`                               | `tsc --noEmit` per package                                                    |
+| `bun run lint`                                    | `prettier --check` (currently red on main from old files; don't add new ones) |
+| `bun run --cwd apps/api test`                     | tests for one package                                                         |
 
 ## CI (`.github/workflows/ci.yml`, push + PR)
 
@@ -28,8 +28,8 @@ platform checks. Existing required check names remain present, and Contract test
 also require successful plugin validation when selected. Flows validation runs
 for affected or uncertain changes. See [Preview release lanes](../guides/preview-release-lanes.md).
 
-Five parallel lanes with cancellation run on ephemeral GitHub-hosted Ubuntu
-runners: `admin`, `api`, `workspace`, `contracts`, `typecheck`. CI has read-only
+Admin, API and workspace shards run alongside contracts and type checks on
+ephemeral GitHub-hosted Ubuntu runners. CI has read-only
 permissions and no production credentials. Fork pull requests never use private
 runners.
 

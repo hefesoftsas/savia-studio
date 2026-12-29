@@ -3,33 +3,33 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { Gemini25FlashAudioUnderstandingNode } from "./gemini-2-5-flash-audio-understanding-node";
 
-describe("Gemini25FlashAudioUnderstandingNode", () => {
-  vi.mock("@google/genai", () => ({
-    GoogleGenAI: class MockGoogleGenAI {
-      models = {
-        generateContent: vi.fn().mockResolvedValue({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: "This is a transcript of the audio content. The speaker discusses various topics including technology and innovation.",
-                  },
-                ],
-              },
-              finishReason: "STOP",
+vi.mock("@google/genai", () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    models = {
+      generateContent: vi.fn().mockResolvedValue({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: "This is a transcript of the audio content. The speaker discusses various topics including technology and innovation.",
+                },
+              ],
             },
-          ],
-          usageMetadata: {
-            promptTokenCount: 150,
-            candidatesTokenCount: 25,
-            totalTokenCount: 175,
+            finishReason: "STOP",
           },
-        }),
-      };
-    },
-  }));
+        ],
+        usageMetadata: {
+          promptTokenCount: 150,
+          candidatesTokenCount: 25,
+          totalTokenCount: 175,
+        },
+      }),
+    };
+  },
+}));
 
+describe("Gemini25FlashAudioUnderstandingNode", () => {
   const nodeId = "gemini-2-5-flash-audio-understanding";
   const node = new Gemini25FlashAudioUnderstandingNode({
     nodeId,

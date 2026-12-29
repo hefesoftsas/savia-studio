@@ -1,0 +1,6 @@
+# Vite and Wrangler own environment selection. Never load local secrets implicitly.
+env = false
+
+[install]
+linker = "isolated"
+auto = "disable"

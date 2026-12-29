@@ -32,13 +32,8 @@ import {
  * 23/23 — the number is the thing to optimize, and it is also how the choice of
  * model gets settled: run it on two tiers and compare rate against cost.
  *
- *   pnpm --filter '@savia/flows-api' benchmark:generate
- *
- * `EVAL_MODEL` swaps the synthesis tier for one run, as `provider:model`, which
- * is what makes "run it on two tiers and compare rate against cost" a pair of
- * commands rather than a pair of source edits:
- *
- *   EVAL_MODEL=anthropic:claude-opus-5 pnpm --filter '@savia/flows-api' benchmark:generate
+ * This upstream provider evaluation is archived. Savia's local Bun suites
+ * exercise the generator with isolated fixtures.
  *
  * ## Last measured
  *

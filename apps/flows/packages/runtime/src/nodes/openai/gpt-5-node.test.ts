@@ -3,18 +3,19 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { Gpt5Node } from "./gpt-5-node";
 
+vi.mock("openai", () => ({
+  default: class MockOpenAI {
+    chat = {
+      completions: {
+        create: vi.fn().mockResolvedValue({
+          choices: [{ message: { content: "mocked response" } }],
+        }),
+      },
+    };
+  },
+}));
+
 describe("Gpt5Node", () => {
-  vi.mock("openai", () => ({
-    default: class MockOpenAI {
-      chat = {
-        completions: {
-          create: vi.fn().mockResolvedValue({
-            choices: [{ message: { content: "mocked response" } }],
-          }),
-        },
-      };
-    },
-  }));
   const nodeId = "gpt-5";
   const node = new Gpt5Node({
     nodeId,

@@ -47,7 +47,7 @@ current release of each personal screen.
 Do not combine all dependencies in one catch-all vendor chunk. Optional editors,
 documentation and formatting libraries must remain behind their route imports.
 Manual chunk rules match the resolved package path after the final `/node_modules/`
-segment rather than raw `.pnpm` virtual-store directory names, so peer-dependency
+segment rather than raw `.bun` virtual-store directory names, so peer-dependency
 suffixes such as `_react-dom@` or `_tailwindcss@` cannot pull route-only packages
 into the React bundle. The compact brand factory belongs to the shared
 icons chunk explicitly so the extension host cannot absorb it into its much larger
@@ -160,7 +160,7 @@ After a production build, run:
 ```sh
 node scripts/measure-spa-build.mjs apps/admin/dist /tmp/savia-build-report.json
 node scripts/check-spa-build.mjs apps/admin/dist
-pnpm --filter @savia/admin run verify:navigation
+bun run --cwd apps/admin verify:navigation
 ```
 
 The report separates original files, all published files and compression sidecars.
@@ -261,7 +261,7 @@ Integration changes still trigger a fresh read. Flows announces its loading
 state until the current tenant's iframe loads. The navigation probe also
 requires a usable control inside the frame.
 
-Run `node --test scripts/navigation-perf/measure-navigation.test.mjs` to
+Run `bun test --isolate --timeout=90000 scripts/navigation-perf/measure-navigation.test.mjs` to
 check aggregation and thresholds. For a private, seeded local instance use
 a test account with access to all five modules and a configured authenticator.
 Supply `SAVIA_PERF_EMAIL`, `SAVIA_PERF_PASSWORD` and, when required,
@@ -1498,8 +1498,8 @@ the previous checkout run the first command and from the updated checkout
 run the remaining commands. Supply Playwright as in the navigation probe.
 
 ```sh
-pnpm --filter @savia/admin exec esbuild src/local-data/store.ts --bundle --format=iife --global-name=oldStore --minify --outfile=/tmp/before-store.js
-pnpm --filter @savia/admin exec esbuild src/local-data/store.ts --bundle --format=iife --global-name=newStore --minify --outfile=/tmp/after-store.js
+bun run --cwd apps/admin esbuild src/local-data/store.ts --bundle --format=iife --global-name=oldStore --minify --outfile=/tmp/before-store.js
+bun run --cwd apps/admin esbuild src/local-data/store.ts --bundle --format=iife --global-name=newStore --minify --outfile=/tmp/after-store.js
 node scripts/navigation-perf/measure-local-writes.mjs /tmp/before-store.js /tmp/after-store.js
 ```
 
@@ -2978,7 +2978,7 @@ counts still execute inside the batches. The route test in
 `packages/studio-server/test/catalog-counts.test.ts` covers grants,
 cross-tenant isolation, soft deletion, a fresh principal and a single
 collection changing from empty to 100,000 rows with 50,000 visible.
-Run it with `pnpm --filter @savia/studio-server exec vitest run test/catalog-counts.test.ts`.
+Run it with `bun run --cwd packages/studio-server test test/catalog-counts.test.ts`.
 
 A separate local Wrangler comparison ran the filtered route with the
 original handlers from `6704b118` and the updated handlers. Each used
@@ -3545,8 +3545,8 @@ instead of keeping a package-manager process around each command.
 This is a harness change confined to the separate NAS instance.
 The repository's normal development launcher and other apps are unchanged.
 
-The original nine pnpm processes accounted for 321 MiB anonymous RSS and
-355 MiB swap. One pnpm process remained after restarting the test stack,
+The original nine bun processes accounted for 321 MiB anonymous RSS and
+355 MiB swap. One bun process remained after restarting the test stack,
 with 77 MiB anonymous RSS and no swap. The full container changed from
 2,968 MiB RAM plus 992 MiB swap to 2,556 MiB RAM and zero swap in separate
 snapshots. The previous process had been running much longer, so those

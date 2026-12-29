@@ -132,8 +132,8 @@ export async function prepareEnvironmentRelease(
         repository: env.GITHUB_REPOSITORY,
         revision,
         tree,
-        pnpmVersion: (
-          await run("pnpm", ["--version"], { cwd: root, env })
+        bunVersion: (
+          await run("bun", ["--version"], { cwd: root, env })
         ).stdout.trim(),
         env: operationEnv,
       });
@@ -150,7 +150,7 @@ export async function prepareEnvironmentRelease(
   const buildFrontends = async () => {
     const results = await Promise.allSettled(
       frontendBuilds.map(async (script) =>
-        run("pnpm", ["--filter", "@savia/admin", "run", script], {
+        run("bun", ["run", "--cwd", "apps/admin", script], {
           cwd: root,
           env: operationEnv,
         }),

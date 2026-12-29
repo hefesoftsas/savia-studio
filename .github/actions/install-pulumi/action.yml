@@ -11,4 +11,4 @@ runs:
     - name: Install infrastructure dependencies
       shell: bash
       working-directory: infra/pulumi
-      run: npm ci --ignore-scripts
+      run: bun install --frozen-lockfile --ignore-scripts

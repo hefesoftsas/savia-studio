@@ -133,7 +133,7 @@ esac
 `,
       { mode: 0o700 },
     );
-    await writeFile(join(directory, "pnpm"), "#!/bin/sh\nexit 0\n", {
+    await writeFile(join(directory, "bun"), "#!/bin/sh\nexit 0\n", {
       mode: 0o700,
     });
     const runner = fileURLToPath(new URL("./mcp-e2e.mjs", import.meta.url));

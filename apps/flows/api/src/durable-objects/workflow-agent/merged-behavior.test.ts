@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { flowAgentRequest, flowStorageTest, waitForAgentClose } from "../../../../../../scripts/bun-tests/workers/flow-storage-test";
 import type { GeneratorServerMessage, ServerMessage } from "@savia/flows-types";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -14,9 +14,7 @@ import {
   settle,
   testEnv,
   waitFor,
-  waitForClose,
 } from "./test-helpers";
-import type { WorkflowAgent } from "./workflow-agent";
 
 const NAMESPACE = testEnv.WORKFLOW_AGENT;
 
@@ -90,31 +88,31 @@ function record(
   };
 }
 
-/** Row counts of the three generation tables, read inside the object. */
-function genTableCounts(state: DurableObjectState) {
-  const count = (table: string) =>
-    Number(
-      state.storage.sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).one().n ?? 0,
-    );
-  return {
-    frames: count("gen_frames"),
-    turns: count("gen_turns"),
-    runs: count("gen_runs"),
-  };
+async function genTableCounts(stub: DurableObjectStub) {
+  const tables = ["gen_frames", "gen_turns", "gen_runs"];
+  const rows = await flowStorageTest<{ n: number }[][]>(stub, "sql", {
+    statements: tables.map(table => ({ query: `SELECT COUNT(*) AS n FROM ${table}`, rows: true })),
+  });
+  return { frames: rows[0][0].n, turns: rows[1][0].n, runs: rows[2][0].n };
+}
+async function saveRecord(stub: DurableObjectStub, value: object) {
+  await flowAgentRequest(stub, "save-record", { record: value });
+}
+async function seedSql(stub: DurableObjectStub, statements: object[]) {
+  await flowStorageTest(stub, "sql", { statements });
 }
 
 describe("two protocols on one object", () => {
   it("closes an idle editor socket when its host session lease expires", async () => {
     const id = "merged-expiring-editor-session";
     const stub = await getAgentByName(NAMESPACE, id);
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      await instance.saveWorkflowRecord(record(id, "Expiring Editor"));
-    });
+    await saveRecord(stub, record(id, "Expiring Editor"));
 
     const editor = await connectEditor(id, Math.floor(Date.now() / 1000) + 1);
-    const closed = waitForClose(editor.socket);
-    await scheduler.wait(1100);
+    const closed = waitForAgentClose(stub);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
     expect(await closed).toBe(1008);
+    editor.socket.close();
   });
 
   it("keeps each protocol's frames off the other's sockets", async () => {
@@ -126,27 +124,11 @@ describe("two protocols on one object", () => {
     const generation = await connectGeneration(id);
     await waitFor(generation.frames, (f) => f.type === "session");
 
-    await runInDurableObject(
-      stub,
-      async (instance: WorkflowAgent, state: DurableObjectState) => {
-        // A settled run pointing at a workflow that no longer exists — `arm`
-        // then emits a warn frame without a model call and without touching
-        // the stored workflow, which is what keeps the editor side silent.
-        state.storage.sql.exec(
-          `INSERT INTO gen_runs (session_id, status, prompt, workflow_id, turn, disarmed, updated_at) VALUES (?, 'done', 'test', 'deleted-elsewhere', 0, ?, ?)`,
-          id,
-          JSON.stringify([
-            {
-              nodeId: "n1",
-              inputName: "scheduleExpression",
-              value: "0 8 * * *",
-            },
-          ]),
-          Date.now(),
-        );
-        await instance.saveWorkflowRecord(record(id, "Isolation Workflow"));
-      },
-    );
+    await seedSql(stub, [{
+      query: `INSERT INTO gen_runs (session_id, status, prompt, workflow_id, turn, disarmed, updated_at) VALUES (?, 'done', 'test', 'deleted-elsewhere', 0, ?, ?)`,
+      values: [id, JSON.stringify([{ nodeId: "n1", inputName: "scheduleExpression", value: "0 8 * * *" }]), Date.now()],
+    }]);
+    await saveRecord(stub, record(id, "Isolation Workflow"));
 
     const editor = await connectEditor(id);
     await waitFor(editor.frames, (f) => f.type === "init");
@@ -185,9 +167,7 @@ describe("two protocols on one object", () => {
     const id = "merged-write-race";
     const stub = await getAgentByName(NAMESPACE, id);
 
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      await instance.saveWorkflowRecord(record(id, "Original"));
-    });
+    await saveRecord(stub, record(id, "Original"));
 
     const editor = await connectEditor(id);
     await waitFor(editor.frames, (f) => f.type === "init");
@@ -210,9 +190,7 @@ describe("two protocols on one object", () => {
     await settle();
 
     // The generation save lands while that persist is still queued.
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      await instance.saveWorkflowRecord(record(id, "Generated"));
-    });
+    await saveRecord(stub, record(id, "Generated"));
 
     // The open editor tab converges on the generation's graph...
     await waitFor(
@@ -222,7 +200,7 @@ describe("two protocols on one object", () => {
 
     // ...and the queued stale persist does not clobber the save. The window
     // it could fire in is the debounce; wait it out before reading.
-    await scheduler.wait(700);
+    await new Promise((resolve) => setTimeout(resolve, 700));
     const db = createDatabase(testEnv.DB);
     const [row] = await db
       .select({ name: workflows.name })
@@ -240,35 +218,14 @@ describe("conversation retention", () => {
     const first = await connectGeneration(id);
     await waitFor(first.frames, (f) => f.type === "session");
 
-    const counts = await runInDurableObject(
-      stub,
-      async (instance: WorkflowAgent, state: DurableObjectState) => {
-        const sql = state.storage.sql;
-        sql.exec(
-          `INSERT INTO gen_runs (session_id, status, prompt, turn, updated_at, workflow_id, execution_id) VALUES (?, 'done', 'built it', 0, ?, ?, 'exec-1')`,
-          id,
-          Date.now(),
-          id,
-        );
-        sql.exec(
-          `INSERT INTO gen_frames (session_id, frame) VALUES (?, '{"type":"log","level":"info","message":"one"}')`,
-          id,
-        );
-        sql.exec(
-          `INSERT INTO gen_frames (session_id, frame) VALUES (?, '{"type":"log","level":"info","message":"two"}')`,
-          id,
-        );
-        sql.exec(
-          `INSERT INTO gen_turns (session_id, turn, system, messages) VALUES (?, 0, 'system', '[]')`,
-          id,
-        );
-
-        await instance.generationCleanupCallback();
-
-        return genTableCounts(state);
-      },
-    );
-
+    await seedSql(stub, [
+      { query: `INSERT INTO gen_runs (session_id, status, prompt, turn, updated_at, workflow_id, execution_id) VALUES (?, 'done', 'built it', 0, ?, ?, 'exec-1')`, values: [id, Date.now(), id] },
+      { query: `INSERT INTO gen_frames (session_id, frame) VALUES (?, '{"type":"log","level":"info","message":"one"}')`, values: [id] },
+      { query: `INSERT INTO gen_frames (session_id, frame) VALUES (?, '{"type":"log","level":"info","message":"two"}')`, values: [id] },
+      { query: `INSERT INTO gen_turns (session_id, turn, system, messages) VALUES (?, 0, 'system', '[]')`, values: [id] },
+    ]);
+    await flowAgentRequest(stub, "cleanup-generation");
+    const counts = await genTableCounts(stub);
     expect(counts).toEqual({ frames: 0, turns: 1, runs: 1 });
 
     // A visitor arriving after the prune: no replay, but the session frame
@@ -293,19 +250,12 @@ describe("conversation retention", () => {
     const first = await connectGeneration(id);
     await waitFor(first.frames, (f) => f.type === "session");
 
-    const counts = await runInDurableObject(
-      stub,
-      async (instance: WorkflowAgent, state: DurableObjectState) => {
-        state.storage.sql.exec(
-          `INSERT INTO gen_runs (session_id, status, prompt, turn, updated_at) VALUES (?, 'failed', 'abandoned', 0, ?)`,
-          id,
-          Date.now(),
-        );
-        await instance.generationCleanupCallback();
-        return genTableCounts(state);
-      },
-    );
-
+    await seedSql(stub, [{
+      query: `INSERT INTO gen_runs (session_id, status, prompt, turn, updated_at) VALUES (?, 'failed', 'abandoned', 0, ?)`,
+      values: [id, Date.now()],
+    }]);
+    await flowAgentRequest(stub, "cleanup-generation");
+    const counts = await genTableCounts(stub);
     expect(counts).toEqual({ frames: 0, turns: 0, runs: 0 });
 
     // A later visitor finds a fresh session, not the ghost of this one.
@@ -320,12 +270,11 @@ describe("the connect guard", () => {
   it("refuses a generation connect against another org's workflow", async () => {
     const id = "merged-hijack-cross-org";
     const stub = await getAgentByName(NAMESPACE, id);
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      await instance.saveWorkflowRecord(record(id, "Someone Else's"));
-    });
+    await saveRecord(stub, record(id, "Someone Else's"));
 
     const probe = await connectGeneration(id, "org-other");
-    await expect(waitForClose(probe.socket)).resolves.toBe(1008);
+    await expect(waitForAgentClose(stub)).resolves.toBe(1008);
+    probe.socket.close();
   });
 
   it("adopts a same-org workflow that has no generation history", async () => {
@@ -334,9 +283,7 @@ describe("the connect guard", () => {
     // An editor-made workflow: exists in this org, no generation run behind
     // it. Connecting takes it over — a settled run row is seeded so the
     // conversation can pick the workflow up as if it had built it.
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      await instance.saveWorkflowRecord(record(id, "Editor Made"));
-    });
+    await saveRecord(stub, record(id, "Editor Made"));
 
     const session = await connectGeneration(id, ORG);
     const frame = await waitFor(session.frames, (f) => f.type === "session");
@@ -347,16 +294,10 @@ describe("the connect guard", () => {
       prompt: "Editor Made",
     });
 
-    const row = await runInDurableObject(
-      stub,
-      async (_instance: WorkflowAgent, state: DurableObjectState) =>
-        state.storage.sql
-          .exec(
-            `SELECT status, workflow_id, adopted, prompt FROM gen_runs WHERE session_id = ?`,
-            id,
-          )
-          .one(),
-    );
+    const [rows] = await flowStorageTest<Record<string, unknown>[][]>(stub, "sql", {
+      statements: [{ query: "SELECT status, workflow_id, adopted, prompt FROM gen_runs WHERE session_id = ?", values: [id], rows: true }],
+    });
+    const row = rows[0];
     expect(row).toMatchObject({
       status: "done",
       workflow_id: id,
@@ -377,18 +318,11 @@ describe("the connect guard", () => {
     // …then the deploy-crossing state is seeded: parked at 'awaiting' by the
     // old approval gate (no brief), with its workflow already saved. Nothing
     // can resolve this anymore — the approve/decline verbs are gone.
-    await runInDurableObject(
-      stub,
-      async (instance: WorkflowAgent, state: DurableObjectState) => {
-        state.storage.sql.exec(
-          `INSERT INTO gen_runs (session_id, status, prompt, workflow_id, turn, updated_at) VALUES (?, 'awaiting', 'orphan', ?, 0, ?)`,
-          id,
-          id,
-          Date.now(),
-        );
-        await instance.saveWorkflowRecord(record(id, "Orphan Workflow"));
-      },
-    );
+    await seedSql(stub, [{
+      query: `INSERT INTO gen_runs (session_id, status, prompt, workflow_id, turn, updated_at) VALUES (?, 'awaiting', 'orphan', ?, 0, ?)`,
+      values: [id, id, Date.now()],
+    }]);
+    await saveRecord(stub, record(id, "Orphan Workflow"));
 
     // A returning visitor finds it settled by what it achieved: the workflow
     // exists, so the session reads as done and a critique could claim it.
@@ -416,11 +350,7 @@ describe("the connect guard", () => {
       .onConflictDoNothing();
 
     const stub = await getAgentByName(NAMESPACE, id);
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      await instance.saveWorkflowRecord(
-        record(id, "Adopted", { organizationId: "org-doomed" }),
-      );
-    });
+    await saveRecord(stub, record(id, "Adopted", { organizationId: "org-doomed" }));
 
     const session = await connectGeneration(id, "org-doomed");
     await waitFor(session.frames, (f) => f.type === "session");
@@ -440,11 +370,7 @@ describe("the connect guard", () => {
     const stub = await getAgentByName(NAMESPACE, id);
     const exampleStore = new ExampleStore(testEnv as unknown as Bindings);
 
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      await instance.saveWorkflowRecord(
-        record(id, "Worker Runtime", { runtime: "worker" }),
-      );
-    });
+    await saveRecord(stub, record(id, "Worker Runtime", { runtime: "worker" }));
 
     // Curated examples, saved before any generation session existed.
     await exampleStore.save(id, [
@@ -463,33 +389,10 @@ describe("the connect guard", () => {
     const session = await connectGeneration(id, ORG);
     await waitFor(session.frames, (f) => f.type === "session");
 
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      const generation = (
-        instance as unknown as {
-          generation: {
-            saveWorkflow(
-              workflow: unknown,
-              examples: unknown[],
-              userId: string,
-              organizationId: string,
-              existingId?: string,
-            ): Promise<string>;
-          };
-        }
-      ).generation;
-      await generation.saveWorkflow(
-        {
-          id,
-          name: "Rewritten",
-          trigger: "manual",
-          nodes: [],
-          edges: [],
-        },
-        [{ name: "Generated sample", nodeValues: {} }],
-        USER,
-        ORG,
-        id,
-      );
+    await flowAgentRequest(stub, "save-generation", {
+      workflow: { id, name: "Rewritten", trigger: "manual", nodes: [], edges: [] },
+      examples: [{ name: "Generated sample", nodeValues: {} }],
+      userId: USER, organizationId: ORG, id,
     });
 
     const [row] = await createDatabase(testEnv.DB)

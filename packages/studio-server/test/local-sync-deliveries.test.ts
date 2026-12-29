@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
+import type { AccessPolicy } from "@savia/studio-shared/access-control";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { createStudioApp } from "../src/index";
 import { migrationStatements } from "./migration-statements";
@@ -8,38 +9,33 @@ import { migrationStatements } from "./migration-statements";
 const tenant = "tenant:901";
 const principalId = "reader";
 const name = "delivery_items";
-const app = createStudioApp(tenant, {
+const accessPolicy: AccessPolicy = {
   principalId,
-  accessPolicy: {
-    principalId,
-    scope: tenant,
-    revision: 1,
-    grants: [
-      {
-        id: "page",
-        roleId: "reader",
-        resource: `page:${name}`,
-        action: "read",
-        predicate: { all: true },
-        fields: [],
-      },
-      {
-        id: "collection",
-        roleId: "reader",
-        resource: `collection:${name}`,
-        action: "read",
-        predicate: { field: "visible", op: "eq", value: { literal: true } },
-        fields: ["name"],
-      },
-    ],
-  },
-});
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+  scope: tenant,
+  revision: 1,
+  grants: [
+    {
+      id: "page",
+      roleId: "reader",
+      resource: `page:${name}`,
+      action: "read",
+      predicate: { all: true },
+      fields: [],
+    },
+    {
+      id: "collection",
+      roleId: "reader",
+      resource: `collection:${name}`,
+      action: "read",
+      predicate: { field: "visible", op: "eq", value: { literal: true } },
+      fields: ["name"],
+    },
+  ],
+};
+const app = createStudioApp(tenant, { principalId, accessPolicy });
+let platform: StudioTestPlatform;
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   const db = platform.env.DB;
   for (const file of readdirSync("migrations")
     .filter((f) => f.endsWith(".sql"))
@@ -168,6 +164,48 @@ async function endCursor() {
   }
   return cursor;
 }
+
+it.each(["page", "collection"])(
+  "keeps metadata and data permissions separate without the %s grant",
+  async (missing) => {
+    const client = createStudioApp(tenant, {
+      principalId,
+      accessPolicy: {
+        ...accessPolicy,
+        grants: accessPolicy.grants.filter((g) => g.id !== missing),
+      },
+    });
+    const request = (path: string) =>
+      client.request(
+        "http://localhost/api/local-sync/" + path,
+        {},
+        platform.env,
+      );
+    const manifest = await request("manifest");
+    expect(manifest.status).toBe(200);
+    expect(await manifest.json()).toMatchObject({ collections: [] });
+    expect((await request("pull/" + name)).status).toBe(
+      missing === "collection" ? 403 : 200,
+    );
+  },
+);
+
+it("checks the policy revision before the first pull and after a change to an unscoped policy", async () => {
+  const request = (client: typeof app, revision: string, path = "pull") =>
+    client.request(
+      "http://localhost/api/local-sync/" + path + "/" + name,
+      {
+        method: path === "push" ? "POST" : "GET",
+        headers: { "X-Savia-Policy-Revision": revision },
+      },
+      platform.env,
+    );
+  const unscoped = createStudioApp(tenant, { principalId });
+  expect((await request(app, "1")).status).toBe(200);
+  expect((await request(app, "0")).status).toBe(409);
+  expect((await request(unscoped, "1")).status).toBe(409);
+  expect((await request(unscoped, "1", "push")).status).toBe(403);
+});
 
 it("tracks a full page in one guarded batch with bounded statements, including replay", async () => {
   await insertRows(0, 1000, () => true);

@@ -9,7 +9,7 @@
     "jsx": "react-jsx",
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": ["bun-types/vitest", "node"]
   },
   "include": ["src", "test", "../api/worker-configuration.d.ts"]
 }

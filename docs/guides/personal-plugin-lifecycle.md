@@ -37,13 +37,13 @@ Open **Plugin editor** and choose **VS Code guide** for installation instruction
 
 ## Prepublication checks
 
-Run `node --test scripts/personal-plugins.test.mjs` before publishing personal
+Run `bun test --isolate --timeout=90000 scripts/personal-plugins.test.mjs` before publishing personal
 screen bundles. The checks build each workspace module separately and compare
 the results with the database release catalog. Each generated manifest must
 match its module ID and version, list each generated asset once, and declare
 only imports that the host already provides. The lifecycle integration test is
 `apps/api/test/personal-plugin-lifecycle.test.ts`; run it with
-`pnpm --filter @savia/api exec vitest run test/personal-plugin-lifecycle.test.ts`.
+`bun run --cwd apps/api test test/personal-plugin-lifecycle.test.ts`.
 
 Workspace module host imports are external references. Limit the shared import
 allowlist to imports needed by current builds or supported releases. The

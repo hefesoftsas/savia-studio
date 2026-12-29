@@ -3,40 +3,40 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { Gemini25ProNode } from "./gemini-2-5-pro-node";
 
-describe("Gemini25ProNode", () => {
-  vi.mock("@google/genai", () => ({
-    GoogleGenAI: class MockGoogleGenAI {
-      models = {
-        generateContent: vi.fn().mockResolvedValue({
-          text: "mocked response",
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: "mocked response",
-                  },
-                ],
-              },
+vi.mock("@google/genai", () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    models = {
+      generateContent: vi.fn().mockResolvedValue({
+        text: "mocked response",
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: "mocked response",
+                },
+              ],
             },
-          ],
-        }),
-      };
-    },
-  }));
+          },
+        ],
+      }),
+    };
+  },
+}));
 
-  // Mock the tool registry
-  vi.mock("../base-tool-registry", () => ({
-    ToolCallTracker: class MockToolCallTracker {
-      wrapToolDefinitions(tools: any[]) {
-        return tools;
-      }
-      getToolCalls() {
-        return [];
-      }
-    },
-  }));
+// Mock the tool registry
+vi.mock("../base-tool-registry", () => ({
+  ToolCallTracker: class MockToolCallTracker {
+    wrapToolDefinitions(tools: any[]) {
+      return tools;
+    }
+    getToolCalls() {
+      return [];
+    }
+  },
+}));
 
+describe("Gemini25ProNode", () => {
   const nodeId = "gemini-2-5-pro";
   const node = new Gemini25ProNode({
     nodeId,

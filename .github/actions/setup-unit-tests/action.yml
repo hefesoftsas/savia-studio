@@ -1,0 +1,51 @@
+name: Set up unit tests
+description: Install the frozen workspace dependencies needed by a unit test shard.
+inputs:
+  project:
+    description: The project directory relative to the repository root.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Set up Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: 1.5.0
+
+    - name: Set up Node.js for Wrangler and build tools
+      uses: actions/setup-node@v6.5.0
+      with:
+        node-version: 22
+        package-manager-cache: false
+
+    - name: Install dependencies
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+      run: |
+        set -euo pipefail
+        # Some tests exercise other apps through source imports that the workspace graph cannot infer.
+        case "$PROJECT" in
+          apps/admin)
+            # Live bookings and the Scalar transport import API routes.
+            packages=(admin api)
+            ;;
+          apps/api)
+            # Worker integration tests import the other service entry points.
+            packages=(api auth request mcp flows-api)
+            ;;
+          packages/studio-server)
+            # Local request workflows and the plugin ZIP round trip use app code.
+            packages=(studio-server request admin)
+            ;;
+          *)
+            echo "Unknown unit test project" >&2
+            exit 1
+            ;;
+        esac
+        # The root provides shared Bun preloads and test dependencies.
+        filters=(--filter savia)
+        for package in "${packages[@]}"; do
+          filters+=(--filter "@savia/${package}")
+        done
+        bun install --frozen-lockfile "${filters[@]}"

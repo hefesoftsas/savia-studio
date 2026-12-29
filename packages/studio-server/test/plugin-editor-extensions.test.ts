@@ -8,15 +8,13 @@ import {
   vi,
 } from "vitest";
 import { Hono } from "hono";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { migrationStatements } from "./migration-statements";
 import { registerPluginEditorExtensions } from "../src/plugin-editor-extensions";
 import type { Env } from "../src/context";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; FILES: R2Bucket }>>
->;
+let platform: StudioTestPlatform;
 const encoder = new TextEncoder();
 function crc32(bytes: Uint8Array) {
   let crc = -1;
@@ -125,10 +123,7 @@ async function req(
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())

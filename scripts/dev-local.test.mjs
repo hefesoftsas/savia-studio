@@ -38,7 +38,7 @@ async function localDevelopmentCommands({
   const directory = await mkdtemp(join(tmpdir(), "savia-dev-local-"));
   const output = join(directory, "commands.txt");
   const secrets = join(directory, "secrets");
-  const pnpm = join(directory, "pnpm");
+  const bun = join(directory, "bun");
   const curl = join(directory, "curl");
   const lsof = join(directory, "lsof");
   await mkdir(secrets);
@@ -62,7 +62,7 @@ async function localDevelopmentCommands({
     );
   }
   await writeFile(
-    pnpm,
+    bun,
     `#!/bin/sh
 case "$OPENROUTER_API_KEY" in
   "") openrouter_scope="" ;;
@@ -88,7 +88,7 @@ stay_running() {
   while :; do sleep 0.05; done
 }
 case "$*" in
-  flows:build) exit ${failFlowsBuild ? 9 : 0} ;;
+  "run flows:build") exit ${failFlowsBuild ? 9 : 0} ;;
   *"build:downloads"*)
     if [ "${competingStart ? "1" : "0"}" = 1 ]; then
       if [ "$SAVIA_TEST_COMPETING_START" = 1 ]; then exit 12; fi
@@ -106,17 +106,17 @@ case "$*" in
     until [ -f "$TMPDIR/admin-started" ]; do sleep 0.02; done
     exit ${apiExitAfterAdminStarts ?? 0}
     ;;
-  *"@savia/admin exec vite"*)
+  *"apps/admin vite"*)
     trap 'echo admin-stopped >> "$TMPDIR/commands.txt"; exit 0' TERM
     touch "$TMPDIR/admin-started"
     echo admin-started
     while :; do sleep 0.05; done
     ;;
-  *"exec wrangler dev"*|*scripts/dev-auth-runtime.mjs*|*"@savia/mcp start"|flows:dev) stay_running ;;
+  *"wrangler dev"*|*scripts/dev-auth-runtime.mjs*|*"apps/mcp start"|"run flows:dev") stay_running ;;
 esac
 `,
   );
-  await chmod(pnpm, 0o700);
+  await chmod(bun, 0o700);
   await writeFile(
     curl,
     `#!/bin/sh
@@ -230,7 +230,7 @@ exit 1
 test("rejects a second stack before it can start preparation", async () => {
   const commands = await localDevelopmentCommands({ competingStart: true });
   assert.equal(
-    commands.match(/\|--filter @savia\/admin run build:downloads\|/g)?.length,
+    commands.match(/\|run --cwd apps\/admin build:downloads\|/g)?.length,
     1,
   );
 });
@@ -244,13 +244,13 @@ test("interrupts an active preparation command when the user presses Ctrl+C", as
 
 test("finishes local preparation before starting the first service", async () => {
   const commands = await localDevelopmentCommands();
-  const startAuth = commands.indexOf("exec node scripts/dev-auth-runtime.mjs");
+  const startAuth = commands.indexOf("run node scripts/dev-auth-runtime.mjs");
   assert.ok(startAuth >= 0);
   for (const preparation of [
-    "--filter @savia/admin run build:downloads",
-    "--filter @savia/api exec wrangler d1 migrations apply",
-    "--filter @savia/request run setup:local",
-    "--filter @savia/request run migrate:local",
+    "run --cwd apps/admin build:downloads",
+    "run --cwd apps/api wrangler d1 migrations apply",
+    "run --cwd apps/savia-request setup:local",
+    "run --cwd apps/savia-request migrate:local",
     "flows:build",
   ]) {
     const position = commands.indexOf(preparation);
@@ -266,7 +266,7 @@ test("does not start local services when the Flows build fails", async () => {
       assert.match(error.startedCommands, /flows:build/);
       assert.doesNotMatch(
         error.startedCommands,
-        /wrangler dev|dev-auth-runtime|@savia\/mcp start/,
+        /wrangler dev|dev-auth-runtime|apps\/mcp start/,
       );
       return true;
     },
@@ -275,7 +275,7 @@ test("does not start local services when the Flows build fails", async () => {
 
 test("starts Admin with no Flows build or runtime when Flows is disabled", async () => {
   const commands = await localDevelopmentCommands({ flowsEnabled: false });
-  assert.match(commands, /@savia\/admin exec vite/);
+  assert.match(commands, /apps\/admin vite/);
   assert.doesNotMatch(commands, /flows:(build|dev)|:8796\/health/);
 });
 
@@ -314,11 +314,11 @@ test("starts the application locally with the private Savia request Worker", asy
   );
   assert.match(
     commands,
-    /\|\|\|http:\/\/127\.0\.0\.1:8789\/mcp\|\|\|--filter @savia\/api exec wrangler d1 migrations apply savia-agencies --local --config wrangler\.jsonc/,
+    /\|\|\|http:\/\/127\.0\.0\.1:8789\/mcp\|\|\|run --cwd apps\/api wrangler d1 migrations apply savia-agencies --local --config wrangler\.jsonc/,
   );
   assert.match(
     commands,
-    /\|exec node scripts\/dev-auth-runtime\.mjs\|auth-secret=auth-test-secret$/m,
+    /\|run node scripts\/dev-auth-runtime\.mjs\|auth-secret=auth-test-secret$/m,
   );
   assert.match(
     commands,
@@ -331,33 +331,27 @@ test("starts the application locally with the private Savia request Worker", asy
   );
   assert.match(
     commands,
-    /http\|127\.0\.0\.1\|http:\/\/127\.0\.0\.1:8787\|\|\|test-mcp-secret\|--filter @savia\/mcp start/,
+    /http\|127\.0\.0\.1\|http:\/\/127\.0\.0\.1:8787\|\|\|test-mcp-secret\|run --cwd apps\/mcp start/,
   );
   assert.match(
     commands,
-    /--filter @savia\/hook-executor exec wrangler dev --local --ip 127\.0\.0\.1 --port 8798 --inspector-port 9233 --config wrangler\.jsonc/,
+    /run --cwd apps\/hook-executor wrangler dev --local --ip 127\.0\.0\.1 --port 8798 --inspector-port 9233 --config wrangler\.jsonc/,
   );
   assert.match(
     commands,
-    /--filter @savia\/request exec wrangler dev --local --ip 127\.0\.0\.1 --port 8797 --inspector-port 9232 --config wrangler\.jsonc/,
+    /run --cwd apps\/savia-request wrangler dev --local --ip 127\.0\.0\.1 --port 8797 --inspector-port 9232 --config wrangler\.jsonc/,
   );
-  assert.match(commands, /exec node scripts\/dev-api-runtime\.mjs/);
+  assert.match(commands, /run node scripts\/dev-api-runtime\.mjs/);
   assert.match(commands, /jira-reporting=jira-owner-local/);
   assert.doesNotMatch(commands, /crm-sync-local-scheduler/);
-  assert.doesNotMatch(
-    commands,
-    /--filter @savia\/legacy-api exec wrangler dev/,
-  );
+  assert.doesNotMatch(commands, /--filter @savia\/legacy-api wrangler dev/);
   assert.doesNotMatch(commands, /--var NANGO_API_KEY/);
   assert.doesNotMatch(commands, /--var NANGO_JIRA_REPORTING_CONNECTION_ID/);
   assert.match(
     commands,
-    /\|\|\|http:\/\/127\.0\.0\.1:8789\/mcp\|\|\|--filter @savia\/admin exec vite --host 127\.0\.0\.1 --port 5174 --strictPort/,
+    /\|\|\|http:\/\/127\.0\.0\.1:8789\/mcp\|\|\|run --cwd apps\/admin vite --host 127\.0\.0\.1 --port 5174 --strictPort/,
   );
-  assert.match(
-    commands,
-    /^local-admin-api=true\|--filter @savia\/admin exec vite/m,
-  );
+  assert.match(commands, /^local-admin-api=true\|run --cwd apps\/admin vite/m);
 });
 
 for (const [source, hasOpenRouterKeyFile] of [
@@ -378,7 +372,7 @@ for (const [source, hasOpenRouterKeyFile] of [
     assert.equal(recipients.length, 1);
     assert.ok(
       recipients[0].includes(
-        `|${source}||exec node scripts/dev-api-runtime.mjs|`,
+        `|${source}||run node scripts/dev-api-runtime.mjs|`,
       ),
     );
   });
@@ -485,7 +479,7 @@ setTimeout(() => process.exit(1), 8000);
   const { port } = JSON.parse(await readFile(details, "utf8"));
   await assert.rejects(
     fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(1000) }),
-    (error) => error.cause?.code === "ECONNREFUSED",
+    (error) => (error.cause?.code ?? error.code) === "ECONNREFUSED",
   );
 });
 
@@ -553,9 +547,7 @@ test("waits for the API to connect to D1 before starting Admin", async () => {
     ),
   ];
   assert.equal(apiProbes.length, 3);
-  assert.ok(
-    commands.indexOf("--filter @savia/admin exec vite") > apiProbes[2].index,
-  );
+  assert.ok(commands.indexOf("run --cwd apps/admin vite") > apiProbes[2].index);
 });
 
 test("waits for both private Workers before starting Admin", async () => {
@@ -563,7 +555,7 @@ test("waits for both private Workers before starting Admin", async () => {
     delayPrivateWorkers: true,
     flowsEnabled: false,
   });
-  const admin = commands.indexOf("--filter @savia/admin exec vite");
+  const admin = commands.indexOf("run --cwd apps/admin vite");
   for (const url of [
     "http://127.0.0.1:8797/api/health",
     "http://127.0.0.1:8798/execute",
@@ -588,14 +580,14 @@ test("uses the next free Admin port for both Vite and OAuth", async () => {
   );
   assert.match(
     commands,
-    /--filter @savia\/admin exec vite --host 127\.0\.0\.1 --port 5174 --strictPort/,
+    /run --cwd apps\/admin vite --host 127\.0\.0\.1 --port 5174 --strictPort/,
   );
 });
 
 test("runs without MCP when its shared secret is absent", async () => {
   const commands = await localDevelopmentCommands({ mcpEnabled: false });
 
-  assert.doesNotMatch(commands, /--filter @savia\/mcp start/);
+  assert.doesNotMatch(commands, /run --cwd apps\/mcp start/);
   assert.doesNotMatch(commands, /--var SAVIA_MCP_URL/);
   assert.doesNotMatch(commands, /--var SAVIA_MCP_SHARED_SECRET/);
 });
@@ -610,13 +602,11 @@ test("tests the ephemeral Auth bridge key independently of the caller's credenti
 
   const commands = await localDevelopmentCommands({ mcpEnabled: false });
   const authKey = commands.match(
-    /^bridge=([a-f0-9]{64})\|exec node scripts\/dev-auth-runtime\.mjs$/m,
+    /^bridge=([a-f0-9]{64})\|run node scripts\/dev-auth-runtime\.mjs$/m,
   )?.[1];
   assert.ok(authKey);
   assert.ok(
-    commands.includes(
-      `bridge=${authKey}|exec node scripts/dev-api-runtime.mjs`,
-    ),
+    commands.includes(`bridge=${authKey}|run node scripts/dev-api-runtime.mjs`),
   );
 });
 
@@ -630,7 +620,7 @@ test("exposes Admin inside a container while preserving browser OAuth URLs", asy
     commands,
     /^auth-redirect=http:\/\/127\.0\.0\.1:5173\/auth\/callback$/m,
   );
-  assert.match(commands, /exec node scripts\/dev-auth-runtime\.mjs/);
+  assert.match(commands, /run node scripts\/dev-auth-runtime\.mjs/);
 });
 
 test("uses localhost for Admin and OAuth while the API proxy stays on IPv4 loopback", async () => {
@@ -646,7 +636,7 @@ test("uses localhost for Admin and OAuth while the API proxy stays on IPv4 loopb
   );
   assert.match(
     commands,
-    /^local-origins=127\.0\.0\.1\|http:\/\/localhost:5187\|exec node scripts\/dev-api-runtime\.mjs$/m,
+    /^local-origins=127\.0\.0\.1\|http:\/\/localhost:5187\|run node scripts\/dev-api-runtime\.mjs$/m,
   );
 });
 

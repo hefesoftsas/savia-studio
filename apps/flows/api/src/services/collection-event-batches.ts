@@ -104,6 +104,7 @@ export async function enqueueSaviaCollectionEventBatch(
   event: SaviaCollectionEvent,
   subscription: CollectionBatchSubscription,
   receivedAt = Date.now(),
+  recoveryReserved = false,
 ): Promise<EnqueueCollectionBatchResult> {
   if (!env.WORKFLOW_QUEUE) return { status: "wakeup-unavailable" };
 
@@ -139,6 +140,40 @@ export async function enqueueSaviaCollectionEventBatch(
   const groupDueAt = receivedAt + SAVIA_COLLECTION_BATCH_WINDOW_SECONDS * 1000;
 
   await env.DB.batch([
+    // Recovery reserves all receipts together. Promote a batched receipt only
+    // while enforcing the same capacity limit as an ordinary admission.
+    ...(recoveryReserved
+      ? [
+          env.DB.prepare(
+            `UPDATE savia_collection_admissions
+              SET status = 'wakeup_pending', updated_at = ?
+            WHERE event_id = ? AND workflow_id = ? AND status = 'recovery_reserved'
+              AND (
+                SELECT COUNT(*) FROM savia_collection_event_batch_items item
+                INNER JOIN savia_collection_event_batch_groups batch
+                  ON batch.group_key = item.group_key
+                INNER JOIN savia_collection_triggers active_trigger
+                  ON active_trigger.workflow_id = batch.workflow_id
+                 AND active_trigger.organization_id = batch.organization_id
+                 AND active_trigger.created_at = batch.config_created_at
+                 AND active_trigger.active = 1
+                INNER JOIN workflows active_workflow
+                  ON active_workflow.id = batch.workflow_id
+                 AND active_workflow.organization_id = batch.organization_id
+                 AND active_workflow.enabled = 1
+                 AND active_workflow.trigger = 'savia_collection_event'
+                WHERE batch.organization_id = ? AND item.status = 'pending'
+                  AND batch.status IN ('pending', 'processing', 'failed')
+              ) < ?`,
+          ).bind(
+            receivedAt,
+            event.id,
+            subscription.workflowId,
+            subscription.organizationId,
+            MAX_PENDING_SAVIA_COLLECTION_EVENTS_PER_ORG,
+          ),
+        ]
+      : []),
     env.DB.prepare(
       `INSERT OR IGNORE INTO savia_collection_admissions
         (event_id, workflow_id, execution_id, status, updated_at)
@@ -248,6 +283,9 @@ export async function enqueueSaviaCollectionEventBatch(
     .bind(event.id, subscription.workflowId)
     .first<{ group_key: string; due_at: number }>();
 
+  if (admission?.status === "recovery_reserved")
+    return { status: "backpressure" };
+
   if (admission?.status === "wakeup_pending" && item?.group_key) {
     const existingWakeup = await env.DB.prepare(
       `SELECT 1 AS found
@@ -289,11 +327,19 @@ export async function enqueueSaviaCollectionEventBatch(
                  WHERE group_key=? AND workflow_id=?
               )`,
         )
-          .bind(receivedAt, subscription.workflowId, item.group_key, subscription.workflowId)
+          .bind(
+            receivedAt,
+            subscription.workflowId,
+            item.group_key,
+            subscription.workflowId,
+          )
           .run();
         admission = { status: "queued" };
       } catch (error) {
-        console.error("Savia collection batch wakeup could not be queued", error);
+        console.error(
+          "Savia collection batch wakeup could not be queued",
+          error,
+        );
         return { status: "wakeup-unavailable", groupKey: item.group_key };
       }
     }
@@ -800,7 +846,9 @@ async function flushClaimedGroup(
       started.execution.admissionRejected ||
       isQuotaOrAuthorizationFailure(started.execution.error)
     ) {
-      throw new Error(started.execution.error ?? "Workflow execution was rejected by policy");
+      throw new Error(
+        started.execution.error ?? "Workflow execution was rejected by policy",
+      );
     }
     for (const item of chunk.events) {
       await markBatchItem(

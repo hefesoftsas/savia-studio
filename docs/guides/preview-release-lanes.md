@@ -5,7 +5,7 @@ push to `main` triggers the existing release workflow. The workflow checks out
 the exact tested commit and rejects superseded or foreign-repository runs.
 
 CI and automatic Preview use GitHub Actions that declare the Node.js 24 runner
-runtime. Their project commands still use Node.js 22 and the configured pnpm
+runtime. Their project commands still use Node.js 22 and the configured bun
 version. The Preview upload and download actions retain ZIP artifacts.
 
 Updates to the VS Code validation workflow run its extension checks and publish
@@ -76,7 +76,7 @@ verified frontend origin, toolchain, and file hashes. An unavailable or
 mismatched artifact leads to the usual build from source. Preview compiles
 Admin and the standalone plugin editor from explicit build settings and skips
 dotenv files. The artifact proof includes that policy. The warmup workflow
-checks the main push range before setting up pnpm or restoring its cache. It skips release
+checks the main push range before setting up Bun. It skips release
 tooling and other non-runtime changes, as well as scoped backend-only changes.
 Set `SAVIA_PREVIEW_HOSTED_FRONTEND_REVISION` to the pinned plugin commit only
 after confirming that the hosted assembly changes frontend inputs. Every push
@@ -221,8 +221,8 @@ check retains the full repository contract suite and adds the Flows offline
 maintenance/recovery tests for this scope. Public source security checks remain
 active.
 
-Flows API tests run in two independent Vitest file shards. The first shard also
-runs the Node tests for the container helpers. The root/native suites, the
+Flows API tests run in two independent Bun file shards. The first shard also
+runs the container helper tests with Bun. The root/native suites, the
 app/runtime/geo/utils suites, and the types/recovery checks run alongside the
 API shards. The **Flows runtime and preview readiness** check requires all
 five jobs to succeed. Infrastructure-only runs skip this group.
@@ -241,7 +241,7 @@ tests, all three deployment-helper test files, and Auth typechecking. Shared cod
 dependencies, other workflows, unknown paths, or mixed scopes restore full CI and
 Flows checks.
 
-Before submitting infrastructure changes, run `pnpm infra:preflight` with the
+Before submitting infrastructure changes, run `bun run infra:preflight` with the
 repository-pinned Pulumi CLI and installed `infra/pulumi` dependencies. See the
 [ownership runbook](../runbooks/pulumi-environment-ownership.md#local-cli-preflight)
 for its isolation guarantees and the separate live read-only audit.
@@ -391,9 +391,12 @@ changes test all four consumers. Mixed and uncertain changes retain full checks.
 The assistant API profile covers the API assistant source, MCP and the shared
 assistant API client. It requires all API shards, the MCP suite, the shared
 client and MCP type checks, API and Admin type checks, and assistant consumer
-tests. Focused API and assistant API profiles run six Vitest file shards and
-one native backup-gate check. Full CI uses the three standard API shards. Other
-shared code and unrelated mixed changes retain full validation.
+tests. Focused API and assistant API profiles run six Bun file shards and
+one native backup-gate check. Full CI uses three API shards. In both cases,
+shard 1 runs the native check as a separate required step. The mixed frontend
+and assistant profile covers the assistant client in the complete Admin suite.
+The assistant-only profile runs the client test explicitly. Other shared code
+and unrelated mixed changes retain full validation.
 
 A push to `main` may reuse CI from a merged same-repository pull request for
 changes to application source and tests, Pulumi scripts and tests, the Auth
@@ -649,20 +652,34 @@ integration/native tests, and app/runtime/geo/utils tests. Generated integration
 builds stay in their original job. The aggregate Flows gate requires both jobs,
 both API shards and readiness checks to succeed. All seven package suites remain.
 
-Admin keeps six jobs and one test worker per job. A custom Vitest sequencer
-distributes the complete discovered test list by advisory historical file costs
-in `scripts/admin-test-durations.json`. The estimates use the median of six
-successful CI runs on 2026-11-27. Take the time between successive file results
-from the serial worker, with Vitest's reported test time as a lower bound.
-For the first result in each shard, use the reported test time plus a one-second
-setup estimate. Round the median to the nearest 50 ms with a 50 ms minimum.
-Missing measurements get a default cost, and obsolete measurements do not add
-or remove tests. Assignment is deterministic and every discovered test belongs
-to exactly one shard. These estimates affect scheduling only.
+### Unit test scheduling
 
-The Admin sequencer is enabled only by CI command arguments; normal local test
-commands and application builds are unchanged. Changes to CI helpers do not
-publish Preview application components.
+Admin uses six shards and Studio Server uses two. Bun balances each suite
+using the measured durations in `scripts/admin-test-durations.json` and
+`scripts/studio-server-test-durations.json`. Admin runs two isolated files
+at a time with the DOM preload. Each Studio Server shard runs its database
+fixtures sequentially. The contract suite checks that the shards include each
+discovered file exactly once, including a new file with no timing history.
+
+The action in `.github/actions/setup-unit-tests/action.yml` installs Bun,
+Node.js for build tools, the root tooling and each test project's dependencies
+from the frozen lockfile. It also includes cross-workspace imports used only
+by tests, such as the API routes exercised by Admin's booking fixtures.
+When adding a cross-package fixture, update the matching install filter.
+
+The Core job discovers the other package suites and limits concurrency to
+three packages. On full runs the required **Contract tests** check rejects
+missing, skipped, cancelled or failed results from any of the twelve unit jobs.
+See [Testing with Bun](bun-testing.md) for the Worker environment, coverage
+and instructions for refreshing durations.
+
+To reproduce a job from the repository root, run its package script.
+
+```sh
+bun run --cwd apps/admin test --shard=1/6
+bun run --cwd packages/studio-server test --shard=1/2
+bun test --isolate --timeout=90000 scripts/bun-tests/shards.test.mjs scripts/contract-check-gate.test.mjs scripts/github-workflows.test.mjs
+```
 
 The first full CI measurement on 2026-11-06 completed in 4m21s versus 5m07s for
 the preceding full run. Flows core's longest test step fell from 3m57s to 3m01s;

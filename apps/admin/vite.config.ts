@@ -26,7 +26,7 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
-import { defineConfig } from "vitest/config";
+import { defineConfig } from "vite";
 import { saviaBootHtml, saviaLoadingCss } from "@savia/tenant-host/loading";
 
 // Include the CRM route and its static dependencies without precaching the
@@ -259,10 +259,4 @@ export default defineConfig({
   // The visual selector first imports TypeScript from a worker. Discovering it
   // after a draft opens otherwise makes Vite restart the page mid-inspection.
   optimizeDeps: { include: ["typescript"] },
-  test: {
-    environment: "jsdom",
-    setupFiles: ["./src/test/setup.ts"],
-    testTimeout: 15000,
-    hookTimeout: 30000,
-  },
 });

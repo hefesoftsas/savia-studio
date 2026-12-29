@@ -23,8 +23,8 @@ operation-time custody and never enter artifacts or dynamic provider inputs.
 Run this before opening an infrastructure PR:
 
 ```sh
-npm ci --prefix infra/pulumi --ignore-scripts
-pnpm infra:preflight
+bun install --cwd infra/pulumi --frozen-lockfile --ignore-scripts
+bun run infra:preflight
 ```
 
 The preflight requires the pinned Pulumi CLI 3.268.0 on `PATH`; an explicit binary

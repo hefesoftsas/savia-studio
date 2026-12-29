@@ -19,8 +19,6 @@ jobs:
         github.event.pull_request.base.ref == 'main' &&
         github.event.label.name == 'quickjs-preview' }}
     name: Build reviewed QuickJS assets without deployment credentials
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     outputs:
       artifact_id: ${{ steps.upload_assets.outputs.artifact-id }}
     runs-on: ubuntu-24.04
@@ -29,15 +27,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @savia/admin run build
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd apps/admin build
         env:
           SAVIA_ADMIN_IGNORE_ENV_FILES: "true"
           SAVIA_CI_FLOWS_ENABLED: ${{ vars.SAVIA_CI_FLOWS_ENABLED }}
@@ -59,7 +56,6 @@ jobs:
     timeout-minutes: 25
     environment: preview
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       PREVIEW_BRANCH: ${{ github.head_ref }}
       PREVIEW_SHA: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -80,23 +76,22 @@ jobs:
           echo "SAVIA_RELEASE_SOURCE_ROOT=$RUNNER_TEMP/savia-release-source" >> "$GITHUB_ENV"
           echo "SAVIA_RELEASE_SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Install selected source dependencies without deployment credentials
         working-directory: ${{ env.SAVIA_RELEASE_SOURCE_ROOT }}
-        run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - uses: actions/download-artifact@v4
         with:

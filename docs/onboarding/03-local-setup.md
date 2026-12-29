@@ -1,6 +1,6 @@
 # 03 — Local setup (1–2 h)
 
-Choose the container environment below, or run `pnpm dev` directly on your
+Choose the container environment below, or run `bun run dev` directly on your
 machine. Both use `scripts/dev-local.sh` and the same local Worker topology.
 
 ## One-command container environment
@@ -18,7 +18,7 @@ Prefix this command with `SAVIA_FLOWS_ENABLED=0` to start without Flows. For
 Dev Containers, set `SAVIA_FLOWS_ENABLED=0` in the Compose `.env` file before
 reopening the container.
 
-The first start downloads Node 22 and pnpm 11.24.0, installs dependencies with
+The first start downloads Node 22 and Bun 1.5.0, installs dependencies with
 the frozen lockfile, applies local migrations, and starts Admin, API, Auth,
 Savia Request, the connector gateway, and the Studio scheduler. Subsequent starts
 reuse the dependency cache. External integrations and MCP require the optional
@@ -56,13 +56,13 @@ forwards Admin, API, and the Mailpit inbox. Automatic forwarding of other ports
 is disabled so the private Workers stay private. The post-start command waits
 up to five minutes for the application, local database, Auth, private Request
 Worker, and Mailpit to respond; it prints the local URLs when ready.
-Do not run a second `pnpm dev` inside that terminal.
+Do not run a second `bun run dev` inside that terminal.
 
 After updating the Dockerfile or Compose volumes, choose **Dev Containers:
 Rebuild and Reopen in Container** so the new image and mounts take effect.
 
 Source files are bind-mounted, so edits reload immediately. Dependencies for
-all workspace packages and the pnpm store live in Docker volumes, separate from
+all workspace packages and the bun store live in Docker volumes, separate from
 host dependencies. API/Auth/Request `.wrangler` state also lives in volumes and
 survives container recreation. Request's generated `.dev.vars` stays in the
 checkout (gitignored); retain it to decrypt existing local Request data.
@@ -72,8 +72,8 @@ Existing host Miniflare data is not imported into the container.
 docker compose logs -f dev                 # startup and runtime output
 docker compose exec dev node .devcontainer/verify.mjs # check all required services
 docker compose exec dev node scripts/verify-better-auth-api.mjs # login and MFA checks
-docker compose exec dev pnpm test          # tests with container dependencies
-docker compose exec dev pnpm typecheck
+docker compose exec dev bun run test          # tests with container dependencies
+docker compose exec dev bun run typecheck
 docker compose restart dev                 # reinstall after dependency changes
 docker compose down                        # stop; retain dependencies and data
 ```
@@ -89,7 +89,7 @@ build context contains only `.devcontainer`, so it does not copy those secrets.
 
 ### Container troubleshooting
 
-- Stop an existing native `pnpm dev` before starting Compose: both use ports
+- Stop an existing native `bun run dev` before starting Compose: both use ports
   5173 and 8787. Fixed ports preserve the local OAuth configuration.
 - If Wrangler exits during the first Vite optimization, inspect the container
   logs, check Docker resources, then retry with `docker compose restart dev`.
@@ -103,7 +103,7 @@ build context contains only `.devcontainer`, so it does not copy those secrets.
   change ownership of the host checkout from inside the container.
 - When adding a workspace package, add its `node_modules` volume to Compose and
   its writable directory to `.devcontainer/Dockerfile`. Run
-  `node --test scripts/docker-compose.test.mjs scripts/devcontainer.test.mjs`
+  `bun test --isolate --timeout=90000 scripts/docker-compose.test.mjs scripts/devcontainer.test.mjs`
   to detect missing volumes and verify the readiness checks.
 - On a corporate or managed network with a custom CA, keep TLS verification
   enabled. The Dockerfile accepts an optional BuildKit secret named `proxy_ca`
@@ -119,8 +119,8 @@ Rust/Tauri or Flutter toolchains described in their respective guides.
 
 ## Prerequisites
 
-- Node 22 (CI uses 22) and `pnpm@11.24.0` (`packageManager` in `package.json`).
-- `pnpm install` at the root.
+- Node 22 (CI uses 22) and `bun@1.5.0` (`packageManager` in `package.json`).
+- `bun install` at the root.
 
 ## Secrets (all optional, in `infra/secrets/*.dev.env`, ignored by Git)
 
@@ -144,7 +144,7 @@ configured `STUDIO_INTEGRATION_KEY` or legacy `CRM_INTEGRATION_KEY` is kept.
 ## Start
 
 ```sh
-pnpm dev
+bun run dev
 ```
 
 This applies local D1 migrations, starts auth (`:8788`), savia-request
@@ -213,7 +213,7 @@ You can also use the Admin port for `/docs`, `/openapi.json`, and `/health`.
 Vite forwards those requests to the API.
 
 To verify the API and the Admin proxy together, run the verifier with the
-Admin URL printed by `pnpm dev`.
+Admin URL printed by `bun run dev`.
 
 ```sh
 ADMIN_URL=http://127.0.0.1:5173 sh scripts/verify-local-stack.sh
@@ -230,7 +230,7 @@ so the declarations describe variable types instead of including their values.
 
 ```sh
 for worker in api auth connector-gateway; do
-  pnpm --filter "@savia/$worker" exec wrangler types --config wrangler.jsonc --strict-vars=false
+  bun run --cwd "apps/$worker" wrangler types --config wrangler.jsonc --strict-vars=false
 done
 ```
 
@@ -240,19 +240,19 @@ Install the workspace and the separate Pulumi dependencies used by the release
 contract tests. The Pulumi package has its own lockfile.
 
 ```sh
-pnpm install --frozen-lockfile
-npm ci --prefix infra/pulumi --ignore-scripts
+bun install --frozen-lockfile
+bun install --cwd infra/pulumi --frozen-lockfile --ignore-scripts
 ```
 
 Run the core unit tests and release contracts with the dedicated Flows tests
 disabled by setting the same flag used by CI.
 
 ```sh
-SAVIA_CI_FLOWS_ENABLED=false pnpm test
+SAVIA_CI_FLOWS_ENABLED=false bun run test
 ```
 
-`pnpm test` includes the dedicated Flows tests by default. Use
-`pnpm run flows:test` to run that suite directly.
+`bun run test` includes the dedicated Flows tests by default. Use
+`bun run flows:test` to run that suite directly.
 
 ## Typical issues
 
@@ -263,8 +263,8 @@ SAVIA_CI_FLOWS_ENABLED=false pnpm test
   shuts down the local Workers.
 - **Two Wrangers on the same state**: a single runtime owns
   `apps/api/.wrangler/state`; do not start another one over it.
-- **Postgres**: only a source for legacy imports (`pnpm legacy:postgres`).
-- **Port stays busy after `pnpm dev` exits**: use `lsof -nP -iTCP:8787 -sTCP:LISTEN`
+- **Postgres**: only a source for legacy imports (`bun run legacy:postgres`).
+- **Port stays busy after `bun run dev` exits**: use `lsof -nP -iTCP:8787 -sTCP:LISTEN`
   to identify the process holding the port.
 
 Next: [04-workflow.md](04-workflow.md).

@@ -1,5 +1,16 @@
 import { SignJWT, jwtVerify } from "jose";
-import type { OpenAPIHono } from "@hono/zod-openapi";
+import { createRoute, z, type OpenAPIHono } from "@hono/zod-openapi";
+import {
+  CollectionEventOutbox,
+  parseCollectionOutboxCursor,
+} from "@savia/studio-server/collection-event-outbox";
+import {
+  currentCollectionOperator,
+  flowManagerRoles as FLOW_ROLE,
+  recoverCollectionEvent,
+  recoveryBridge,
+  type CollectionOperator,
+} from "../savia-flows/collection-recovery";
 import { actorFromContext } from "../auth/middleware";
 import type { AppActor, AgencyMembership } from "../auth/types";
 import { tenantSlugFromApiRequest } from "../auth/tenant-host-guard";
@@ -16,7 +27,6 @@ export type SaviaFlowsOptions = {
 };
 
 const TENANT_PATTERN = /^tenant:(0|[1-9]\d*)$/;
-const FLOW_ROLE = new Set(["agency_admin", "tenant_admin", "owner", "admin"]);
 const API_PREFIX = "/v1/savia-flows";
 const INTERNAL_ORIGIN = "https://savia-flows.internal";
 const HTTP_ISSUER = "savia";
@@ -247,11 +257,259 @@ function activeTenantSql() {
   return "SELECT id,name,kind FROM tenants WHERE id=? AND is_active=1 AND (kind='commercial' OR (kind='platform' AND id=0))";
 }
 
+async function collectionOperator(
+  db: D1Database,
+  request: Request,
+  actor: AppActor,
+  tenant: string,
+  canonicalHost?: string,
+): Promise<CollectionOperator | null> {
+  if (
+    !Number.isSafeInteger(tenantNumber(tenant)) ||
+    !actor.principal.isActive ||
+    !actorCanUseModule(actor) ||
+    actor.credential?.kind === "companion-runner" ||
+    (actor.workspaceTenantId !== undefined &&
+      actor.workspaceTenantId !== tenantNumber(tenant)) ||
+    !canManageSaviaFlows(actor, tenant)
+  )
+    return null;
+  // A gateway hint cannot override a different workspace hostname.
+  const slugs = new Set([
+    tenantSlugFromApiRequest(request, canonicalHost),
+    tenantSlugFromApiRequest(new Request(request.url), canonicalHost),
+  ]);
+  for (const slug of slugs)
+    if (
+      slug &&
+      (await resolveTenantSlug(db, slug))?.id !== tenantNumber(tenant)
+    )
+      return null;
+  const operator = {
+    tenant,
+    principalId: actor.principal.id,
+    platform: isPlatformAdmin(actor),
+  };
+  return (await currentCollectionOperator(db, operator)) ? operator : null;
+}
+
+const operatorForbidden = {
+  error: {
+    code: "AUTHORIZATION_FORBIDDEN",
+    message: "Active tenant administrator access is required.",
+  },
+};
+const recoveryBlocked = {
+  error: {
+    code: "RECOVERY_BLOCKED",
+    message: "This event is not eligible for a reviewed delivery.",
+  },
+};
+const recoveryUnconfirmed = {
+  error: {
+    code: "RECOVERY_UNCONFIRMED",
+    message: "Check the delivery manually. Do not repeat the action.",
+  },
+};
+const outboxRecoveryBody = z
+  .object({
+    tenant: z.string().regex(TENANT_PATTERN).max(23),
+    eventId: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[a-zA-Z0-9_-]+$/),
+    reason: z
+      .string()
+      .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]+$/u)
+      .trim()
+      .min(12)
+      .max(500),
+  })
+  .strict();
+
+const outboxDiagnosticSchema = z.object({
+  pending: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  oldestPendingAgeMs: z.number().nullable(),
+  oldestFailedAgeMs: z.number().nullable(),
+  failures: z.array(
+    z.object({
+      id: z.string(),
+      collection: z.string(),
+      operation: z.enum(["created", "updated", "deleted", "restored"]),
+      attempts: z.number().int().nonnegative(),
+      reviewable: z.boolean(),
+      createdAt: z.number(),
+      ageMs: z.number().nonnegative(),
+      cause: z.object({
+        category: z.enum([
+          "admission_rejected",
+          "transport_unavailable",
+          "unknown",
+        ]),
+        httpStatus: z.number().int().optional(),
+      }),
+    }),
+  ),
+  nextCursor: z.string().nullable(),
+  recovery: z.enum(["review", "blocked"]),
+});
+const outboxDiagnosticError = z.object({
+  error: z.object({ code: z.string(), message: z.string() }),
+});
+const diagnosticResponse = (schema: z.ZodType, description: string) => ({
+  description,
+  content: { "application/json": { schema } },
+});
+
 export function registerSaviaFlowsRoutes(
   app: OpenAPIHono,
   options: SaviaFlowsOptions = {},
   canonicalHost?: string,
 ) {
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/savia-flows/collection-outbox",
+      tags: ["Savia Flows"],
+      request: {
+        query: z.object({
+          tenant: z.string().optional(),
+          cursor: z.string().max(256).optional(),
+          limit: z.coerce.number().int().min(1).max(100).optional(),
+        }),
+      },
+      responses: {
+        200: diagnosticResponse(
+          outboxDiagnosticSchema,
+          "Collection delivery diagnostics",
+        ),
+        400: diagnosticResponse(
+          outboxDiagnosticError,
+          "Invalid diagnostic request",
+        ),
+        403: diagnosticResponse(outboxDiagnosticError, "Forbidden"),
+      },
+    }),
+    async (c) => {
+      c.header("cache-control", "no-store");
+      const actor = actorFromContext(c);
+      const query = c.req.valid("query");
+      let tenant: string | null;
+      try {
+        tenant = parseTenant(new URL(c.req.url), actor);
+        parseCollectionOutboxCursor(query.cursor);
+        if (tenant && !Number.isSafeInteger(tenantNumber(tenant)))
+          throw new Error("Invalid tenant");
+      } catch {
+        return c.json(
+          {
+            error: {
+              code: "INVALID_DIAGNOSTIC_QUERY",
+              message: "Invalid tenant or cursor.",
+            },
+          },
+          400,
+        );
+      }
+      const db = (c.env as { DB: D1Database }).DB;
+      if (
+        !tenant ||
+        !(await collectionOperator(db, c.req.raw, actor, tenant, canonicalHost))
+      )
+        return c.json(operatorForbidden, 403);
+      const diagnostic = await new CollectionEventOutbox(db).diagnose(tenant, {
+        cursor: query.cursor,
+        limit: query.limit,
+        allowRecovery: !actor.impersonation && Boolean(recoveryBridge(options)),
+      });
+      return c.json(diagnostic, 200);
+    },
+    (result, c) => {
+      if (!result.success)
+        return c.json(
+          {
+            error: {
+              code: "INVALID_DIAGNOSTIC_QUERY",
+              message: "Invalid diagnostic query.",
+            },
+          },
+          400,
+        );
+    },
+  );
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/savia-flows/collection-outbox/recover",
+      tags: ["Savia Flows"],
+      request: {
+        body: {
+          required: true,
+          content: { "application/json": { schema: outboxRecoveryBody } },
+        },
+      },
+      responses: {
+        200: diagnosticResponse(
+          z.object({ outcome: z.literal("delivered") }),
+          "Reviewed delivery confirmed",
+        ),
+        400: diagnosticResponse(outboxDiagnosticError, "Invalid review"),
+        403: diagnosticResponse(outboxDiagnosticError, "Forbidden"),
+        409: diagnosticResponse(
+          outboxDiagnosticError,
+          "Event cannot be recovered safely",
+        ),
+        503: diagnosticResponse(
+          outboxDiagnosticError,
+          "Delivery is unconfirmed",
+        ),
+      },
+    }),
+    async (c) => {
+      c.header("cache-control", "no-store");
+      const actor = actorFromContext(c);
+      const db = (c.env as { DB: D1Database }).DB;
+      const { tenant, eventId, reason } = c.req.valid("json");
+      // A review always names its workspace in the validated body.
+      if (actor.impersonation || new URL(c.req.url).searchParams.has("tenant"))
+        return c.json(operatorForbidden, 403);
+      const operator = await collectionOperator(
+        db,
+        c.req.raw,
+        actor,
+        tenant,
+        canonicalHost,
+      );
+      if (!operator) return c.json(operatorForbidden, 403);
+      const bridge = recoveryBridge(options);
+      if (!bridge) return c.json(recoveryBlocked, 409);
+      const outcome = await recoverCollectionEvent(
+        db,
+        bridge,
+        operator,
+        eventId,
+        reason,
+      ).catch(() => "unconfirmed" as const);
+      if (outcome === "blocked") return c.json(recoveryBlocked, 409);
+      if (outcome !== "delivered") return c.json(recoveryUnconfirmed, 503);
+      return c.json({ outcome }, 200);
+    },
+    (result, c) => {
+      if (!result.success)
+        return c.json(
+          {
+            error: {
+              code: "INVALID_RECOVERY_REQUEST",
+              message:
+                "Supply the event, tenant and a review reason in one line.",
+            },
+          },
+          400,
+        );
+    },
+  );
   // A private service call uses a separate JWT audience. No browser session
   // or mirrored role is sufficient for authorizing an editor command.
   app.post("/api/public/savia-flows/authorize-editor", async (c) => {

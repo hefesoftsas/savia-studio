@@ -54,7 +54,7 @@ async function run(command, args, options = {}) {
 }
 
 const wrangler = (args, options) =>
-  run("pnpm", ["--filter", "@savia/api", "exec", "wrangler", ...args], options);
+  run("bun", ["run", "--cwd", "apps/api", "wrangler", ...args], options);
 
 export function validateSetupInfrastructure(
   outputs,
@@ -253,7 +253,7 @@ async function main() {
       });
       console.log(`      deployed ${pkg}`);
     }
-    await execFileAsync("pnpm", ["--filter", "@savia/admin", "run", "build"], {
+    await execFileAsync("bun", ["run", "--cwd", "apps/admin", "build"], {
       cwd: workspaceRoot,
       env: cloudEnv,
     });

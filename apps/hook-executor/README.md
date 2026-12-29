@@ -99,8 +99,8 @@ per-hop enforcement from the billing rule.
 
 ## Development and deployment
 
-`pnpm dev` starts the private executor on local port 8798 before Savia Request
-(8797). `pnpm --filter @savia/hook-executor test` checks the real interpreter and
+`bun run dev` starts the private executor on local port 8798 before Savia Request
+(8797). `bun run --cwd apps/hook-executor test` checks the real interpreter and
 then the actual bundled Worker/service-binding path with synthetic request and
 response data. `typecheck` checks TypeScript. A Wrangler dry run
 verifies the compiled Wasm asset is uploaded; it is not a deployment.

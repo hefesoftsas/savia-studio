@@ -172,12 +172,9 @@ function flagValue(argv, flag) {
 export function buildD1ExportCommand(dbName, outputFile) {
   if (!dbName || !outputFile) throw new Error("dbName and outputFile required");
   return [
-    "pnpm",
+    "bun",
     [
-      "--filter",
-      "@savia/api",
-      "exec",
-      "wrangler",
+      "run", "--cwd", "apps/api", "wrangler",
       "d1",
       "export",
       dbName,
@@ -219,12 +216,9 @@ export function buildR2ObjectGetCommand({ bucket, key, destFile }) {
   if (!bucket || !destFile) throw new Error("bucket and destFile required");
   assertSafeR2Key(key);
   return [
-    "pnpm",
+    "bun",
     [
-      "--filter",
-      "@savia/api",
-      "exec",
-      "wrangler",
+      "run", "--cwd", "apps/api", "wrangler",
       "r2",
       "object",
       "get",
@@ -285,10 +279,7 @@ export function buildR2ObjectPutCommand({
     return ["aws", args];
   }
   const args = [
-    "--filter",
-    "@savia/api",
-    "exec",
-    "wrangler",
+    "run", "--cwd", "apps/api", "wrangler",
     "r2",
     "object",
     "put",
@@ -299,7 +290,7 @@ export function buildR2ObjectPutCommand({
   ];
   appendWranglerHttpMetadata(args, normalizedHttpMetadata);
   if (storageClass) args.push("--storage-class", storageClass);
-  return ["pnpm", args];
+  return ["bun", args];
 }
 
 function appendS3HttpMetadata(args, metadata) {

@@ -1,14 +1,10 @@
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform } from "./platform";
 import { readdirSync, readFileSync } from "node:fs";
 import { migrationStatements } from "./migration-statements";
 import { createStudioApp } from "../src/index";
 import type { PluginStoreOptions } from "../src/plugin-store";
 export async function developmentFixture() {
-  const platform = await getPlatformProxy<{
-    DB: D1Database;
-    POC_LOCAL: string;
-    FILES: R2Bucket;
-  }>({ configPath: "wrangler.jsonc", persist: false });
+  const platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((f) => f.endsWith(".sql"))
     .sort())

@@ -41,15 +41,15 @@ of the browser and check the wider table. For the behavior of installed versions
 From the repository root:
 
 ```sh
-pnpm plugin:create tasks
-pnpm install
-pnpm dev
+bun run plugin:create tasks
+bun install
+bun run dev
 ```
 
 In another terminal:
 
 ```sh
-pnpm plugin:dev packages/plugin-tasks --tenant 0
+bun run plugin:dev packages/plugin-tasks --tenant 0
 ```
 
 Open the URL printed by the command and sign in to the local application. Tenant
@@ -206,10 +206,10 @@ persistent browser cache.
 ## Verification and release
 
 ```sh
-pnpm --filter @savia/plugin-tasks test
-pnpm --filter @savia/plugin-tasks typecheck
-pnpm plugin:dev packages/plugin-tasks --tenant 0 --once
-pnpm store:pack packages/plugin-tasks
+bun run --filter @savia/plugin-tasks test
+bun run --filter @savia/plugin-tasks typecheck
+bun run plugin:dev packages/plugin-tasks --tenant 0 --once
+bun store:pack packages/plugin-tasks
 ```
 
 Test collection success, denied access, disconnected requests, version conflicts,
@@ -230,8 +230,8 @@ exported from Studio's project options. Paths can be absolute or relative
 to the repository root.
 
 ```sh
-pnpm plugin:diff --demo
-pnpm plugin:diff /path/base.json /path/edited.json
+bun run plugin:diff --demo
+bun run plugin:diff /path/base.json /path/edited.json
 ```
 
 Open the printed `preview.html` link in a current browser. Select **Antes**,
@@ -245,7 +245,7 @@ Pass a base and one or more patches in order to test a later revision.
 Include `--export` to also write an importable `restored.json`.
 
 ```sh
-pnpm plugin:diff /path/base.json /path/a-to-b.json /path/b-to-c.json --export
+bun run plugin:diff /path/base.json /path/a-to-b.json /path/b-to-c.json --export
 ```
 
 The command checks each base and target digest before previewing. For a
@@ -259,7 +259,7 @@ not read server history or contact a Runner.
 
 ## Local development endpoint
 
-`pnpm dev` generates a private local Worker entry and an independent random
+`bun run dev` generates a private local Worker entry and an independent random
 `plugin-development-key` under `apps/api/.wrangler/local-runtime/` (ignored by Git,
 file mode 0600). The CLI reads this key directly from disk. The local entry only
 accepts loopback requests with that credential and rejects browser Origin headers.
@@ -361,7 +361,7 @@ attributes stay in the inspection frame.
 
 #### Try a private Tasks example
 
-Run `pnpm plugin:diff --demo` locally. Choose **Import private copy** and
+Run `bun run plugin:diff --demo` locally. Choose **Import private copy** and
 open the printed `tasks-starter.json`. This local copy uses the example's
 retained source, four fictional records and stable test IDs in its private
 Workbench. Select the table and ask Runner to add an **Urgent** filter with
@@ -443,13 +443,13 @@ Loading or restoring a version requires testing its exact files again.
 Mock data cannot verify installed permissions or external integrations.
 
 To exercise the editor locally, install Chromium once with
-`pnpm --filter @savia/admin exec playwright install chromium`, then run
-`pnpm plugin:check` from the repository root. This covers preview isolation,
+`bun run --cwd apps/admin playwright install chromium`, then run
+`bun run plugin:check` from the repository root. This covers preview isolation,
 visual selection, Runner requests with synthetic completions, failing tests,
 diff download, recovery, application and restoration using disposable D1.
 To repeat the same checks with WebKit, install it with
-`pnpm --filter @savia/admin exec playwright install webkit` and run
-`SAVIA_STUDIO_BROWSER=webkit pnpm plugin:check`.
+`bun run --cwd apps/admin playwright install webkit` and run
+`SAVIA_STUDIO_BROWSER=webkit bun run plugin:check`.
 
 ### Compare and restore drafts
 
@@ -473,7 +473,7 @@ leaves the draft, proposal and test results untouched.
 When versions differ, **Export comparison** offers the selected version as
 a base project and a cumulative diff from that base to the current draft.
 The diff excludes pending proposals. Use the two JSON files together with
-`pnpm plugin:diff base.json changes.json`. Downloading them leaves project
+`bun run plugin:diff base.json changes.json`. Downloading them leaves project
 history and the catalog unchanged.
 
 **Restore version** asks for confirmation. Studio saves pending manual edits

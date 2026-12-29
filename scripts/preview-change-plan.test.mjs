@@ -261,7 +261,7 @@ test("unknown namespaces, shared dependencies, and root dependency changes are c
     "packages/plugin-example/savia-extension.json",
     JSON.stringify(manifest("1.0.1")),
   );
-  f.put("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+  f.put("bun.lock", "lockfileVersion: '9.0'\n");
   const head = f.commit("root dependency change");
   const dependencyPlan = classifyChanges({ base, head, repo: f.repo });
   assert.equal(dependencyPlan.kind, "platform");
@@ -389,7 +389,7 @@ test("CI classification isolates only infrastructure and documentation changes",
       "frontend",
     ],
     ["package.json", "{}\n", "full"],
-    ["pnpm-lock.yaml", "lockfileVersion: '9.0'\n", "full"],
+    ["bun.lock", "lockfileVersion: '9.0'\n", "full"],
     ["packages/shared/src/index.ts", "export {};\n", "full"],
     ["unknown/file.txt", "unknown\n", "full"],
     [".github/workflows/ci.yml", "name: changed\n", "ci-config"],
@@ -513,7 +513,7 @@ test("CI selects ci-config only for the explicit orchestration path allowlist", 
     "scripts/preview-change-plan.mjs",
     "scripts/other-ci-helper.mjs",
     "package.json",
-    "pnpm-lock.yaml",
+    "bun.lock",
     "apps/admin/src/example.tsx",
     "apps/admin/vite.config.ts",
     "apps/api/src/index.ts",
@@ -804,7 +804,7 @@ test("CI isolates the Auth deployment PR paths with docs and keeps mixed paths f
   let scenarioBase = head;
   for (const path of [
     "packages/shared/src/index.ts",
-    "pnpm-lock.yaml",
+    "bun.lock",
     ".github/workflows/other.yml",
     "unknown/new-file.txt",
   ]) {
@@ -1003,7 +1003,7 @@ test("admin config, arbitrary TypeScript, and mixed frontend scopes retain full 
     "apps/admin/src/i18n/helpers.ts",
     "apps/admin/vite.config.ts",
     "apps/admin/package.json",
-    "pnpm-lock.yaml",
+    "bun.lock",
     "apps/api/src/index.ts",
   ]) {
     f.put(path, "// changed\n");
@@ -1133,7 +1133,7 @@ test("combined frontend-assistant-api rejects unrelated, infrastructure, and dep
     "apps/api/src/routes/unrelated.ts",
     "apps/admin/package.json",
     "infra/pulumi/project.ts",
-    "pnpm-lock.yaml",
+    "bun.lock",
   ]) {
     f.put("apps/admin/src/views/assistant.tsx", `// UI ${path}\n`);
     f.put("apps/api/src/assistant/service.ts", `// API ${path}\n`);
@@ -1166,7 +1166,7 @@ test("CI routes infrastructure contracts through the required suite and gate", (
   assert.match(workflow, /node "\$trusted_script" --ci --base/);
   assert.match(workflow, /echo 'ci_kind=full'/);
   assert.match(contractSuite, /needs: changes/);
-  assert.match(contractSuite, /run: pnpm run test:contracts/);
+  assert.match(contractSuite, /run: bun run test:contracts/);
   assert.match(
     contractSuite,
     /Run offline Flows recovery contracts for infrastructure changes/,
@@ -1185,17 +1185,17 @@ test("CI routes infrastructure contracts through the required suite and gate", (
     /ci_kind=\(infrastructure\|plugin\|none\|auth\|api\|backup-gate\|assistant-api\|ci-config\|frontend\|frontend-assistant-api\|self-hosted\)/,
   );
   assert.match(workflow, /^  runtime-profile:/m);
-  assert.match(workflow, /pnpm --filter @savia\/connector-gateway typecheck/);
+  assert.match(workflow, /bun run --cwd apps\/connector-gateway typecheck/);
   assert.match(
     workflow,
     /\["auth","api","backup-gate","assistant-api","frontend","frontend-assistant-api","self-hosted"\]/,
   );
-  assert.match(workflow, /pnpm --filter @savia\/mcp test/);
-  assert.match(workflow, /pnpm --filter @savia\/mcp exec tsc --noEmit/);
-  assert.match(workflow, /pnpm --filter @savia\/release-catalog typecheck/);
+  assert.match(workflow, /bun run --cwd apps\/mcp test/);
+  assert.match(workflow, /bun run --cwd apps\/mcp tsc --noEmit/);
+  assert.match(workflow, /bun run --cwd packages\/release-catalog typecheck/);
   assert.match(
     workflow,
-    /pnpm --filter @savia\/admin exec vitest run src\/features\/assistant\/assistant-api\.test\.ts/,
+    /bun run --cwd apps\/admin test \.\/src\/features\/assistant\/assistant-api\.test\.ts/,
   );
   assert.match(assistantMcp, /needs: changes/);
   assert.match(
@@ -1210,11 +1210,11 @@ test("CI routes infrastructure contracts through the required suite and gate", (
   );
   assert.match(
     workflow,
-    /node --test scripts\/auth-deployment\/worker\.test\.mjs scripts\/initialize-auth-deployment\.test\.mjs scripts\/check-auth-bridge\.test\.mjs/,
+    /bun test --isolate --timeout=90000 scripts\/auth-deployment\/worker\.test\.mjs scripts\/initialize-auth-deployment\.test\.mjs scripts\/check-auth-bridge\.test\.mjs/,
   );
   assert.doesNotMatch(
     workflow,
-    /runs: pnpm run test:unit:workspace|typecheck:plugins && pnpm run typecheck:companion/,
+    /runs: bun run test:unit:workspace|typecheck:plugins && bun run typecheck:companion/,
   );
 });
 

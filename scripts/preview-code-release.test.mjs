@@ -321,7 +321,7 @@ test("the assistant API and audited shared client select MCP before API", () => 
 });
 test("unknown, configuration, schema and entrypoint changes require full publication", () => {
   for (const path of [
-    "pnpm-lock.yaml",
+    "bun.lock",
     "infra/pulumi/index.ts",
     "apps/auth/src/index.ts",
     "apps/api/src/env.ts",

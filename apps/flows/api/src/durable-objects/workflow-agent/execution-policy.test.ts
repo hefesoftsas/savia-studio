@@ -1,28 +1,16 @@
-import { runInDurableObject } from "cloudflare:test";
+import { flowPolicyRequest } from "../../../../../../scripts/bun-tests/workers/flow-storage-test";
 import type { RuntimeParams } from "@savia/flows-runtime";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import type { Bindings } from "../../context";
-import { createExecutionPolicy } from "../../services/execution-policy";
 import { getAgentByName } from "../agent-utils";
 import { applyMigrations, testEnv } from "./test-helpers";
-import type { WorkflowAgent } from "./workflow-agent";
 
 const NAMESPACE = testEnv.WORKFLOW_AGENT;
 
 beforeAll(async () => {
   await applyMigrations();
 });
-
-function configureAgent(instance: WorkflowAgent, values: Partial<Bindings>) {
-  const agent = instance as unknown as {
-    env: Bindings;
-    runWorkflow: (...args: unknown[]) => Promise<string>;
-    terminateWorkflow: (...args: unknown[]) => Promise<void>;
-  };
-  Object.assign(agent.env, values);
-  return agent;
-}
 
 function params(nodeCount = 1) {
   return {
@@ -48,6 +36,11 @@ const quotaConfig = {
   SAVIA_FLOWS_MAX_STEPS_PER_RUN: "10",
 };
 
+function flowPolicy(stub: DurableObjectStub, input: object) {
+  // The control runs the real agent with test-specific workflow dependencies.
+  return flowPolicyRequest(stub, input);
+}
+
 describe("WorkflowAgent execution policy boundary", () => {
   it("blocks paused and over-node-limit runs before creating a workflow instance", async () => {
     for (const [suffix, values, input] of [
@@ -60,110 +53,37 @@ describe("WorkflowAgent execution policy boundary", () => {
     ] as const) {
       const id = `quota-boundary-${suffix}-${crypto.randomUUID()}`;
       const stub = await getAgentByName(NAMESPACE, id);
-      let creates = 0;
-      await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-        const agent = configureAgent(instance, values);
-        agent.runWorkflow = async () => {
-          creates++;
-          return id;
-        };
-        await expect(instance.executeWorkflow(input, id)).rejects.toThrow(
-          suffix === "paused" ? /paused/i : /node limit/i,
-        );
-      });
-      expect(creates).toBe(0);
+      const result = await flowPolicy(stub, { scenario: "execute", id, config: values, params: input });
+      expect(result.error).toMatch(suffix === "paused" ? /paused/i : /node limit/i);
+      expect(result.creates).toBe(0);
     }
   });
 
   it("releases an admitted reservation after workflow cancellation succeeds", async () => {
     const id = `quota-cancel-${crypto.randomUUID()}`;
     const stub = await getAgentByName(NAMESPACE, id);
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      const agent = configureAgent(instance, quotaConfig);
-      await createExecutionPolicy(agent.env).admit({
-        executionId: id,
-        organizationId: "quota-test-org",
-        workflowId: "quota-test-workflow",
-        nodeCount: 1,
-      });
-      agent.terminateWorkflow = async () => {};
-
-      await instance.cancelWorkflow(id);
-
-      const row = await agent.env.DB.prepare(
-        "SELECT state, active FROM savia_flows_execution_policy WHERE id = ?",
-      )
-        .bind(id)
-        .first<{ state: string; active: number }>();
-      expect(row).toEqual({ state: "completed", active: 0 });
-    });
+    const result = await flowPolicy(stub, { scenario: "cancel", id, config: quotaConfig });
+    expect(result.row).toEqual({ state: "completed", active: 0 });
   });
 
   it("does not create another instance for an active reservation whose instance is pending", async () => {
     const id = `quota-pending-${crypto.randomUUID()}`;
     const stub = await getAgentByName(NAMESPACE, id);
-    await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-      const agent = configureAgent(instance, quotaConfig);
-      agent.env.EXECUTE = {
-        get: async () => {
-          throw new Error("instance not found");
-        },
-      } as unknown as Bindings["EXECUTE"];
-      await createExecutionPolicy(agent.env).admit({
-        executionId: id,
-        organizationId: "quota-test-org",
-        workflowId: "quota-test-workflow",
-        nodeCount: 1,
-      });
-      let creates = 0;
-      agent.runWorkflow = async () => {
-        creates++;
-        return id;
-      };
-
-      await expect(instance.executeWorkflow(params(), id)).rejects.toThrow(
-        /already being created/i,
-      );
-      expect(creates).toBe(0);
-    });
+    const result = await flowPolicy(stub, { scenario: "pending", id, config: quotaConfig, params: params() });
+    expect(result.error).toMatch(/already being created/i);
+    expect(result.creates).toBe(0);
   });
 
   it("acknowledges terminal redelivery only when the Cloudflare instance exists", async () => {
     for (const instanceExists of [true, false]) {
       const id = `quota-terminal-${instanceExists}-${crypto.randomUUID()}`;
       const stub = await getAgentByName(NAMESPACE, id);
-      await runInDurableObject(stub, async (instance: WorkflowAgent) => {
-        const agent = configureAgent(instance, quotaConfig);
-        await createExecutionPolicy(agent.env).admit({
-          executionId: id,
-          organizationId: "quota-test-org",
-          workflowId: "quota-test-workflow",
-          nodeCount: 1,
-        });
-        await createExecutionPolicy(agent.env).release(id, true);
-        agent.env.EXECUTE = {
-          get: async () => {
-            if (!instanceExists) throw new Error("instance not found");
-            return {};
-          },
-        } as unknown as Bindings["EXECUTE"];
-        let creates = 0;
-        agent.runWorkflow = async () => {
-          creates++;
-          return id;
-        };
-
-        if (instanceExists) {
-          await expect(instance.executeWorkflow(params(), id)).resolves.toBe(
-            id,
-          );
-        } else {
-          await expect(instance.executeWorkflow(params(), id)).rejects.toThrow(
-            /already finished/i,
-          );
-        }
-        expect(creates).toBe(0);
+      const result = await flowPolicy(stub, {
+        scenario: "terminal", id, config: quotaConfig, params: params(), instanceExists,
       });
+      if (instanceExists) expect(result.result).toBe(id);
+      else expect(result.error).toMatch(/already finished/i);
+      expect(result.creates).toBe(0);
     }
   });
 });

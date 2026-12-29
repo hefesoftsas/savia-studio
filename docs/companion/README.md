@@ -199,7 +199,7 @@ fetches the owner's authorized audio and removes the transfer copy after
 processing. Session jobs keep both
 provider choices while running. Retries can change the provider for remaining
 work, and existing transcripts can be summarized independently.
-In local development, `pnpm dev` runs the session queue when
+In local development, `bun run dev` runs the session queue when
 `COMPANION_ENABLED=true`. Keep Companion running while it processes Runner jobs.
 The saved recording and session question APIs also accept
 `provider: "companion-runner"` for transcript-based answers.
@@ -289,8 +289,8 @@ from the backlog. Never commit meeting audio, credentials or confidential transc
 
 ## Foundation verification
 
-On 2026-10-01, `pnpm install --lockfile-only --ignore-scripts` passed and
-registered the dependency-free workspace. `pnpm --filter @savia/companion test`
+On 2026-10-01, `bun install --lockfile-only --ignore-scripts` passed and
+registered the dependency-free workspace. `bun run --cwd apps/companion test`
 passed five synthetic WAV tests, and `audio:inspect --help` passed. Targeted
 formatting and local documentation links were checked during integration. These
 checks validate this scaffold only. That foundation check preceded desktop implementation; current build/test results

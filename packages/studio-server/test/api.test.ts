@@ -1,20 +1,12 @@
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import app, { createStudioApp } from "../src/index";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { exampleOpenApi } from "@savia/studio-shared/seed";
 import { OFFICE_FORMATS } from "@savia/studio-shared/office";
-let platform: Awaited<
-  ReturnType<
-    typeof getPlatformProxy<{
-      DB: D1Database;
-      FILES: R2Bucket;
-      POC_LOCAL: string;
-    }>
-  >
->;
+let platform: StudioTestPlatform;
 const request = (
   path: string,
   method = "GET",
@@ -38,10 +30,7 @@ async function json(path: string, method = "GET", data?: unknown) {
   return body;
 }
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const migration of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort())

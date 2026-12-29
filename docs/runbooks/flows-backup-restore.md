@@ -28,7 +28,7 @@ the server echoes it. Pass an explicit UUID when the operation must use a known
 identifier.
 
 ```sh
-npm ci --prefix infra/pulumi --ignore-scripts
+bun install --cwd infra/pulumi --frozen-lockfile --ignore-scripts
 
 node scripts/flows-maintenance.mjs \
   --action backup \

@@ -125,7 +125,7 @@ their scripts and serialized inputs share the 256 KiB source limit.
 
 ## Start and build
 
-Install the workspace dependencies, then run `pnpm dev` from the repository
+Install the workspace dependencies, then run `bun run dev` from the repository
 root. The local stack builds Flows, checks its migrations, starts it on port
 8796 and gives the core API a private service binding. Savia's sidebar opens
 `/savia-flows`; choose an authorized tenant there.
@@ -143,7 +143,7 @@ When starting the module separately, build it first. Start the core API with
 Flows process. `scripts/dev-api-runtime.mjs` reads the local bridge key and adds
 the service only to the generated local core configuration. Connector Workers
 do not receive that key. Set `SAVIA_FLOWS_PUBLIC_ORIGIN` to the loopback Admin
-origin if its port differs from 5173; `pnpm dev` supplies the selected port.
+origin if its port differs from 5173; `bun run dev` supplies the selected port.
 The runner rejects non-loopback public origins.
 The Admin development proxy preserves its public Host header. Socket ticket
 CSRF checks and returned WebSocket URLs therefore use the browser's origin,
@@ -289,6 +289,58 @@ finish. A terminal Worker execution is recovered without rerunning nodes.
 A crash during an unfinished Worker run can replay imported arbitrary side
 effects; native Savia writes retain their receipt protection. Durable executions
 reuse their existing workflow instance.
+
+### Collection delivery diagnostics
+
+Open **Event diagnostics** in Savia Flows for the selected workspace. The
+panel is available to workspace administrators and platform administrators.
+It shows pending and failed counts, the age of the oldest entries, and pages
+of failed event IDs, collections, attempts and classified causes. It never
+shows snapshots or stored error text. Refresh to see the current state.
+
+The diagnostic read never changes delivery state. A failed outbox entry may
+have reached Flows before its response was lost. Terminal admission receipts
+can expire after 90 days, and execution history can expire sooner. An
+unfinished Worker run may already have produced external effects.
+
+### Review one failed event
+
+1. Record the event ID and workspace. Check admissions and execution history,
+   reconcile any external effects with their owners and correct the original
+   delivery problem. When the evidence is ambiguous, stop and investigate.
+2. For an eligible event, choose **Review recovery**. Confirm the collection
+   and ID. Enter a single-line reason of 12 to 500 characters without secrets
+   or record contents. Acknowledge that this can execute workflows and
+   produce external effects, then choose **Recover event once**.
+3. Refresh the panel. A confirmed delivery means Flows handled the event.
+   An authorized subscription can still skip it, queue a batch or produce a
+   failed run. Check execution history for the outcome of the actual work.
+
+Core offers a review after 20 failed attempts and the final backoff. The
+event must be at most 24 hours old and have no active lease or previous
+review. An active administrator must act in the event's workspace with a
+configured Flows bridge. Impersonated sessions cannot initiate a review.
+
+Core rechecks the operator's membership while writing an audit row keyed by
+the original event ID. The row records the workspace, operator, reason, time
+and outcome. It survives ordinary cleanup of delivered events. The event
+stays outside automatic dispatch while Core sends a single signed wake-up
+to the dedicated recovery endpoint. The message omits snapshots and the
+operator's reason.
+
+Flows verifies the signature and age independently. Any previous admission
+blocks recovery, including a pending or interrupted one. Flows reserves the
+matching enabled subscriptions together and applies the same configuration
+cutoff, owner authorization, field filters, ancestry and batch capacity rules
+as normal delivery. An inactive subscription cannot be revived this way.
+
+A blocked, interrupted or unconfirmed review cannot start a second delivery.
+Preserve its audit entry and reconcile the external systems manually.
+Never reset a failed row or delete a receipt to force another attempt.
+
+Apply core migration `0141_savia_flows_recovery.sql` on D1 or PostgreSQL.
+Release Flows with the dedicated endpoint first, followed by the Core API
+and Admin. An older Flows service cannot confirm a reviewed delivery.
 
 ## Replacement for Studio workflows
 
@@ -537,15 +589,12 @@ database recovery, key-protected triggers and editor sockets. Imported suites
 check the broader runtime and editor behavior; provider suites use mocks and
 do not establish live provider compatibility.
 
-All Flows test suites run one worker at a time without file parallelism; the
-root command runs packages sequentially. The editor build limits parallel file
-operations to eight. This bounds local memory and descriptor pressure when other
-development tools share the machine.
-
-A tracked pnpm patch corrects URL-escaped workspace paths in
-`@cloudflare/vitest-pool-workers@0.19.1`. It is needed for the current directory
-name containing a space. Run tests through each package's local Vitest binary
-or the root Flows commands so Workers tests resolve their matching peer context.
+Run `bun run flows:test` for the full suite. The root command runs packages
+sequentially. The API harness builds the test Worker once per shard and runs
+isolated Bun processes against local workerd instances. Set
+`SAVIA_BUN_WORKERS_PARALLELISM=1` for a serial API run on a constrained host.
+The container helpers have their own Bun suite. The editor build limits
+parallel file operations to eight.
 
 No paid provider, cloud resource or container service was activated or tested.
 Native Chrome verification exercised workflow creation, save/reload, node

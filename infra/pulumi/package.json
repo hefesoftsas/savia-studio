@@ -12,7 +12,7 @@
     "restore": "node restore.mjs",
     "destroy": "node destroy.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p branch-preview && tsc --noEmit -p shared-registry && tsc --noEmit -p management",
-    "test": "node --test *.test.mjs"
+    "test": "bun test --no-env-file --no-install --isolate --timeout=90000 ./*.test.mjs"
   },
   "dependencies": {
     "@pulumi/cloudflare": "^6.21.0",
@@ -25,5 +25,6 @@
   },
   "engines": {
     "node": ">=22"
-  }
+  },
+  "packageManager": "bun@1.5.0"
 }

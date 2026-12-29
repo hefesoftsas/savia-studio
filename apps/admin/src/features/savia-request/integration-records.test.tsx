@@ -54,6 +54,17 @@ const collection = {
     },
   },
 };
+async function selectClaimsCollection(
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  // The select renders before the asynchronous collection list arrives.
+  const option = await screen.findByRole("option", { name: "Claims · claims" });
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Colección de Savia" }),
+    option,
+  );
+}
+
 function client() {
   return {
     get: vi.fn(async (path: string) =>
@@ -112,11 +123,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await screen.findByRole("option", { name: "Claims · claims" });
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.click(
       screen.getByRole("radio", { name: "Crear varios desde una lista" }),
     );
@@ -175,11 +182,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await screen.findByRole("option", { name: "Claims · claims" });
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.click(
       screen.getByRole("radio", { name: "Crear varios desde una lista" }),
     );
@@ -256,11 +259,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await screen.findByRole("option", { name: "Claims · claims" });
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.click(
       screen.getByRole("radio", { name: "Crear varios desde una lista" }),
     );
@@ -317,10 +316,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    const collectionSelect = await screen.findByRole("combobox", {
-      name: "Colección de Savia",
-    });
-    await user.selectOptions(collectionSelect, "claims");
+    await selectClaimsCollection(user);
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Valor para Customer name" }),
       "/customer/name",
@@ -388,10 +384,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await user.selectOptions(
-      await screen.findByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Valor para Amount" }),
       "/amount",
@@ -433,10 +426,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await user.selectOptions(
-      await screen.findByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.click(
       screen.getByRole("radio", { name: "Actualizar registro" }),
     );
@@ -485,10 +475,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await user.selectOptions(
-      await screen.findByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.click(
       screen.getByRole("radio", { name: "Actualizar registro" }),
     );
@@ -530,10 +517,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await user.selectOptions(
-      await screen.findByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.click(
       screen.getByRole("radio", { name: "Actualizar registro" }),
     );
@@ -572,11 +556,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await screen.findByRole("option", { name: "Claims · claims" });
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Valor para Customer name" }),
       "",
@@ -622,11 +602,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await screen.findByRole("option", { name: "Claims · claims" });
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.click(
       screen.getByRole("radio", { name: "Actualizar registro" }),
     );
@@ -689,11 +665,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await screen.findByRole("option", { name: "Claims · claims" });
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     const confirm = screen.getByRole("button", {
       name: "Confirmar y crear registro",
     });
@@ -714,10 +686,7 @@ describe("IntegrationRecords", () => {
         apiClient={apiClient}
       />,
     );
-    await user.selectOptions(
-      await screen.findByRole("combobox", { name: "Colección de Savia" }),
-      "claims",
-    );
+    await selectClaimsCollection(user);
     await user.click(screen.getByRole("button", { name: "Recuperar mapeo" }));
     expect(await screen.findByText(/Mapeo recuperado/)).toBeVisible();
     expect(screen.getByText(/"customer_name": "Ada"/)).toBeVisible();
@@ -757,10 +726,7 @@ it("transforms dropped lists and persists only the mapping recipe", async () => 
       }}
     />,
   );
-  await user.selectOptions(
-    await screen.findByLabelText("Colección de Savia"),
-    "claims",
-  );
+  await selectClaimsCollection(user);
   const target = screen.getByLabelText("Valor para Amount");
   const { fireEvent } = await import("@testing-library/react");
   fireEvent.drop(target, {

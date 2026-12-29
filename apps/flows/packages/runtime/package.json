@@ -14,8 +14,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check",
     "check": "biome check --write",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage.enabled --coverage.provider=v8 --coverage.include='src/*.ts' --coverage.exclude='src/index.ts'"
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 --preload ../../../../scripts/bun-tests/flows-runtime.ts ./src/",
+    "test:coverage": "bun run test --coverage"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.71.2",
@@ -47,9 +47,7 @@
     "@cloudflare/workers-types": "5.20260901.1",
     "@types/three": "0.181.0",
     "@types/wellknown": "0.5.8",
-    "@vitest/coverage-v8": "4.1.11",
-    "typescript": "5.9.3",
-    "vitest": "4.1.11"
+    "typescript": "5.9.3"
   },
   "type": "module"
 }

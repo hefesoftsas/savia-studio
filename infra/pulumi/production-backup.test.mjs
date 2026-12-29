@@ -52,7 +52,7 @@ async function fixture(databaseNames = {}, domainDatabase = null) {
     run: async (command, args) => {
       state.calls.push([command, args]);
       if (command === "pulumi") return { stdout: JSON.stringify(outputs) };
-      assert.equal(command, "pnpm");
+      assert.equal(command, "bun");
       assert.ok(args.includes("export"));
       if (state.fts && args.includes(outputs.databaseNames.domain))
         throw new Error("cannot export virtual tables like FTS5");

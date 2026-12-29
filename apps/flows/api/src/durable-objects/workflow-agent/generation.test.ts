@@ -1,3 +1,5 @@
+import { waitForAgentClose } from "../../../../../../scripts/bun-tests/workers/flow-storage-test";
+import { testEnv } from "./test-helpers";
 import type { GeneratorServerMessage } from "@savia/flows-types";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -53,7 +55,8 @@ describe("the generation protocol on WorkflowAgent", () => {
       // no X-Organization-Id
     });
 
-    await expect(waitForClose(socket)).resolves.toBe(1008);
+    await expect(waitForAgentClose(testEnv.WORKFLOW_AGENT.get(testEnv.WORKFLOW_AGENT.idFromName("test-session-no-identity")))).resolves.toBe(1008);
+    socket.close();
   });
 
   it("rejects a malformed client message", async () => {

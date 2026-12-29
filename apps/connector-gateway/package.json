@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run test",
+    "test": "bun ../../scripts/bun-tests/workers/run.ts connector-gateway",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -13,10 +13,8 @@
     "hono": "^4.13.11"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.1.2",
     "miniflare": "5.20260828.0-alpha",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.0",
     "wrangler": "^4.127.1"
   }
 }

@@ -1,13 +1,13 @@
 import { migrationStatements } from "./migration-statements";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import {
   ExtensionConnectionRepository,
   type ExtensionConnectionKey,
 } from "../src/extension-connections";
 
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 
 const connection: ExtensionConnectionKey = {
   tenantId: "tenant-a",
@@ -41,10 +41,7 @@ function repository(extensionActive = true) {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   await applyMigrations();
 });
 

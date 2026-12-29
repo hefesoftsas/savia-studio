@@ -123,6 +123,11 @@ export async function ensureLegacyAccountIssuerOptional(
     indexes.push(object);
   }
 
+  // Another isolate can finish the rebuild between index_list and index_info.
+  // In that case the vanished index has no columns and our saved SQL would
+  // recreate it. Discard the stale metadata before starting another batch.
+  if (await isNullable(database)) return;
+
   const columnNames = columns.results.map((column) => column.name);
   const copyColumns = columnNames.map(quoteIdentifier).join(", ");
   const savedObjects = indexes.map((object) => object.sql!);

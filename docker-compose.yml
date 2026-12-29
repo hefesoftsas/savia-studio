@@ -32,7 +32,7 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - .:/workspace
-      - pnpm_store:/home/node/.local/share/pnpm/store
+      - bun_cache:/home/node/.bun/install/cache
       - dev_modules:/workspace/node_modules
       - apps_admin_modules:/workspace/apps/admin/node_modules
       - apps_amplify_modules:/workspace/apps/amplify/node_modules
@@ -116,7 +116,7 @@ services:
 
 volumes:
   postgres_data:
-  pnpm_store:
+  bun_cache:
   dev_modules:
   apps_admin_modules:
   apps_amplify_modules:

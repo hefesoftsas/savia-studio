@@ -8,7 +8,7 @@ if (
   !/^savia-mcp-e2e-[a-z0-9]+$/.test(process.env.SAVIA_E2E_PROJECT ?? "")
 )
   throw new Error(
-    "Run through pnpm test:e2e:mcp; only disposable loopback fixtures are allowed.",
+    "Run through bun run test:e2e:mcp; only disposable loopback fixtures are allowed.",
   );
 
 export default defineConfig({

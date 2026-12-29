@@ -9,7 +9,7 @@ Infrastructure declarations live in `infra/pulumi/branch-preview/` and
 `branch-<slug>` Pulumi stack in the configured remote R2 backend. Existing exact
 branch D1/R2 resources are adopted before applying; deployments never silently
 replace them with a fresh state. Install the pinned Pulumi CLI and run
-`npm ci --prefix infra/pulumi --ignore-scripts` locally. Set `PULUMI_BACKEND_URL`,
+`bun install --cwd infra/pulumi --frozen-lockfile --ignore-scripts` locally. Set `PULUMI_BACKEND_URL`,
 `PULUMI_CONFIG_PASSPHRASE`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` in
 addition to Cloudflare credentials. GitHub uses the preview environment secrets
 described in [the infrastructure runbook](pulumi-infrastructure.md). Dry runs
@@ -50,7 +50,7 @@ With dependencies installed, set `PREVIEW_GATEWAY_URL` to the HTTPS gateway URL
 printed by the branch deployment and run from the repository root.
 
 ```sh
-pnpm dev:preview --url "$PREVIEW_GATEWAY_URL"
+bun run dev:preview --url "$PREVIEW_GATEWAY_URL"
 ```
 
 The command also
@@ -85,11 +85,11 @@ Once the required resources for an isolated branch Preview exist, reuse them for
 development updates. Run from the checkout containing the changes to test:
 
 ```sh
-pnpm deploy:preview --branch dev-my-feature web
-pnpm deploy:preview --branch dev-my-feature api --apply
-pnpm deploy:preview --branch dev-my-feature auth --apply
-pnpm deploy:preview --branch dev-my-feature request --apply
-pnpm deploy:preview --branch dev-my-feature db auth request api web --apply
+bun run deploy:preview --branch dev-my-feature web
+bun run deploy:preview --branch dev-my-feature api --apply
+bun run deploy:preview --branch dev-my-feature auth --apply
+bun run deploy:preview --branch dev-my-feature request --apply
+bun run deploy:preview --branch dev-my-feature db auth request api web --apply
 ```
 
 Omit `--apply` to print the exact targets without Cloudflare credentials.
@@ -109,7 +109,7 @@ A database-only update needs D1 access.
 
 To recover a branch published without its initial Auth password, supply
 `BETTER_AUTH_BOOTSTRAP_PASSWORD` in the local environment and run
-`pnpm deploy:preview --branch dev-my-feature auth --restore-auth-bootstrap --apply`.
+`bun run deploy:preview --branch dev-my-feature auth --restore-auth-bootstrap --apply`.
 The Auth deployment attaches the missing secret and uses the configured
 bootstrap email, or `savia.admin@example.test` if the email binding is absent.
 An existing password binding is preserved. Sign in after the update to let
@@ -133,7 +133,7 @@ migration missing from the checkout stops the update before any Worker builds.
 After Admin passes type checking, the selected Auth, Request, and API
 Workers prepare while the Admin assets build. The gateway waits for the
 assets. Concurrent builds check installed dependencies without repairing
-them. If the dependency check fails, run `pnpm install` and retry the update.
+them. If the dependency check fails, run `bun install` and retry the update.
 After the selected Workers compile and start locally, the command rechecks
 the history, applies pending migrations, and publishes Auth, Request, API and
 web in that order. Use compatible migrations so the existing API can continue

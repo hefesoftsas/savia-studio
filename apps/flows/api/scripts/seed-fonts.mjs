@@ -47,10 +47,7 @@ for (const file of files) {
   const key = `fonts/${relative(fontsDir, file)}`;
   process.stdout.write(`  ${key} ... `);
   execFileSync(
-    "pnpm",
-    [
-      "exec",
-      "wrangler",
+    "bun", ["run", "wrangler",
       "r2",
       "object",
       "put",

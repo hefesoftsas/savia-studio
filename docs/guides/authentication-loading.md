@@ -226,8 +226,19 @@ restores the sign-in controls along with the manual continuation link.
 The Admin OAuth bridge waits up to four seconds for the authentication client
 metadata and up to ten seconds for authorization, code exchange, or session
 renewal, including reading the provider response.
-It returns an uncached service-unavailable response when it cannot start
-authorization.
+A branch Preview allows eight seconds for the metadata lookup. The initial
+authorization GET can retry that lookup once after a transport failure or a
+502, 503 or 504 without a Retry-After header. The retry needs at least 250 ms
+left in the original deadline. Transaction creation, authorization redirects,
+code exchanges and token refreshes are never automatically repeated by this
+recovery path.
+
+If authorization cannot start, an HTML navigation receives an uncached 503
+page with a manual retry link to the same URL and destination. The first
+Accept-Language preference selects Spanish, English or Portuguese, with
+Spanish as the fallback. API clients receive the structured
+`AUTHENTICATION_UNAVAILABLE` response. Neither response exposes provider
+errors or request parameters.
 
 Clearing the browser session cancels pending OAuth token exchanges and renewals.
 Responses from those requests cannot restore the old session after sign-out.
@@ -283,11 +294,12 @@ durations in its `Server-Timing` response header. Compare those phases with the
 request's total time before attributing a delay to schema or bootstrap work; a
 slow response alone does not identify which phase is responsible.
 
-Successful API `GET /api/auth/admin/authorize` redirects report `oauth_client`
+API `GET /api/auth/admin/authorize` redirects and unavailable responses report
+completed phases in `Server-Timing`. These can include `oauth_client`
 (admin OAuth client metadata lookup), `oauth_transaction` (PKCE transaction
 creation and persistence), and `oauth_authorize` (the authorization redirect
-service call) in `Server-Timing`. These values are durations only; the header
-does not include request URLs, state, tokens, or cookies.
+service call). These values are durations only. The header omits request
+URLs, state, tokens and cookies.
 
 Protected API requests without an `Authorization` header or any `Cookie` are
 rejected before the API calls the internal session service. Requests with

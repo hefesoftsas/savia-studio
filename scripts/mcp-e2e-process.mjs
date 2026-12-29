@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
-// Each command owns a process group, including pnpm's browser descendants.
+// Each command owns a process group, including bun's browser descendants.
 export function startCommand(command, args, options = {}) {
   if (process.platform === "win32")
     throw new Error(

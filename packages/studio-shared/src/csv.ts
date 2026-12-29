@@ -41,9 +41,21 @@ export function parseCsv(
   text: string,
   maxRows = CSV_IMPORT_MAX_ROWS,
 ): { headers: string[]; rows: string[][] } {
+  const { headers, rows } = parseCsvWithSourceRows(text, maxRows);
+  return { headers, rows };
+}
+
+/** Keep the physical start line of each data row in the same pass as parsing. */
+export function parseCsvWithSourceRows(
+  text: string,
+  maxRows = CSV_IMPORT_MAX_ROWS,
+): { headers: string[]; rows: string[][]; sourceRows: number[] } {
   text = text.replace(/^\uFEFF/, "");
   const delimiter = detectCsvDelimiter(text);
   const rows: string[][] = [];
+  const sourceRows: number[] = [];
+  let line = 1;
+  let rowStart = 1;
   let row: string[] = [],
     cell = "",
     quoted = false,
@@ -55,7 +67,10 @@ export function parseCsv(
   };
   const finishRow = () => {
     finishCell();
-    if (row.some((v) => v !== "")) rows.push(row);
+    if (row.some((v) => v !== "")) {
+      if (rows.length) sourceRows.push(rowStart);
+      rows.push(row);
+    }
     row = [];
     if (rows.length > maxRows + 1)
       throw new Error(`Máximo ${maxRows} filas por importación.`);
@@ -71,7 +86,10 @@ export function parseCsv(
           quoted = false;
           endedQuote = true;
         }
-      } else cell += ch;
+      } else {
+        if (ch === "\r" || (ch === "\n" && text[i - 1] !== "\r")) line++;
+        cell += ch;
+      }
     } else if (ch === '"') {
       if (cell || endedQuote)
         throw new Error(
@@ -82,6 +100,7 @@ export function parseCsv(
     else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i++;
       finishRow();
+      rowStart = ++line;
     } else {
       if (endedQuote)
         throw new Error(
@@ -101,9 +120,9 @@ export function parseCsv(
   for (const [i, values] of rows.entries())
     if (values.length !== headers.length)
       throw new Error(
-        `Fila ${i + 2}: se esperaban ${headers.length} columnas y hay ${values.length}.`,
+        `Fila ${sourceRows[i]}: se esperaban ${headers.length} columnas y hay ${values.length}.`,
       );
-  return { headers, rows };
+  return { headers, rows, sourceRows };
 }
 
 export function mapCsvRow(

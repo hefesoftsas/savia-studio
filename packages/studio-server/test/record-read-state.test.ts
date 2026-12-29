@@ -1,17 +1,14 @@
 import { migrationStatements } from "./migration-statements";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync } from "node:fs";
 import { getRecordCounts, getRevisionedRead } from "../src/record-read-state";
 
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 let db: D1Database;
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   db = platform.env.DB;
   for (const baseline of ["0001_initial.sql", "0002_bootstrap.sql"]) {
     const source = readFileSync(`../db/migrations/${baseline}`, "utf8");

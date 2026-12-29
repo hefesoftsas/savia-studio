@@ -26,8 +26,8 @@ From a trusted operator machine with the configured backend and Cloudflare crede
 
 ```sh
 node infra/pulumi/shared-registry/render.mjs
-pnpm --filter @savia/plugin-registry exec wrangler deploy --config wrangler.production.jsonc
-pnpm --filter @savia/plugin-registry exec wrangler secret put REGISTRY_CREDENTIALS --config wrangler.production.jsonc
+bun run --cwd apps/plugin-registry wrangler deploy --config wrangler.production.jsonc
+bun run --cwd apps/plugin-registry wrangler secret put REGISTRY_CREDENTIALS --config wrangler.production.jsonc
 ```
 
 The last command reads the JSON secret interactively. Generate a separate random bearer token for each publisher/consumer and compute each token's lowercase SHA-256. Example secret structure (replace placeholders; the token itself is not the hash):
@@ -73,7 +73,7 @@ Set the API Worker secret `PLUGIN_REGISTRY_TENANTS` to a JSON object. Map the ex
 No wildcard or automatic inheritance exists. A tenant absent from this map has no shared catalog. Corresponding production/Docker tenants can point to the same namespace using different tokens. The server never sends those tokens to the browser. HTTPS is required, with HTTP allowed only for localhost/loopback development. Redirects are refused to prevent forwarding credentials.
 
 - **Workers:** `wrangler secret put PLUGIN_REGISTRY_TENANTS --config apps/api/wrangler.preview.jsonc` (use the production config for production). The existing secret upload helper also accepts this optional value.
-- **Local development:** add `PLUGIN_REGISTRY_TENANTS='{"tenant:42":{...}}'` to `infra/secrets/plugin-registry.dev.env`, then restart `pnpm dev`.
+- **Local development:** add `PLUGIN_REGISTRY_TENANTS='{"tenant:42":{...}}'` to `infra/secrets/plugin-registry.dev.env`, then restart `bun run dev`.
 - **Docker:** add the same environment variable to the file selected by `SAVIA_ENV_FILE`, then recreate the Savia service. Both SQLite and PostgreSQL use the same registry consumer. Tokens remain server-side.
 
 A tenant administrator opens **My plugins → Shared catalog**, selects a
@@ -115,9 +115,9 @@ reviews staged and locally edited copies of tracked files.
 Set `SAVIA_PLUGIN_REGISTRY_URL` and `SAVIA_PLUGIN_REGISTRY_TOKEN` in the publishing process environment. Use a publish-capable credential only in a trusted operator/CI job. Do not pass tokens on the command line.
 
 ```sh
-pnpm store:pack store-ports/http-echo --output /tmp/http-echo.zip
+bun store:pack store-ports/http-echo --output /tmp/http-echo.zip
 # Use the actual id/version from that port's savia-extension.json:
-pnpm registry publish custom.http-echo 1.0.0 /tmp/http-echo.zip plugins.lock.json
+bun run registry publish custom.http-echo 1.0.0 /tmp/http-echo.zip plugins.lock.json
 ```
 
 `publish` creates or updates a lockfile containing one release per plugin ID, its exact version, byte size and SHA-256. Commit the lockfile to the application release. A semantic retry uses the already-published ZIP and digest.
@@ -125,7 +125,7 @@ pnpm registry publish custom.http-echo 1.0.0 /tmp/http-echo.zip plugins.lock.jso
 Use a read-only credential to download the same releases into a fresh directory in every environment:
 
 ```sh
-pnpm registry pull plugins.lock.json /tmp/savia-release-plugins
+bun run registry pull plugins.lock.json /tmp/savia-release-plugins
 ```
 
 All downloads are verified before any final ZIP is written; existing files are not overwritten. The ZIPs can be uploaded through the tenant UI or used by the existing release deployment runner. Do not combine source regeneration with locked ZIPs for the same ID: regeneration is not artifact promotion. The hosted plugin repository keeps its source-based release policy in `deployment/plugins/sources.json`; adopting lockfile promotion is deliberate, not automatic.
@@ -143,11 +143,11 @@ To rotate, add the new credential hash to `REGISTRY_CREDENTIALS`, update consume
 ## Verification
 
 ```sh
-pnpm --filter @savia/plugin-registry test
-pnpm --filter @savia/studio-server test test/plugin-store.test.ts
-pnpm --filter @savia/api test test/plugin-registry-config.test.ts
-pnpm --filter @savia/admin test src/features/studio-engine/test/plugin-registry.test.tsx
-node --test scripts/plugin-registry.test.mjs scripts/dev-api-runtime.test.mjs
+bun run --cwd apps/plugin-registry test
+bun run --cwd packages/studio-server test test/plugin-store.test.ts
+bun run --cwd apps/api test test/plugin-registry-config.test.ts
+bun run --cwd apps/admin test src/features/studio-engine/test/plugin-registry.test.tsx
+bun test --isolate --timeout=90000 scripts/plugin-registry.test.mjs scripts/dev-api-runtime.test.mjs
 ```
 
 Registry tests exercise real emulated R2 through workerd. They do not assert that a remote bucket, retention policy, backup schedule, or deployment has been provisioned.

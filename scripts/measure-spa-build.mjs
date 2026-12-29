@@ -84,7 +84,8 @@ export async function measureSpaBuild(directory) {
   const root = resolve(directory);
   const files = new Map();
   async function walk(path) {
-    for (const entry of await readdir(path, { withFileTypes: true })) {
+    const entries = await readdir(path, { withFileTypes: true });
+    for (const entry of entries.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       const file = join(path, entry.name);
       if (entry.isDirectory()) await walk(file);
       else

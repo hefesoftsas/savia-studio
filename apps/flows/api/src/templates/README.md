@@ -48,48 +48,12 @@ export const workflowTemplates: WorkflowTemplate[] = [
 ];
 ```
 
-### 3. Add integration tests
+### 3. Test the template locally
 
-Create `{template-name}.integration.ts` to verify nodes execute correctly.
-
-## Running the integration tests
-
-```bash
-pnpm --filter '@savia/flows-api' test:integration
-```
-
-Two things to know before trusting a result:
-
-**They call Workers AI for real.** Workers AI has no local emulation, so it is
-bound with `remote: true`. The suite needs Cloudflare auth and bills your
-account for every model call. This is why CI runs `pnpm test` and not
-`test:integration`.
-
-That binding lives in `wrangler.integration.jsonc`, which exists only to keep it
-out of `wrangler.test.jsonc`. The two vitest configs would otherwise share one
-wrangler file, and a remote binding there makes the *unit* suite open a remote
-connection on every test file — which fails in CI with
-`Authentication error [code: 10000]`. Add remote bindings to the integration
-config only.
-
-**A failure is not always a defect.** The pool proxies remote bindings over a
-connection that drops when several test files call Workers AI at once, showing
-up as `Network connection lost.` on a different file each run — roughly two runs
-in three on a full suite. Re-run the single file before believing it:
-
-```bash
-pnpm --filter '@savia/flows-api' test:integration text-summarization
-```
-
-Retrying inside vitest does not help (the connection stays dead for that
-worker), and serializing with `fileParallelism: false` makes it worse.
-
-**Pin models that are still served.** Cloudflare retires Workers AI models on
-published dates, and a retired model fails at runtime with `5028: This model was
-deprecated`. `@cf/facebook/bart-large-cnn` and `@cf/unum/uform-gen2-qwen-500m`
-both went out on 2026-05-30 while still pinned in templates here. Assert the
-model your template pins, and have the test actually execute the node — a test
-that only checks wiring will not notice the model is gone.
+Add a `*.test.ts` fixture to check registration, graph wiring, expected inputs
+and output handling. Use the existing local runtime and provider fixtures.
+Run `bun run --cwd apps/flows/api test` from the repository root. CI exercises
+the local code paths without initiating provider requests or remote bindings.
 
 ## Naming Conventions
 

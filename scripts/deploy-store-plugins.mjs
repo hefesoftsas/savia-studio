@@ -389,12 +389,9 @@ export async function deployStorePlugins(env = process.env) {
   const port = 18877;
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(
-    "pnpm",
+    "bun",
     [
-      "--dir",
-      "apps/api",
-      "exec",
-      "wrangler",
+      "run", "--cwd", "apps/api", "wrangler",
       "dev",
       "--remote",
       "--config",

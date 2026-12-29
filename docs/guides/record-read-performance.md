@@ -72,7 +72,7 @@ Overlapping realtime hints refresh each matching query once per batch.
 From the repository root, run
 
 ```sh
-SAVIA_MEASURE_NAVIGATION=1 pnpm --filter @savia/admin exec vitest run src/features/studio-engine/test/record-navigation.test.tsx
+SAVIA_MEASURE_NAVIGATION=1 bun run --cwd apps/admin test src/features/studio-engine/test/record-navigation.test.tsx
 ```
 
 The test exercises Studio with a simulated transport and a deliberately held
@@ -108,7 +108,7 @@ module path, set `SAVIA_PLAYWRIGHT_PATH` to its package directory.
 
 ```sh
 fixture="$(mktemp -d)"
-SAVIA_ADMIN_IGNORE_ENV_FILES=true SAVIA_ADMIN_OUT_DIR="$fixture/dist" pnpm --filter @savia/admin exec vite build
+SAVIA_ADMIN_IGNORE_ENV_FILES=true SAVIA_ADMIN_OUT_DIR="$fixture/dist" bun run --cwd apps/admin vite build
 node scripts/check-spa-build.mjs "$fixture/dist"
 node scripts/navigation-perf/check-offline-filters.mjs "$fixture/dist"
 node scripts/navigation-perf/check-offline-records.mjs "$fixture/dist"

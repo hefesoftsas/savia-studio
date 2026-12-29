@@ -73,8 +73,8 @@ test("Companion uses ad hoc signing only when the Apple identity is missing", as
     "APPLE_PASSWORD",
     "APPLE_TEAM_ID",
   ];
-  const mock = `pnpm() {
-    [[ "$*" == "--filter @savia/companion exec tauri build --target aarch64-apple-darwin --bundles dmg -- --locked" ]] || return 1
+  const mock = `bun() {
+    [[ "$*" == "run --cwd apps/companion tauri build --target aarch64-apple-darwin --bundles dmg -- --locked" ]] || return 1
     [[ "$APPLE_SIGNING_IDENTITY" == "$EXPECTED_IDENTITY" ]] || return 2
     echo build
     for key in ${variables.join(" ")}; do
@@ -120,14 +120,14 @@ test("Pulumi helper tests install the API runtime dependencies from the frozen w
 
   assert.match(
     unit,
-    /uses: pnpm\/action-setup@v5\.0\.0\s+with:\s+version: 11\.24\.0/,
+    /uses: oven-sh\/setup-bun@[0-9a-f]{40} # v2\.2\.0\s+with:\s+bun-version: 1\.5\.0/,
   );
   assert.match(
     unit,
-    /pnpm install --frozen-lockfile --filter @savia\/api\.\.\./,
+    /bun install --frozen-lockfile --filter @savia\/api/,
   );
   assert.ok(
-    unit.indexOf("pnpm install --frozen-lockfile --filter @savia/api...") <
+    unit.indexOf("bun install --frozen-lockfile --filter @savia/api") <
       unit.indexOf("Run Pulumi helper tests"),
   );
   assert.match(pulumi, /^  runtime-compatibility:\n/m);
@@ -200,19 +200,19 @@ test("Preview frontend warmup runs from main without deployment credentials", as
   const planIndex = warmup.indexOf(
     "run: node scripts/warm-preview-frontend.mjs --plan",
   );
-  assert.ok(planIndex < warmup.indexOf("uses: pnpm/action-setup"));
-  assert.ok(planIndex < warmup.indexOf("cache: pnpm"));
+  assert.ok(planIndex < warmup.indexOf("uses: oven-sh/setup-bun"));
+  assert.ok(planIndex < warmup.indexOf("bun-version: 1.5.0"));
   assert.match(
     warmup,
-    /name: Set up pnpm\s+if: \$\{\{ steps\.plan\.outputs\.needed == 'true' \}\}\s+uses: pnpm\/action-setup/,
+    /name: Set up Bun\s+if: \$\{\{ steps\.plan\.outputs\.needed == 'true' \}\}\s+uses: oven-sh\/setup-bun/,
   );
   assert.match(
     warmup,
-    /name: Restore pnpm store\s+if: \$\{\{ steps\.plan\.outputs\.needed == 'true' \}\}/,
+    /name: Set up Node.js\s+if: \$\{\{ steps\.plan\.outputs\.needed == 'true' \}\}/,
   );
   assert.match(
     warmup,
-    /name: Install dependencies\s+if: \$\{\{ steps\.plan\.outputs\.needed == 'true' \}\}\s+run: pnpm install --frozen-lockfile/,
+    /name: Install dependencies\s+if: \$\{\{ steps\.plan\.outputs\.needed == 'true' \}\}\s+run: bun install --frozen-lockfile/,
   );
   assert.match(
     warmup,
@@ -340,11 +340,11 @@ test("hosted compatibility reports an incompatible patch without publishing its 
 
 test("hosted frontend equivalence detects dependency changes and new files", async (t) => {
   const { cwd, output, git, run } = await hostedActionStep(t, "frontend");
-  await writeFile(join(cwd, "pnpm-lock.yaml"), "original\n");
+  await writeFile(join(cwd, "bun.lock"), "original\n");
   await writeFile(join(cwd, ".git", "info", "exclude"), "/.hosted-plugins/\n");
   await mkdir(join(cwd, ".hosted-plugins"));
   await writeFile(join(cwd, ".hosted-plugins", "fixture.txt"), "private\n");
-  git("add", "pnpm-lock.yaml");
+  git("add", "bun.lock");
   git(
     "-c",
     "user.name=Release Test",
@@ -359,17 +359,17 @@ test("hosted frontend equivalence detects dependency changes and new files", asy
   assert.equal(run().status, 0);
   assert.equal(await readFile(output, "utf8"), "frontend_overlaid=false\n");
 
-  await writeFile(join(cwd, "pnpm-lock.yaml"), "assembled\n");
-  git("add", "pnpm-lock.yaml");
+  await writeFile(join(cwd, "bun.lock"), "assembled\n");
+  git("add", "bun.lock");
   const changed = run();
   assert.equal(changed.status, 0);
   assert.equal(
     await readFile(output, "utf8"),
     "frontend_overlaid=false\nfrontend_overlaid=true\n",
   );
-  assert.doesNotMatch(changed.stdout + changed.stderr, /pnpm-lock\.yaml/);
+  assert.doesNotMatch(changed.stdout + changed.stderr, /bun\.lock/);
 
-  git("restore", "--source=HEAD", "--staged", "--worktree", "pnpm-lock.yaml");
+  git("restore", "--source=HEAD", "--staged", "--worktree", "bun.lock");
   const catalog = join(cwd, "packages", "release-catalog", "src");
   await mkdir(catalog, { recursive: true });
   await writeFile(join(catalog, "fixture.ts"), "export {};\n");
@@ -388,7 +388,7 @@ test("frontend CI runs all Admin shards and typechecking before the required gat
     ci.indexOf("  runtime-profile:"),
     ci.indexOf("  workspace:"),
   );
-  assert.match(profile, /frontend\)\n\s+pnpm --filter @savia\/admin typecheck/);
+  assert.match(profile, /frontend\)\n\s+bun run --cwd apps\/admin typecheck/);
   const gate = ci.slice(ci.indexOf("  contracts:"), ci.indexOf("  typecheck:"));
   for (const name of [
     "admin",
@@ -412,7 +412,7 @@ test("CI validates main pushes and pull requests without deployment credentials"
   assert.match(ci, /contents: read/);
   assert.match(
     ci,
-    /runs-on: ubuntu-24\.04\n(?:\s+environment: production\n)?\s+env:\n\s+PNPM_CONFIG_STRICT_DEP_BUILDS: "false"\n\s+steps:/,
+    /runs-on: ubuntu-24\.04\n(?:\s+environment: production\n)?\s+steps:/,
   );
   assert.match(ci, /^  admin:/m);
   assert.match(ci, /^  api:/m);
@@ -424,11 +424,11 @@ test("CI validates main pushes and pull requests without deployment credentials"
     ci,
     /ci_kind=\(infrastructure\|plugin\|none\|auth\|api\|backup-gate\|assistant-api\|ci-config\|frontend\|frontend-assistant-api\|self-hosted\)/,
   );
-  assert.match(ci, /pnpm run test:unit:admin/);
-  assert.match(ci, /pnpm run test:unit:api/);
-  assert.match(ci, /pnpm run test:unit:workspace/);
-  assert.match(ci, /pnpm run test:contracts/);
-  assert.match(ci, /pnpm run typecheck/);
+  assert.match(ci, /bun run --cwd apps\/admin test --shard=/);
+  assert.match(ci, /bun run --cwd apps\/api test --shard=/);
+  assert.match(ci, /bun run test:unit:workspace/);
+  assert.match(ci, /bun run test:contracts/);
+  assert.match(ci, /bun run typecheck/);
   assert.doesNotMatch(ci, /CLOUDFLARE_API_TOKEN|secrets\./);
 });
 
@@ -446,8 +446,8 @@ test("focused self-hosted changes run package tests and type checks without heav
     .split("            self-hosted)")[1]
     ?.split(";;")[0];
   assert.ok(selfHosted, "runtime profile must have a self-hosted case");
-  assert.match(selfHosted, /pnpm --filter @savia\/self-hosted test/);
-  assert.match(selfHosted, /pnpm --filter @savia\/self-hosted typecheck/);
+  assert.match(selfHosted, /bun run --cwd apps\/self-hosted test/);
+  assert.match(selfHosted, /bun run --cwd apps\/self-hosted typecheck/);
 
   const admin = ci.slice(ci.indexOf("  admin:"), ci.indexOf("  api:"));
   const api = ci.slice(ci.indexOf("  api:"), ci.indexOf("  runtime-profile:"));
@@ -466,7 +466,7 @@ test("focused self-hosted changes run package tests and type checks without heav
     ci.indexOf("  contract-suite:"),
     ci.indexOf("  contracts:"),
   );
-  assert.match(contractSuite, /pnpm run test:contracts/);
+  assert.match(contractSuite, /bun run test:contracts/);
   const safety = ci.slice(ci.indexOf("  publication-safety:"));
   assert.match(safety, /name: Public source safety/);
   assert.doesNotMatch(safety, /^\s+if:/m);
@@ -484,7 +484,7 @@ test("contract suite runs independently and the required gate includes all requi
   );
 
   assert.match(contractSuite, /needs: changes/);
-  assert.match(contractSuite, /pnpm run test:contracts/);
+  assert.match(contractSuite, /bun run test:contracts/);
   assert.match(contractSuite, /name: Contract suite/);
   assert.match(contractSuite, /ci_kind == 'infrastructure'/);
   assert.match(contracts, /name: Contract tests/);
@@ -497,21 +497,139 @@ test("contract suite runs independently and the required gate includes all requi
   assert.match(contracts, /node scripts\/contract-check-gate\.mjs/);
 });
 
-test("Admin uses all six weighted shards and validates the distribution helper", async () => {
+const adminUnitJobs = [
+  "admin",
+  "admin-2",
+  "admin-3",
+  "admin-4",
+  "admin-5",
+  "admin-6",
+];
+const apiUnitJobs = ["api", "api-2", "api-3"];
+const studioUnitJobs = ["workspace-3", "workspace-4"];
+
+function unitJob(ci, id) {
+  const job = ci.split(`\n  ${id}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
+  assert.ok(job, id);
+  return job;
+}
+
+test("unit jobs select the right dependency graph and keep partial caches separate", async () => {
   const ci = await workflow("ci.yml");
-  const assignments = [
-    ...ci.matchAll(
-      /VITEST_SHARD_ARGS='--shard (\d)\/6 --config \.\.\/\.\.\/scripts\/admin-vitest\.config\.mts'/g,
-    ),
-  ];
-  assert.deepEqual(
-    assignments.map((match) => Number(match[1])).sort(),
-    [1, 2, 3, 4, 5, 6],
+  for (const [path, ids] of [
+    ["apps/admin", adminUnitJobs],
+    ["packages/studio-server", studioUnitJobs],
+    ["apps/api", [...apiUnitJobs, "api-extra-shards"]],
+  ]) {
+    for (const id of ids) {
+      const job = unitJob(ci, id);
+      const setup = job.indexOf("uses: ./.github/actions/setup-unit-tests");
+      const checkout = job.indexOf("uses: actions/checkout@");
+      assert.ok(checkout >= 0 && setup > checkout, id);
+      assert.ok(job.includes(`          project: ${path}\n`), id);
+      assert.ok(setup < job.indexOf(`bun run --cwd ${path} test --shard=`), id);
+      assert.doesNotMatch(job, /bun install/);
+    }
+  }
+  const core = unitJob(ci, "workspace");
+  assert.match(core, /run: bun install --frozen-lockfile\n/);
+  assert.match(
+    core,
+    /run: bun run test:unit:workspace:core/,
+  );
+  assert.doesNotMatch(ci, /SAVIA_CI_WORKSPACE_TESTS:|VITEST_SHARD_ARGS:/);
+  const action = await readFile(
+    new URL("../.github/actions/setup-unit-tests/action.yml", import.meta.url),
+    "utf8",
   );
   assert.match(
-    ci,
-    /node --test scripts\/admin-test-sequencer\.test\.mjs scripts\/contract-check-gate\.test\.mjs/,
+    action,
+    /oven-sh\/setup-bun@[0-9a-f]{40} # v2\.2\.0\s+with:\s+bun-version: 1\.5\.0/,
   );
+  assert.match(
+    action,
+    /actions\/setup-node@v6\.5\.0\s+with:\s+node-version: 22\s+package-manager-cache: false/,
+  );
+  assert.match(
+    action,
+    /bun install --frozen-lockfile "\$\{filters\[@\]\}"/,
+  );
+  const script = action.split("      run: |\n")[1];
+  assert.ok(script);
+  for (const [project, packages] of [
+    ["apps/admin", ["admin", "api"]],
+    ["apps/api", ["api", "auth", "request", "mcp", "flows-api"]],
+    ["packages/studio-server", ["studio-server", "request", "admin"]],
+    ["apps/unknown", null],
+  ]) {
+    const result = spawnSync(
+      "bash",
+      ["-c", 'bun() { printf "%s\\n" "$@"; }\n' + script],
+      {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, PROJECT: project },
+      },
+    );
+    if (!packages) {
+      assert.notEqual(result.status, 0);
+      assert.equal(result.stdout, "");
+      continue;
+    }
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split("\n"), [
+      "install",
+      "--frozen-lockfile",
+      "--filter",
+      "savia",
+      ...packages.flatMap((name) => ["--filter", `@savia/${name}`]),
+    ]);
+  }
+});
+
+test("all Admin and Studio Server shards use native Bun scheduling", async () => {
+  const ci = await workflow("ci.yml");
+  for (const [pkg, ids] of [
+    ["admin", adminUnitJobs],
+    ["studio-server", studioUnitJobs],
+  ]) {
+    for (const [index, id] of ids.entries()) {
+      const job = unitJob(ci, id);
+      const path = pkg === "admin" ? "apps/admin" : "packages/studio-server";
+      const command = `bun run --cwd ${path} test --shard=${index + 1}/${ids.length}`;
+      assert.deepEqual(job.match(/bun run .*test --shard=.*/g), [command], id);
+    }
+  }
+  assert.match(
+    ci,
+    /bun test --isolate --timeout=90000 scripts\/bun-tests\/shards\.test\.mjs scripts\/contract-check-gate\.test\.mjs/,
+  );
+});
+
+test("the mixed profile covers the assistant client in its complete Admin suite", async () => {
+  const ci = await workflow("ci.yml");
+  const profile = unitJob(ci, "runtime-profile")
+    .split("assistant-api|frontend-assistant-api)")[1]
+    .split(";;")[0];
+  for (const kind of ["assistant-api", "frontend-assistant-api"]) {
+    const result = spawnSync(
+      "bash",
+      ["-ec", 'bun() { echo "$*"; }\n' + profile],
+      {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, CI_KIND: kind },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split("\n"), [
+      "run --cwd apps/api tsc --noEmit",
+      "run --cwd apps/admin typecheck",
+      ...(kind === "assistant-api"
+        ? [
+            "run --cwd apps/admin test ./src/features/assistant/assistant-api.test.ts",
+          ]
+        : []),
+    ]);
+  }
 });
 
 test("focused runtime profile failures block the required Contract tests gate", async () => {
@@ -535,8 +653,43 @@ test("focused runtime profile failures block the required Contract tests gate", 
   assert.match(gate, /result !== "success"/);
 });
 
+const fullUnitJobs = [
+  ...adminUnitJobs,
+  ...apiUnitJobs,
+  "workspace",
+  ...studioUnitJobs,
+];
+const fullUnitResults = Object.fromEntries(
+  fullUnitJobs.map((job) => [job, { result: "success" }]),
+);
+
+test("full CI requires each unit job, including the one that runs the native backup gate", async () => {
+  const ci = await workflow("ci.yml");
+  const gate = ci.split("\n  contracts:\n")[1].split("\n  typecheck:\n")[0];
+  const complete = {
+    ...fullUnitResults,
+    changes: {
+      result: "success",
+      outputs: { kind: "platform", ci_kind: "full" },
+    },
+    "contract-suite": { result: "success" },
+    "api-extra-shards": { result: "skipped" },
+  };
+  assert.deepEqual(evaluateContractGate(complete), []);
+  for (const job of fullUnitJobs) {
+    assert.ok(gate.includes("      - " + job + "\n"), job);
+    for (const result of ["skipped", "cancelled", "failure", undefined]) {
+      const needs = { ...complete, [job]: result ? { result } : undefined };
+      assert.deepEqual(evaluateContractGate(needs), [
+        `${job} result was ${result ?? "missing"}`,
+      ]);
+    }
+  }
+});
+
 test("contract gate accepts successful mandatory and applicable lanes", () => {
   const baseline = {
+    ...fullUnitResults,
     changes: {
       result: "success",
       outputs: { kind: "platform", ci_kind: "full" },
@@ -562,6 +715,7 @@ test("contract gate accepts successful mandatory and applicable lanes", () => {
 
 test("contract gate requires classification and contract suite success", () => {
   const baseline = {
+    ...fullUnitResults,
     changes: {
       result: "success",
       outputs: { kind: "platform", ci_kind: "full" },
@@ -669,10 +823,10 @@ test("production deployment is limited to main and has ordered Worker stages", a
   assert.match(deploy, /ref: \$\{\{ github\.sha \}\}/);
   assert.match(deploy, /deploy:\n\s+needs: verify/);
   assert.match(deploy, /git ls-remote --exit-code origin refs\/heads\/main/);
-  assert.doesNotMatch(deploy, /pnpm test && pnpm run typecheck/);
+  assert.doesNotMatch(deploy, /bun test && bun run typecheck/);
   assert.match(
     deploy,
-    /runs-on: ubuntu-24\.04\n\s+environment: production-app\n\s+env:\n\s+PNPM_CONFIG_STRICT_DEP_BUILDS: "false"\n\s+SAVIA_BACKUP_ENVIRONMENT: production\n\s+steps:/,
+    /runs-on: ubuntu-24\.04\n\s+environment: production-app\n\s+env:\n\s+SAVIA_BACKUP_ENVIRONMENT: production\n\s+steps:/,
   );
   assert.match(deploy, /environment\.mjs apply --environment production/);
   assert.match(deploy, /prepare-release\.mjs --environment production/);
@@ -774,7 +928,7 @@ test("branch Preview frontend builds use isolated settings and respect the Flows
     const preview = await workflow(name);
     assert.match(
       preview,
-      /run: pnpm --filter @savia\/admin run build\s+env:\s+SAVIA_ADMIN_IGNORE_ENV_FILES: "true"\s+SAVIA_CI_FLOWS_ENABLED: \$\{\{ vars\.SAVIA_CI_FLOWS_ENABLED \}\}/,
+      /run: bun run --cwd apps\/admin build\s+env:\s+SAVIA_ADMIN_IGNORE_ENV_FILES: "true"\s+SAVIA_CI_FLOWS_ENABLED: \$\{\{ vars\.SAVIA_CI_FLOWS_ENABLED \}\}/,
       name,
     );
   }
@@ -964,7 +1118,7 @@ test("registry deployment accepts only the current main commit", async () => {
   const deployStart = registry.indexOf("name: Deploy registry");
   assert.ok(
     guardStart >
-      registry.indexOf("run: pnpm --filter @savia/plugin-registry typecheck"),
+      registry.indexOf("run: bun run --cwd apps/plugin-registry typecheck"),
   );
   assert.ok(deployStart > guardStart);
   const guard = registry.slice(guardStart, deployStart);
@@ -980,7 +1134,7 @@ test("coverage remains manually available without automatic repeated tests", asy
   assert.doesNotMatch(coverage, /^  (?:push|schedule|workflow_run):/m);
   assert.match(coverage, /workflow_dispatch:/);
   assert.doesNotMatch(coverage, /pull_request(?:_target)?:/);
-  assert.match(coverage, /pnpm test:coverage/);
+  assert.match(coverage, /bun run test:coverage/);
   assert.match(coverage, /needs: coverage/);
   const ci = await workflow("ci.yml");
   assert.match(ci, /pull_request:/);
@@ -991,10 +1145,10 @@ test("native VS Code validation uses current JavaScript actions and verifies the
   const source = await workflow("build-vscode-extension.yml");
   assert.doesNotMatch(
     source,
-    /uses: (?:actions\/(?:checkout|setup-node|upload-artifact)|pnpm\/action-setup)@v[1-4](?:[.\s]|$)/,
+    /uses: (?:actions\/(?:checkout|setup-node|upload-artifact)|oven-sh\/setup-bun)@v[1-4](?:[.\s]|$)/,
   );
   assert.match(source, /node-version: 22/);
-  assert.match(source, /xvfb-run -a pnpm --filter @savia\/vscode test:host/);
+  assert.match(source, /xvfb-run -a bun run --cwd apps\/vscode test:host/);
   assert.match(source, /if-no-files-found: error/);
 });
 
@@ -1056,7 +1210,7 @@ test("manual previews validate trusted source before executing repository code",
     /github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/,
   );
   const guard = preview.indexOf("name: Validate trusted preview source");
-  const setup = preview.indexOf("name: Set up pnpm");
+  const setup = preview.indexOf("name: Set up Bun");
   assert.ok(guard > 0 && setup > guard);
   const checkout = preview.slice(0, guard);
   assert.match(checkout, /ref: \$\{\{ github\.sha \}\}/);
@@ -1100,35 +1254,35 @@ test("Flows CI splits all seven package suites and keeps readiness fail-closed",
 
   assert.deepEqual(
     packageJson.scripts["flows:test:api"],
-    "pnpm --filter @savia/flows-api test",
+    "bun run --cwd apps/flows/api test",
   );
   assert.deepEqual(
     packageJson.scripts["flows:test:core"],
     [
-      "pnpm --filter @savia/flows test",
-      "pnpm --filter @savia/flows-native test",
-      "pnpm --filter @savia/flows-app test",
-      "pnpm --filter @savia/flows-runtime test",
-      "pnpm --filter @savia/flows-geo test",
-      "pnpm --filter @savia/flows-utils test",
+      "bun run --cwd apps/flows test",
+      "bun run --cwd apps/flows/packages/native test",
+      "bun run --cwd apps/flows/app test",
+      "bun run --cwd apps/flows/packages/runtime test",
+      "bun run --cwd apps/flows/packages/geo test",
+      "bun run --cwd apps/flows/packages/utils test",
     ].join(" && "),
   );
   assert.deepEqual(
     packageJson.scripts["flows:test"],
-    "pnpm run flows:test:core && pnpm run flows:test:api",
+    "bun run flows:test:core && bun run flows:test:api",
   );
-  assert.match(laneBlocks[0], /vitest run --shard 1\/2/);
+  assert.match(laneBlocks[0], /test:workers --shard=1\/2/);
   assert.match(
     laneBlocks[0],
-    /node --test 'containers\/ffmpeg\/\*\.test\.mjs'/,
+    /test:containers/,
   );
-  assert.match(laneBlocks[1], /vitest run --shard 2\/2/);
-  assert.doesNotMatch(laneBlocks[1], /containers\/ffmpeg/);
-  assert.match(laneBlocks[2], /pnpm --filter @savia\/flows test/);
-  assert.match(laneBlocks[2], /pnpm --filter @savia\/flows-native test/);
+  assert.match(laneBlocks[1], /test:workers --shard=2\/2/);
+  assert.doesNotMatch(laneBlocks[1], /test:containers/);
+  assert.match(laneBlocks[2], /bun run --cwd apps\/flows test/);
+  assert.match(laneBlocks[2], /bun run --cwd apps\/flows\/packages\/native test/);
   for (const name of ["app", "runtime", "geo", "utils"]) {
     assert.ok(
-      laneBlocks[3].includes(`pnpm --filter @savia/flows-${name} test`),
+      laneBlocks[3].includes(`bun run --cwd apps/flows/${name === "app" ? name : "packages/" + name} test`),
     );
   }
   assert.match(laneBlocks[2], /flows:verify/);
@@ -1138,7 +1292,7 @@ test("Flows CI splits all seven package suites and keeps readiness fail-closed",
   );
   assert.match(laneBlocks[4], /flows:typecheck/);
   assert.match(laneBlocks[4], /hook-executor typecheck/);
-  assert.match(laneBlocks[4], /npm ci --prefix infra\/pulumi --ignore-scripts/);
+  assert.match(laneBlocks[4], /bun install --cwd infra\/pulumi --frozen-lockfile --ignore-scripts/);
   assert.match(laneBlocks[4], /infra\/pulumi\/\*\.test\.mjs/);
 
   const gateStart = ci.indexOf("\n  flows:\n");
@@ -1215,7 +1369,7 @@ test("local unit validation honors the dedicated Flows test setting", async () =
   const manifest = JSON.parse(
     await readFile(new URL("../package.json", import.meta.url), "utf8"),
   );
-  const runner = `pnpm() {
+  const runner = `bun() {
     printf 'lane:%s\\n' "$2"
     if [ "$2" = "$SAVIA_TEST_FAIL_LANE" ]; then return 9; fi
   }
@@ -1243,10 +1397,10 @@ test("local unit validation honors the dedicated Flows test setting", async () =
 test("focused API validation regenerates and typechecks frontend consumers", async () => {
   const ci = await workflow("ci.yml");
   const profile = ci.split("            api)")[1].split(";;")[0];
-  assert.match(profile, /pnpm --filter @savia\/admin typecheck/);
+  assert.match(profile, /bun run --cwd apps\/admin typecheck/);
 });
 
-test("focused API changes retain all three parallel API test shards", async () => {
+test("full and focused profiles run every API shard and exactly one native backup gate", async () => {
   const ci = await workflow("ci.yml");
   const shards = ci.slice(
     ci.indexOf("  api:\n"),
@@ -1260,28 +1414,58 @@ test("focused API changes retain all three parallel API test shards", async () =
     ).length,
     3,
   );
-  assert.equal(
-    (shards.match(/VITEST_SHARD_ARGS='--shard \d\/3'/g) ?? []).length,
-    3,
+  const gate =
+    "bun run --cwd apps/api test:backup";
+  assert.equal(shards.split(gate).length - 1, 1);
+  assert.match(
+    shards,
+    /- name: Run native API backup gate\n\s+run: bun run --cwd apps\/api test:backup/,
   );
-  assert.equal((shards.match(/API_SHARD: "[1-3]"/g) ?? []).length, 3);
-  assert.equal(
-    (shards.match(/vitest run --shard "\$API_SHARD\/6"/g) ?? []).length,
-    3,
-  );
+  assert.ok(shards.indexOf(gate) < shards.indexOf("\n  api-2:"));
+  assert.doesNotMatch(shards, /bun run test:unit:api/);
+  for (const [index, id] of apiUnitJobs.entries()) {
+    const job = unitJob(ci, id);
+    const shard = job.match(/API_SHARD: "(\d+)"/)?.[1];
+    assert.equal(shard, String(index + 1));
+    const script = job
+      .split("- name: Run API unit tests\n        run: |\n")[1]
+      .split(/\n      - name:/)[0];
+    for (const kind of [
+      "full",
+      "api",
+      "assistant-api",
+      "frontend-assistant-api",
+      "",
+    ]) {
+      const result = spawnSync(
+        "bash",
+        ["-c", 'bun() { echo "$*"; }\n' + script],
+        {
+          encoding: "utf8",
+          env: { PATH: process.env.PATH, CI_KIND: kind, API_SHARD: shard },
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const count = !kind || kind === "full" ? 3 : 6;
+      assert.equal(
+        result.stdout.trim(),
+        "run --cwd apps/api test --shard=" + shard + "/" + count,
+      );
+    }
+  }
   const extras = ci.slice(
     ci.indexOf("  api-extra-shards:"),
     ci.indexOf("  assistant-mcp:"),
   );
   assert.match(extras, /fail-fast: false/);
   assert.match(extras, /shard: \["4\/6", "5\/6", "6\/6"\]/);
-  assert.match(extras, /vitest run --shard "\$API_SHARD"/);
+  assert.match(extras, /test --shard="\$API_SHARD"/);
   assert.match(
     ci.slice(ci.indexOf("  contracts:"), ci.indexOf("  typecheck:")),
     /- api-extra-shards/,
   );
   const profile = ci.split("            api)")[1].split(";;")[0];
-  assert.match(profile, /@savia\/api exec tsc --noEmit/);
+  assert.match(profile, /bun run --cwd apps\/api tsc --noEmit/);
 });
 
 test("Preview components can retry independently without repeating runtime publication", async () => {
@@ -1380,7 +1564,7 @@ test("Preview skips store publication only when the successful runtime verified 
   );
   assert.match(
     verifier,
-    /pnpm --filter @savia\/admin exec tsx \.\.\/\.\.\/scripts\/verify-preview-store\.mts/,
+    /bun run --cwd apps\/admin tsx \.\.\/\.\.\/scripts\/verify-preview-store\.mts/,
   );
   assert.doesNotMatch(job("plan"), /verify-preview-store|secrets\./);
 
@@ -1399,7 +1583,7 @@ test("Preview skips store publication only when the successful runtime verified 
         "bash",
         [
           "-c",
-          `timeout() { shift; "$@"; }\npnpm() { printf '%s\\n' "$FIXTURE_PROOF" > "$GITHUB_OUTPUT"; return "$FIXTURE_STATUS"; }\n${script}`,
+          `timeout() { shift; "$@"; }\nbun() { printf '%s\\n' "$FIXTURE_PROOF" > "$GITHUB_OUTPUT"; return "$FIXTURE_STATUS"; }\n${script}`,
         ],
         {
           encoding: "utf8",
@@ -1575,8 +1759,8 @@ test("hosted composition stages solution manifests without development fixtures"
     await writeFile(target, text);
   };
   await stage(
-    "scripts/compose-hosted-plugins.rb",
-    'abort unless ARGV == [".hosted-plugins"]\n',
+    "scripts/compose-hosted-plugins.ts",
+    'if (process.argv.slice(2).join() !== ".hosted-plugins") process.exit(1);\n',
   );
   await stage(
     ".hosted-plugins/hosted/studio-compatibility.patch",
@@ -1642,7 +1826,7 @@ test("each hosted release prepares trusted MCP services after installing depende
       );
     assert.equal(jobs.length, count);
     for (const job of jobs) {
-      const install = job.indexOf("run: pnpm install --frozen-lockfile");
+      const install = job.indexOf("run: bun install --frozen-lockfile");
       const prepare = job.indexOf(
         'run: node .hosted-plugins/scripts/assemble-hosted-mcp.mjs "$GITHUB_WORKSPACE"',
       );

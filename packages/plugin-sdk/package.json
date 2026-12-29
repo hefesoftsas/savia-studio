@@ -10,7 +10,7 @@
     "./documents": "./src/documents.ts"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 --environment=jsdom ./test/",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -36,7 +36,6 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "jsdom": "^28.1.0",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "typescript": "^5.9.3"
   }
 }

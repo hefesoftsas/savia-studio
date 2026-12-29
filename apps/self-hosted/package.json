@@ -4,11 +4,11 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
-    "test": "vitest run --maxWorkers=1",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=60000 --preload ../../scripts/bun-tests/self-hosted.ts --path-ignore-patterns='**/request-visual/**'",
     "test:email": "tsx scripts/account-email-smoke.ts",
     "typecheck": "tsc --noEmit",
     "import:sqlite": "tsx src/postgres/import-cli.ts",
-    "test:postgres": "SAVIA_POSTGRES_TEST_REQUIRED=1 vitest run --maxWorkers=1",
+    "test:postgres": "SAVIA_POSTGRES_TEST_REQUIRED=1 bun run test",
     "test:sso": "tsx scripts/saml-keycloak-smoke.ts"
   },
   "dependencies": {
@@ -33,7 +33,6 @@
     "@types/nodemailer": "^7.0.0",
     "@types/pg": "^8.15.6",
     "@types/ws": "^8.18.0",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "typescript": "^5.9.3"
   }
 }

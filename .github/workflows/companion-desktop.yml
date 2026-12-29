@@ -26,23 +26,20 @@ jobs:
         os: [macos-15, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @savia/companion build
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd apps/companion build
       - name: Test chat and provider interactions
         if: runner.os == 'macOS'
-        run: pnpm --filter @savia/companion test
+        run: bun run --cwd apps/companion test
       - run: cargo test --locked
         working-directory: apps/companion/src-tauri
       - name: Test personal sign-in with local fixtures

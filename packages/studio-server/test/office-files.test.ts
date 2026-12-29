@@ -1,22 +1,18 @@
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { createStudioApp } from "../src/index";
 import { OFFICE_FORMATS } from "@savia/studio-shared/office";
 import type { AccessGrant } from "@savia/studio-shared/access-control";
-import type { Env } from "../src/context";
 import { cleanDeletedAttachmentObjects } from "../src/attachment-deletions";
-let platform: Awaited<ReturnType<typeof getPlatformProxy<Env["Bindings"]>>>;
+let platform: StudioTestPlatform;
 const app = createStudioApp("agency:1", { principalId: "editor-1" });
 const other = createStudioApp("agency:2", { principalId: "editor-2" });
 const bytes = readFileSync(new URL("./fixtures/office.docx", import.meta.url));
 let sequence = 0;
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const name of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort())

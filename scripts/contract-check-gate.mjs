@@ -25,8 +25,10 @@ const RUNTIME_PROFILE_KINDS = new Set([
   "frontend-assistant-api",
   "self-hosted",
 ]);
-const FOCUSED_API_JOBS = ["api", "api-2", "api-3", "api-extra-shards"];
-const FRONTEND_ADMIN_JOBS = [
+const API_JOBS = ["api", "api-2", "api-3"];
+const FOCUSED_API_JOBS = [...API_JOBS, "api-extra-shards"];
+const WORKSPACE_JOBS = ["workspace", "workspace-3", "workspace-4"];
+const ADMIN_JOBS = [
   "admin",
   "admin-2",
   "admin-3",
@@ -79,13 +81,12 @@ export function evaluateContractGate(needs) {
   }
 
   const mixedFrontend = ciKind === "frontend-assistant-api";
-  if (ciKind === "frontend" || mixedFrontend) {
-    for (const job of FRONTEND_ADMIN_JOBS) {
-      const jobResult = needs?.[job]?.result;
-      if (jobResult !== "success") {
-        failures.push(`${job} result was ${jobResult ?? "missing"}`);
-      }
-    }
+  const requiredJobs = [];
+  if (ciKind === "full" || ciKind === "frontend" || mixedFrontend) {
+    requiredJobs.push(...ADMIN_JOBS);
+  }
+  if (ciKind === "full") {
+    requiredJobs.push(...API_JOBS, ...WORKSPACE_JOBS);
   }
 
   if (ciKind === "assistant-api" || mixedFrontend) {
@@ -96,11 +97,12 @@ export function evaluateContractGate(needs) {
   }
 
   if (ciKind === "api" || ciKind === "assistant-api" || mixedFrontend) {
-    for (const job of FOCUSED_API_JOBS) {
-      const jobResult = needs?.[job]?.result;
-      if (jobResult !== "success") {
-        failures.push(`${job} result was ${jobResult ?? "missing"}`);
-      }
+    requiredJobs.push(...FOCUSED_API_JOBS);
+  }
+  for (const job of requiredJobs) {
+    const jobResult = needs?.[job]?.result;
+    if (jobResult !== "success") {
+      failures.push(`${job} result was ${jobResult ?? "missing"}`);
     }
   }
 

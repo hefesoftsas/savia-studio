@@ -10,7 +10,7 @@ The test needs Docker and the repository dependencies installed. Run it from
 the repository root with:
 
 ```sh
-pnpm test:sso
+bun run test:sso
 ```
 
 Set `SAVIA_KEYCLOAK_IMAGE` to another explicit Keycloak tag when deliberately

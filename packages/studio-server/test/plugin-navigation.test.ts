@@ -1,14 +1,12 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import type { AccessPolicy } from "@savia/studio-shared/access-control";
 import { createStudioApp } from "../src/index";
 import { migrationStatements } from "./migration-statements";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 
 function crc32(bytes: Uint8Array): number {
   let table = (crc32 as { table?: Int32Array }).table;
@@ -155,10 +153,7 @@ async function installPlugin(
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort()) {

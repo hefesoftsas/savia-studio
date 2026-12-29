@@ -41,11 +41,16 @@ export async function signCollectionEvent(
   tenant: string,
   eventId: string,
   secret: string,
+  purpose: "delivery" | "recovery" = "delivery",
 ) {
   return new SignJWT({ tenant, eventId, bodyDigest: await bodyDigest(body) })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuer("savia")
-    .setAudience("savia-flows-collection-events")
+    .setAudience(
+      purpose === "recovery"
+        ? "savia-flows-collection-event-recovery"
+        : "savia-flows-collection-events",
+    )
     .setIssuedAt()
     .setExpirationTime("30s")
     .sign(new TextEncoder().encode(secret));

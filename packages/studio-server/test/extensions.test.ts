@@ -1,13 +1,11 @@
 import { migrationStatements } from "./migration-statements";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { createExtensionRegistry } from "@savia/studio-shared/extension-package";
 import { createStudioApp } from "../src/index";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 
 const extensionRegistry = createExtensionRegistry([
   {
@@ -200,10 +198,7 @@ async function storedObject(tenant: string, name: string) {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())

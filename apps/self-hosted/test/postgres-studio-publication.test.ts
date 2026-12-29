@@ -1,3 +1,4 @@
+import { checkPublicationWorkflows } from "../../../packages/studio-server/test/publication-workflows";
 import { resolve } from "node:path";
 import { createStudioApp } from "@savia/studio-server";
 import { expect, it } from "vitest";
@@ -201,6 +202,21 @@ it.skipIf(!postgresTestUrl)(
         .bind("reader", tenant, name)
         .first<number>("n");
       expect(count).toBe(1000);
+    });
+  },
+);
+
+it.skipIf(!postgresTestUrl)(
+  "isolates schema changes from PostgreSQL workflow and collection events",
+  async () => {
+    await withPostgresFixture(async (db, connectionString) => {
+      await migratePostgres({
+        connectionString,
+        schema: "savia_core",
+        directory: resolve("../../packages/db/postgres"),
+        seed: false,
+      });
+      await checkPublicationWorkflows(db as unknown as D1Database, true);
     });
   },
 );

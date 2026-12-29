@@ -169,12 +169,9 @@ async function startPrivateTransport(
     );
     await chmod(configPath, 0o600);
     child = spawnImpl(
-      "pnpm",
+      "bun",
       [
-        "--dir",
-        "apps/api",
-        "exec",
-        "wrangler",
+        "run", "--cwd", "apps/api", "wrangler",
         "dev",
         "--remote",
         "--config",

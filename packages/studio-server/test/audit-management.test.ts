@@ -1,12 +1,10 @@
 import { migrationStatements } from "./migration-statements";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { createStudioApp } from "../src/index";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 
 function request(tenant: string, path: string, method = "GET") {
   return createStudioApp(tenant).request(
@@ -65,10 +63,7 @@ function parseCsv(csv: string) {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const migration of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())

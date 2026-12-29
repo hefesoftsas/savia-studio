@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readdirSync, readFileSync } from "node:fs";
 import { migrationStatements } from "./migration-statements";
 import { createStudioApp } from "../src/index";
 import { deletePluginRegistryRelease } from "../src/plugin-registry";
 
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 
 function crc32(bytes: Uint8Array): number {
   let crc = -1;
@@ -107,10 +107,7 @@ function publishRequest(studio: ReturnType<typeof app>, bytes = artifact) {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())

@@ -3,7 +3,7 @@
 ## Mental model: per-tenant store, not a compiled catalog
 
 Plugin code ships as **versioned ZIPs published to the tenant store**
-(`store-ports/`, `pnpm store:pack`), never inside the Savia release.
+(`store-ports/`, `bun store:pack`), never inside the Savia release.
 The tenant administrator **uploads, installs and activates** each
 plugin only for their own space. Execution is sandboxed (iframe
 opaco + bridge `savia`), and server-side capabilities are declarative
@@ -65,11 +65,11 @@ commercial workspace selects its installed version through the Store.
 
 ## Step by step (example: `store-ports/collections/`)
 
-1. Generate the scaffold: `pnpm store:port example-inventory`.
+1. Generate the scaffold: `bun store:port example-inventory`.
 2. Review `savia-extension.json` (same id, version above any installed version),
    `entry.tsx` (mounts the real screen) and `store.json`
    (collections + screens from source).
-3. Pack: `pnpm store:pack store-ports/collections` (validates the
+3. Pack: `bun store:pack store-ports/collections` (validates the
    bundle, `dist/plugin-store/*.store.zip` + SHA-256).
 4. Upload in **Mis plugins**, install (provisions collections),
    activate. The object route renders the sandboxed screen.

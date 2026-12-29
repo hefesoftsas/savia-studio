@@ -25,6 +25,11 @@ function localMeeting(sessionId, name, createdAtMs, chunks = []) {
 }
 
 async function buildProductionScript() {
+  // Bun sets NODE_ENV=test before discovery. Resolve React's production
+  // entry, just like the signed release, while building this fixture.
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
   const artifact = await build({
     root,
     configFile: path.join(root, "vite.config.ts"),
@@ -40,6 +45,10 @@ async function buildProductionScript() {
   return (Array.isArray(artifact) ? artifact[0] : artifact).output.find(
     (item) => item.type === "chunk",
   ).code;
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
 }
 
 // Each test gets a fresh window with the same production bundle.

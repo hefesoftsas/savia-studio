@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "pnpm run build && node --test test/*.test.mjs"
+    "test": "bun run build && bun test --no-env-file --no-install --isolate --timeout=30000 ./test/"
   },
   "dependencies": {
     "@savia/companion": "workspace:*",

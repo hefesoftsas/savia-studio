@@ -1,0 +1,131 @@
+diff --git a/dist/src/index.js b/dist/src/index.js
+--- a/dist/src/index.js
++++ b/dist/src/index.js
+@@ -41507,7 +41507,7 @@
+ var import_node_child_process2 = require("node:child_process");
+ var import_node_crypto = require("node:crypto");
+ var import_node_os4 = require("node:os");
+-var import_undici = require("undici");
++var import_undici = require("undici/index.js");
+ var import_node_url2 = require("node:url");
+ var timersPromises = __toESM(require("node:timers/promises"), 1);
+ var import_promises2 = require("node:timers/promises");
+@@ -66860,7 +66860,7 @@
+ 
+ // src/index.ts
+ var import_stoppable = __toESM(require_stoppable());
+-var import_undici8 = require("undici");
++var import_undici8 = require("undici/index.js");
+ 
+ // embed-worker:/Users/runner/work/workers-sdk/workers-sdk/packages/miniflare/src/workers/core/dev-registry-proxy.worker.ts
+ var import_fs = __toESM(require("fs"));
+@@ -81420,7 +81420,7 @@
+ var import_node_fs5 = require("node:fs");
+ var import_promises3 = require("node:fs/promises");
+ var import_node_path5 = __toESM(require("node:path"));
+-var import_undici2 = require("undici");
++var import_undici2 = require("undici/index.js");
+ function getDefaultCfPath() {
+   const miniflareCacheDir = process.env.MINIFLARE_CACHE_DIR;
+   if (miniflareCacheDir) {
+@@ -94314,11 +94314,13 @@
+ 
+ // src/http/fetch.ts
+ var import_node_assert7 = __toESM(require("node:assert"));
+-var undici = __toESM(require("undici"));
++// Load the installed dispatcher. Bun's built-in shim drops the original
++// request host when a custom Dispatcher forwards a request to workerd.
++var undici = __toESM(require("undici/index.js"));
+ var import_ws2 = __toESM(require("ws"));
+ 
+ // src/http/request.ts
+-var import_undici3 = require("undici");
++var import_undici3 = require("undici/index.js");
+ var kCf = /* @__PURE__ */ Symbol("kCf");
+ var Request = class _Request extends import_undici3.Request {
+   // We should be able to use a private `#cf` property here instead of a symbol
+@@ -94343,7 +94345,7 @@
+ };
+ 
+ // src/http/response.ts
+-var import_undici4 = require("undici");
++var import_undici4 = require("undici/index.js");
+ var kWebSocket = /* @__PURE__ */ Symbol("kWebSocket");
+ var Response3 = class _Response extends import_undici4.Response {
+   // We should be able to use a private `#webSocket` property here instead of a
+@@ -95188,7 +95190,7 @@
+ }
+ 
+ // src/http/index.ts
+-var import_undici5 = require("undici");
++var import_undici5 = require("undici/index.js");
+ 
+ // src/plugins/shared/index.ts
+ var import_node_crypto4 = require("node:crypto");
+@@ -97640,7 +97642,7 @@
+ var import_node_crypto3 = __toESM(require("node:crypto"));
+ var import_web4 = require("node:stream/web");
+ var import_node_util5 = __toESM(require("node:util"));
+-var import_undici7 = require("undici");
++var import_undici7 = require("undici/index.js");
+ 
+ // src/plugins/core/proxy/fetch-sync.ts
+ var import_node_assert13 = __toESM(require("node:assert"));
+@@ -98084,7 +98086,7 @@
+ // with "Error: Cannot find module 'undici'". Instead we need to create a
+ // 'require' using the '__filename' of the host... :(
+ const actualRequire = createRequire(filename);
+-const { Pool, fetch } = actualRequire("undici");
++const { Pool, fetch } = actualRequire("undici/index.js");
+ 
+ let dispatcherUrl;
+ let dispatcher;
+@@ -98105,7 +98107,8 @@
+     headers["${CoreHeaders.OP_SYNC}"] = "true";
+     // body cannot be a ReadableStream, so no need to specify duplex
+     const response = await fetch(url, { method, headers, body, dispatcher });
+-    const responseBody = response.headers.get("${CoreHeaders.OP_RESULT_TYPE}") === "ReadableStream"
++    // Bun worker_threads can transfer ArrayBuffers but not ReadableStreams.
++    const responseBody = typeof Bun === "undefined" && response.headers.get("${CoreHeaders.OP_RESULT_TYPE}") === "ReadableStream"
+       ? response.body
+       : await response.arrayBuffer();
+     const transferList = responseBody === null ? undefined : [responseBody];
+@@ -98181,9 +98184,18 @@
+       /* value */
+       0
+     );
+-    const message = (0, import_node_worker_threads.receiveMessageOnPort)(
++    const readMessage = () => (0, import_node_worker_threads.receiveMessageOnPort)(
+       this.#channel.port1
+     )?.message;
++    let message = readMessage();
++    // Under Bun, the atomic notification can beat delivery to the port queue.
++    // Bound retries and retain the request ID assertion below.
++    if (typeof Bun !== "undefined" && message === void 0) {
++      for (let attempt = 0; attempt < 100 && message === void 0; attempt++) {
++        Atomics.wait(this.#notifyHandle, 0, 1, 1);
++        message = readMessage();
++      }
++    }
+     (0, import_node_assert13.default)(message?.id === id);
+     if ("response" in message) {
+       const { status: status2, headers: rawHeaders, body } = message.response;
+@@ -98194,6 +98206,9 @@
+         const caught = JsonErrorSchema.parse(JSON.parse(DECODER.decode(body)));
+         throw reviveError([], caught);
+       }
++      if (typeof Bun !== "undefined" && headers.get(CoreHeaders.OP_RESULT_TYPE) === "ReadableStream") {
++        return { status: status2, headers, body: new Blob([body]).stream() };
++      }
+       return { status: status2, headers, body };
+     } else {
+       throw message.error;
+@@ -98208,7 +98223,7 @@
+ var import_node_buffer5 = require("node:buffer");
+ var import_consumers = require("node:stream/consumers");
+ var import_web3 = require("node:stream/web");
+-var import_undici6 = require("undici");
++var import_undici6 = require("undici/index.js");
+ var NODE_PLATFORM_IMPL = {
+   // Node's implementation of these classes don't quite match Workers',
+   // but they're close enough for us

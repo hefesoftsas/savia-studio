@@ -16,7 +16,7 @@ function buildFailureReason(error) {
   if (Number.isSafeInteger(error?.code)) return `exit ${error.code}`;
   if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
     return "output limit exceeded";
-  if (error?.code === "ENOENT") return "unable to start pnpm";
+  if (error?.code === "ENOENT") return "unable to start bun";
   return "process did not report an exit code";
 }
 
@@ -76,7 +76,7 @@ async function warmup() {
     const scripts = ["build:assets", "build:plugin-editor"];
     const builds = await Promise.allSettled(
       scripts.map((script) =>
-        run("pnpm", ["--filter", "@savia/admin", "run", script], {
+        run("bun", ["run", "--cwd", "apps/admin", script], {
           cwd: root,
           env: buildEnv,
           maxBuffer: 32 * 1024 * 1024,
@@ -100,8 +100,8 @@ async function warmup() {
       repository: env.GITHUB_REPOSITORY,
       revision,
       tree: await git(["rev-parse", "HEAD^{tree}"]),
-      pnpmVersion: (
-        await run("pnpm", ["--version"], { cwd: root })
+      bunVersion: (
+        await run("bun", ["--version"], { cwd: root })
       ).stdout.trim(),
       env: buildEnv,
     });

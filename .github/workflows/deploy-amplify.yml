@@ -28,8 +28,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.package.outputs.sha256 }}
@@ -61,18 +59,18 @@ jobs:
         run: node scripts/self-service-ci.mjs
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @savia/amplify test
-      - run: pnpm run amplify:build
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd apps/amplify test
+      - run: bun run amplify:build
       - name: Test in isolated containers
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/savia-amplify-smoke.log"
           trap 'rm -f "$log"' EXIT
-          if ! pnpm run amplify:smoke > "$log" 2>&1; then
+          if ! bun run amplify:smoke > "$log" 2>&1; then
             # Container output can contain disposable session credentials.
             # Report only fixed milestones, never arbitrary container output.
             for milestone in \
@@ -85,7 +83,7 @@ jobs:
               "Session, record, sync and file survived a restart without bootstrap credentials."; do
               grep -Fxq "$milestone" "$log" && echo "$milestone" || true
             done
-            echo "::error::Isolated smoke test failed. Reproduce with pnpm run amplify:smoke in a trusted local checkout."
+            echo "::error::Isolated smoke test failed. Reproduce with bun run amplify:smoke in a trusted local checkout."
             exit 1
           fi
           echo "Isolated Amplify smoke test passed."

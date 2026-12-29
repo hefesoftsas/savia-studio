@@ -361,7 +361,7 @@ test("the README button is fork-relative, manual and read-only until an opted-in
       job,
       /sha256sum --check --strict[\s\S]+node scripts\/self-service-ci\.mjs/,
     );
-    assert.doesNotMatch(job, /docker build|pnpm install|id-token: write/);
+    assert.doesNotMatch(job, /docker build|bun install|id-token: write/);
   }
   assert.doesNotMatch(compose, /packages: write|GHCR_TOKEN|RENDER_DEPLOY_HOOK/);
   assert.match(compose, /secrets\.SELF_HOST_DOCKER_SSH_KEY/);

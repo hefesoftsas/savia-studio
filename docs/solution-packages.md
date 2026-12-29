@@ -181,9 +181,36 @@ desinstalación destructiva ni borrado automático de registros.
 
 Hosted solution manifests are maintained with the first-party plugins. See the
 [hosted release procedure](runbooks/public-repository-operations.md).
-`pnpm dev` aplica la migración local; el despliegue debe aplicar las migraciones
+`bun run dev` aplica la migración local; el despliegue debe aplicar las migraciones
 D1 antes de servir la nueva versión del API.
 
 Las rutas se ofrecen bajo `/v1/studio/:tenantId/api/solutions` (alias heredado `/v1/dynamic-crm/...`) o
 `/v1/studio/:tenantId/api/solutions`: GET catálogo, POST `/preview`,
 POST `/install`, GET `/:id/export` y PATCH `/:id` con `{ "enabled": false }`.
+
+## Export current configuration
+
+**Exportar configuración actual** creates a new solution file from the current
+schemas of collections owned by an installed solution. **Exportar instalado**
+continues to return the original installed manifest, which is reproducible
+even after designer changes.
+
+1. Open the current configuration action on an installed solution.
+2. Enter a version greater than the installed version and review the changes.
+3. Download the reviewed JSON. Import it in the destination and use the normal
+   preview and installation flow to check ownership, version and collisions.
+
+The export is read-only and includes no records or credentials. It supports
+local collection fields, labels, static options, simple column and section
+layouts and relationships to other collections in the same solution. The
+download must fit the same 2 MB limit as the destination import. Unsupported
+settings, external dependencies, bindings, scripts and privileged capabilities
+produce an error.
+It does not infer ownership of unrelated collections or export automations.
+A destination with customized fields may require a specific migration before
+an update can be installed. The export does not bypass those checks.
+
+The API uses `POST /api/solutions/:id/current-export` with a JSON body such
+as `{"version":"1.1.0"}`. The response contains the new manifest and a list
+of schema changes for review. Access is restricted to the same administrative
+workspace context used to manage solutions.

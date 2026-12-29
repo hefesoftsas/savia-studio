@@ -403,7 +403,7 @@ test("falls back when the push, PR, or tested tree cannot be proved", async () =
       jobs: [classifier(), ...adminBuildJobs],
     },
     {
-      paths: "apps/admin/vite.config.ts\0apps/admin/vitest.config.ts\0",
+      paths: "apps/admin/vite.config.ts\0apps/admin/bunfig.toml\0",
       jobs: [classifier(), ...adminBuildJobs],
     },
     {
@@ -412,7 +412,7 @@ test("falls back when the push, PR, or tested tree cannot be proved", async () =
     },
     { paths: "packages/db/migrations/0099_new.sql\0" },
     { paths: "infra/pulumi/backup.mjs\0infra/pulumi/Pulumi.preview.yaml\0" },
-    { paths: "infra/pulumi/backup.mjs\0infra/pulumi/package-lock.json\0" },
+    { paths: "infra/pulumi/backup.mjs\0infra/pulumi/bun.lock\0" },
     { paths: "infra/pulumi/backup.mjs\0scripts/preview-ci-reuse.mjs\0" },
     {
       paths:
@@ -420,7 +420,7 @@ test("falls back when the push, PR, or tested tree cannot be proved", async () =
     },
     {
       paths:
-        "apps/api/src/runtime.ts\0scripts/initialize-auth-deployment.mjs\0pnpm-lock.yaml\0",
+        "apps/api/src/runtime.ts\0scripts/initialize-auth-deployment.mjs\0bun.lock\0",
     },
     { pulls: [] },
     { pulls: [{ ...pull, number: 43 }] },

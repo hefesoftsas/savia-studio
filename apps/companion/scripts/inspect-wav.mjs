@@ -91,7 +91,7 @@ async function main() {
   const args = process.argv.slice(2);
   if (args.length !== 1 || args[0] === "--help") {
     console.log(
-      "Usage: pnpm --filter @savia/companion audio:inspect <short-pcm16-wav-file>",
+      "Usage: bun run --cwd apps/companion audio:inspect <short-pcm16-wav-file>",
     );
     if (args[0] !== "--help") process.exitCode = 1;
     return;

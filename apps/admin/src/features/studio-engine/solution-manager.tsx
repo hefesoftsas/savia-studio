@@ -20,6 +20,7 @@ import {
 import { api } from "./api";
 import { getStudioRuntime } from "./runtime";
 import { StudioHelpTooltip } from "./studio-help-tooltip";
+import { SolutionCurrentExport } from "./solution-current-export";
 
 type Manifest = {
   format: "savia.solution";
@@ -54,7 +55,7 @@ type Preview = {
   dependencies?: { id: string; label: string; action: string }[];
 };
 
-function download(manifest: Manifest) {
+function download(manifest: { id: string; version: string }) {
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }),
   );
@@ -412,6 +413,15 @@ export default function SolutionManager({
                             {t("Descargar")} {label}
                           </TooltipContent>
                         </Tooltip>
+                        {installed && (
+                          <SolutionCurrentExport
+                            id={manifest.id}
+                            installedVersion={installed.version}
+                            disabled={changesBlocked}
+                            isCurrent={isCurrent}
+                            onDownload={download}
+                          />
+                        )}
                         {installed && (
                           <Tooltip>
                             <TooltipTrigger asChild>

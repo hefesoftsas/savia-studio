@@ -79,6 +79,7 @@ import {
   screenMetaPatchSchema,
 } from "./schema";
 import { getMenuLayoutSnapshot } from "./menu-layout";
+import { publicationImpact } from "./publication-impact";
 import { buildWhere, filterSchema } from "./query";
 import { seedObjects, seedRecords } from "@savia/studio-shared/seed";
 import {
@@ -444,13 +445,13 @@ export function createStudioApp(
       body.migration,
     );
     return c.json({
-      data: {
-        valid: preview.valid,
-        presentationOnly: preview.presentationOnly,
-        changed: preview.changed,
-        total: preview.total,
-        errors: preview.errors.slice(0, 100),
-      },
+      data: await publicationImpact(
+        c.env.DB,
+        preview,
+        c.get("tenant"),
+        c.get("principalId"),
+        options?.authorizeWorkflow,
+      ),
     });
   });
   app.put("/api/objects/:name", async (c) => {

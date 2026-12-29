@@ -137,12 +137,9 @@ try {
       }),
   );
   await run(
-    "pnpm",
+    "bun",
     [
-      "--filter",
-      "@savia/self-hosted",
-      "exec",
-      "playwright",
+      "run", "--cwd", "apps/self-hosted", "playwright",
       "test",
       "--config",
       "playwright.config.mjs",

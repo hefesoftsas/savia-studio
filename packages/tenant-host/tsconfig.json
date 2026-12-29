@@ -10,5 +10,5 @@
     "allowSyntheticDefaultImports": true,
     "noEmit": true
   },
-  "include": ["src", "vitest.config.ts"]
+  "include": ["../../scripts/bun-tests/types.d.ts", "src"]
 }

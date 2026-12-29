@@ -1,3 +1,4 @@
+import { acceptsAttachmentMediaType } from "./attachment-media-type";
 import { dialectFor } from "@savia/db/dialect";
 import { databaseConflict } from "@savia/db/errors";
 import {
@@ -52,6 +53,12 @@ import {
 } from "@savia/studio-shared/csv";
 import { buildWhere } from "./query";
 import {
+  addCivilDays,
+  civilDateAt,
+  isCivilDate,
+  isTimeZone,
+} from "@savia/studio-shared/civil-date";
+import {
   policyFor,
   accessDenied,
   accessRecord,
@@ -105,6 +112,7 @@ const pageNumber = (value?: string) =>
   Math.max(1, Math.floor(Number(value) || 1));
 const versionSchema = z.object({ version: z.number().int().positive() });
 const now = () => new Date().toISOString();
+const taskTimeZone = z.string().refine(isTimeZone, "Zona horaria inválida");
 const parseObject = (r: any): StudioObject => ({
   ...r,
   config: JSON.parse(r.config),
@@ -248,7 +256,11 @@ export async function runAutomations(
   objectName: string,
   before: StudioRecord | null,
   after: StudioRecord,
-  scope?: { ruleId?: string; rules?: AutomationRuleSnapshot[] },
+  scope?: {
+    ruleId?: string;
+    rules?: AutomationRuleSnapshot[];
+    timeZone?: string;
+  },
 ) {
   if (policyFor(db)) return { delivered: false };
   await assertLocalCollection(db, tenant, objectName);
@@ -284,8 +296,12 @@ export async function runAutomations(
     )
       continue;
     try {
-      const due = new Date();
-      due.setUTCDate(due.getUTCDate() + config.dueDays);
+      // Background automation has no browser context and defaults to UTC.
+      const timeZone = taskTimeZone.parse(scope?.timeZone ?? "UTC");
+      const due = addCivilDays(
+        civilDateAt(new Date(), timeZone),
+        config.dueDays,
+      );
       const title = config.title
         .replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (_: string, field: string) =>
           String(after[field] ?? ""),
@@ -299,15 +315,7 @@ export async function runAutomations(
           .prepare(
             "INSERT INTO studio_tasks (id,tenant_id,object_name,record_id,title,owner,due_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
           )
-          .bind(
-            taskId,
-            tenant,
-            objectName,
-            after.id,
-            title,
-            owner,
-            due.toISOString().slice(0, 10),
-          ),
+          .bind(taskId, tenant, objectName, after.id, title, owner, due),
         db
           .prepare(
             "INSERT INTO studio_automation_runs (id,tenant_id,automation_id,object_name,record_id,event_key,status,detail,task_id) VALUES (?,?,?,?,?,?,'success',?,?) ON CONFLICT(tenant_id,automation_id,event_key) DO UPDATE SET status='success',detail=excluded.detail,task_id=excluded.task_id",
@@ -751,12 +759,7 @@ export function registerOperations(app: Hono<Env>) {
         `El archivo debe pesar entre 1 byte y ${Math.ceil(policy.maxSize / (1024 * 1024))} MB.`,
         413,
       );
-    const acceptsMime = policy.accept.some(
-      (accepted) =>
-        accepted === mime ||
-        (accepted.endsWith("/*") && mime.startsWith(accepted.slice(0, -1))),
-    );
-    if (policy.accept.length && !acceptsMime)
+    if (!acceptsAttachmentMediaType(policy.accept, mime))
       return fail("El tipo de archivo no está permitido para este campo.", 422);
     const name =
       file.name.replace(/[\x00-\x1f\x7f/\\\\]/g, "_").slice(0, 200) ||
@@ -945,12 +948,7 @@ export function registerOperations(app: Hono<Env>) {
         `El archivo debe pesar entre 1 byte y ${Math.ceil(policy.maxSize / (1024 * 1024))} MB.`,
         413,
       );
-    const acceptsMime = policy.accept.some(
-      (accepted) =>
-        accepted === mime ||
-        (accepted.endsWith("/*") && mime.startsWith(accepted.slice(0, -1))),
-    );
-    if (policy.accept.length && !acceptsMime)
+    if (!acceptsAttachmentMediaType(policy.accept, mime))
       return fail("El tipo de archivo no está permitido para este campo.", 422);
     const limits = attachmentLimits(
       db,
@@ -1890,6 +1888,8 @@ export function registerOperations(app: Hono<Env>) {
     const db = c.env.DB,
       tenant = c.get("tenant"),
       page = pageNumber(c.req.query("page"));
+    const timeZone = taskTimeZone.parse(c.req.query("timeZone") ?? "UTC");
+    const today = civilDateAt(new Date(), timeZone);
     let where =
       "tenant_id=? AND EXISTS(SELECT 1 FROM studio_records r WHERE r.tenant_id=studio_tasks.tenant_id AND r.id=studio_tasks.record_id AND r.deleted_at IS NULL)";
     const args: (string | number)[] = [tenant];
@@ -1903,7 +1903,7 @@ export function registerOperations(app: Hono<Env>) {
     }
     if (c.req.query("status") === "overdue") {
       where += " AND status='pending' AND due_at<?";
-      args.push(now().slice(0, 10));
+      args.push(today);
     } else if (["pending", "done"].includes(c.req.query("status") ?? "")) {
       where += " AND status=?";
       args.push(c.req.query("status")!);
@@ -1922,7 +1922,7 @@ export function registerOperations(app: Hono<Env>) {
       .prepare(
         "SELECT count(*) AS total FROM studio_tasks WHERE tenant_id=? AND status='pending' AND due_at<? AND EXISTS(SELECT 1 FROM studio_records r WHERE r.tenant_id=studio_tasks.tenant_id AND r.id=studio_tasks.record_id AND r.deleted_at IS NULL)",
       )
-      .bind(tenant, now().slice(0, 10))
+      .bind(tenant, today)
       .first<{ total: number }>();
     return c.json({
       data: results,
@@ -1933,15 +1933,7 @@ export function registerOperations(app: Hono<Env>) {
   const taskSchema = z.object({
     title: z.string().trim().min(1).max(200),
     owner: z.string().max(100).default(""),
-    due_at: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .refine(
-        (v) =>
-          !Number.isNaN(Date.parse(v)) &&
-          new Date(v).toISOString().slice(0, 10) === v,
-        "Fecha inválida",
-      ),
+    due_at: z.string().refine(isCivilDate, "Fecha inválida"),
     status: z.enum(["pending", "done"]).default("pending"),
   });
   app.post("/api/tasks", async (c) => {

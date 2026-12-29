@@ -1,6 +1,6 @@
 import { migrationStatements } from "./migration-statements";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { existsSync } from "node:fs";
 import { readFileSync, readdirSync } from "node:fs";
 import { createStudioApp } from "../src/index";
@@ -13,13 +13,11 @@ const ARTIFACT = new URL(
   import.meta.url,
 );
 
-// Requiere `pnpm store:pack store-ports/quotes-ui`. En CI sin artefacto se omite.
+// Requiere `bun store:pack store-ports/quotes-ui`. En CI sin artefacto se omite.
 const hasArtifact = existsSync(ARTIFACT);
 const maybe = hasArtifact ? it : it.skip;
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 
 const encryptionKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
 
@@ -99,10 +97,7 @@ async function uploadRealZip(tenant: string): Promise<number> {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())

@@ -58,10 +58,7 @@ test("builds exact preview R2 upload commands from the pinned package inventory"
 
   assert.equal(plan.length, 5);
   assert.deepEqual(plan[1].args, [
-    "--filter",
-    "@savia/api",
-    "exec",
-    "wrangler",
+    "run", "--cwd", "apps/api", "wrangler",
     "r2",
     "object",
     "put",
@@ -74,7 +71,7 @@ test("builds exact preview R2 upload commands from the pinned package inventory"
     "br",
     "--remote",
   ]);
-  assert.equal(plan[1].executable, "pnpm");
+  assert.equal(plan[1].executable, "bun");
   assert.equal(plan[1].options.cwd, data.root);
   assert.equal(plan[1].options.env.SAVIA_DEPLOY_ENVIRONMENT, "preview");
   assert.equal(plan[1].options.env.CLOUDFLARE_API_TOKEN, "token-value");

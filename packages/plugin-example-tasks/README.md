@@ -8,17 +8,17 @@ The example provides Spanish, English, and Portuguese captions.
 Run from the repository root:
 
 ```sh
-pnpm install
-pnpm dev
+bun install
+bun run dev
 # In a second terminal:
-pnpm plugin:dev packages/plugin-example-tasks --tenant 0
-pnpm --filter @savia/plugin-example-tasks test
-pnpm --filter @savia/plugin-example-tasks typecheck
+bun run plugin:dev packages/plugin-example-tasks --tenant 0
+bun run --cwd packages/plugin-example-tasks test
+bun run --cwd packages/plugin-example-tasks typecheck
 ```
 
 The development command targets local tenants only, installs immutable build versions,
 and refreshes the plugin inside Savia after successful builds, preserving the current route. Unsaved plugin forms reset when the plugin remounts.
-Production packaging: `pnpm store:pack packages/plugin-example-tasks`.
+Production packaging: `bun store:pack packages/plugin-example-tasks`.
 See [Plugin development](../../docs/guides/plugin-development.md).
 
 ## Expose the example through MCP

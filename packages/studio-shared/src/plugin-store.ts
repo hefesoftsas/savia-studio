@@ -14,6 +14,7 @@ import {
   solutionPackageSchema,
   type SolutionPackage,
 } from "./solution-package";
+import { storeDayTaskSchema } from "./day-task-contract";
 
 /**
  * Contrato del Store de plugins por tenant.
@@ -608,6 +609,7 @@ const storeCollectionScreenSchema = z
     view: z.string().trim().min(1).max(100).default("records"),
     hidden: z.boolean().default(false),
     offline: z.boolean().optional(),
+    dayTask: storeDayTaskSchema.optional(),
   })
   .strict();
 
@@ -1080,6 +1082,88 @@ function validateStoreJson(allowPublicHttpMonitors: boolean) {
               "Record reads require only a string recordId.",
             );
         }
+      }
+    }
+
+    for (const [index, screen] of config.screens.entries()) {
+      if (!("dayTask" in screen) || !screen.dayTask) continue;
+      const task = screen.dayTask;
+      const issue = (message: string) =>
+        ctx.addIssue({
+          code: "custom",
+          path: ["screens", index, "dayTask"],
+          message,
+        });
+      try {
+        const collection = config.collections
+          .map((candidate) => sanitizeStoreCollection(candidate).object)
+          .find((candidate) => candidate.name === screen.object);
+        const recordsScreens = config.screens.filter(
+          (candidate) =>
+            !("id" in candidate) &&
+            candidate.object === screen.object &&
+            candidate.view === "records",
+        );
+        if (
+          !collection ||
+          screen.view !== "records" ||
+          recordsScreens.length !== 1
+        ) {
+          issue("My Day requires a declared records collection.");
+          continue;
+        }
+        const fields = collection.config.fields;
+        const title = fields[task.titleField];
+        const due = fields[task.dueField];
+        const completed = fields[task.completedField];
+        if (
+          new Set([task.titleField, task.dueField, task.completedField])
+            .size !== 3 ||
+          !title ||
+          !["Textbox", "Textarea"].includes(title.type) ||
+          !due ||
+          due.type !== "DateControl" ||
+          due.config?.dateTime ||
+          !completed ||
+          completed.type !== "Toggle" ||
+          (task.completion &&
+            (completed.readOnly ||
+              completed.computedValue ||
+              completed.config?.formula))
+        )
+          issue(
+            "My Day fields must be distinct text, date and toggle fields; completion requires a writable toggle.",
+          );
+        if (task.parent) {
+          const parent = task.parent;
+          const parentDeclared = config.collections.some(
+            (candidate) =>
+              sanitizeStoreCollection(candidate).object.name ===
+              parent.collection,
+          );
+          const parentScreen = config.screens.some(
+            (candidate) =>
+              !("id" in candidate) &&
+              candidate.object === parent.collection &&
+              candidate.view === "records",
+          );
+          const link = fields[parent.field];
+          if (
+            !parentDeclared ||
+            !parentScreen ||
+            link?.type !== "Dropdown" ||
+            link.config?.relation !== parent.collection ||
+            link.config?.multiple ||
+            [task.titleField, task.dueField, task.completedField].includes(
+              parent.field,
+            )
+          )
+            issue(
+              "My Day parent must be a single relation to a records collection in the same plugin.",
+            );
+        }
+      } catch {
+        issue("My Day collection metadata is invalid.");
       }
     }
 

@@ -41,7 +41,7 @@ runs:
           echo "::error::The hosted plugin checkout does not match the pinned revision." >&2
           exit 1
         fi
-        if ! git apply --check .hosted-plugins/hosted/studio-compatibility.patch >/dev/null 2>&1; then
+        if ! git apply --check -C2 --exclude=pnpm-lock.yaml --exclude=pnpm-workspace.yaml .hosted-plugins/hosted/studio-compatibility.patch >/dev/null 2>&1; then
           echo "::error::The pinned hosted compatibility patch does not apply to this Studio commit. Refresh and verify the patch in the private plugin repository." >&2
           exit 1
         fi
@@ -51,9 +51,13 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        git apply .hosted-plugins/hosted/studio-compatibility.patch
-        ruby scripts/compose-hosted-plugins.rb .hosted-plugins
+        # The pinned source also contains obsolete lockfile hunks. Bun uses the verified library pins.
+        if ! git apply -C2 --exclude=pnpm-lock.yaml --exclude=pnpm-workspace.yaml .hosted-plugins/hosted/studio-compatibility.patch >/dev/null 2>&1; then
+          echo "::error::Could not apply the verified hosted compatibility patch." >&2
+          exit 1
+        fi
         cp -R .hosted-plugins/packages/. packages/
+        bun scripts/compose-hosted-plugins.ts .hosted-plugins
         cp -R .hosted-plugins/store-ports/. store-ports/
         cp -R .hosted-plugins/hosted/packages/release-catalog/src/. packages/release-catalog/src/
         for file in catalog.json seed.json provider-profile.ts input-hints.ts mock.ts; do

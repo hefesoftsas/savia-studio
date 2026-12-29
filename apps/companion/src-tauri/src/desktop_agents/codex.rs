@@ -102,7 +102,7 @@ fn public_command(command: &str) -> Option<String> {
         return public_command(command);
     }
     if [
-        "git", "rg", "ls", "cat", "pwd", "sed", "head", "tail", "find", "cargo", "pnpm", "node",
+        "git", "rg", "ls", "cat", "pwd", "sed", "head", "tail", "find", "cargo", "bun", "node",
         "python", "python3", "npm", "tsc", "rustc", "rustfmt", "go", "make", "pytest", "wc",
         "sort", "diff", "mkdir", "cp", "mv", "rm",
     ]

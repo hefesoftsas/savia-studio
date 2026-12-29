@@ -1,18 +1,16 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { createStudioApp } from "../src/index";
 import { migrationStatements } from "./migration-statements";
+import { checkPublicationWorkflows } from "./publication-workflows";
 
 const tenant = "publisher";
 const app = createStudioApp(tenant, { principalId: "designer" });
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((f) => f.endsWith(".sql"))
     .sort())
@@ -126,6 +124,8 @@ it("publishes the designer's presentation changes without reading or rewriting r
   expect(preview).toMatchObject({
     valid: true,
     presentationOnly: true,
+    syncRecords: 0,
+    changedFields: [],
     total: 1,
     changed: 0,
     errors: [],
@@ -406,4 +406,8 @@ it("preserves a record edited concurrently with a visual publication", async () 
     stage: "open",
     _version: 2,
   });
+});
+
+it("keeps standalone workflow triggers quiet during publication, rollback and restore", async () => {
+  await checkPublicationWorkflows(platform.env.DB, false);
 });

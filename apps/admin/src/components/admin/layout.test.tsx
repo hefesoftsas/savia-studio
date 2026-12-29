@@ -1,5 +1,3 @@
-/// <reference types="vitest/jsdom" />
-
 // @vitest-environment-options {"url":"https://clinic.savia-preview.hefesoft.com/"}
 import {
   act,

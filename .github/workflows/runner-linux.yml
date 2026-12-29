@@ -6,7 +6,7 @@ on:
       - "apps/runner/**"
       - "apps/companion/src/**"
       - "apps/companion/package.json"
-      - "pnpm-lock.yaml"
+      - "bun.lock"
       - ".github/workflows/runner-linux.yml"
   workflow_dispatch:
 
@@ -27,15 +27,15 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container: node:22-bookworm
     timeout-minutes: 30
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - uses: actions/checkout@v4
-      - run: npm install --global pnpm@11.24.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
       - uses: dtolnay/rust-toolchain@stable
       - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
-      - run: pnpm install --frozen-lockfile --filter @savia/runner...
-      - run: pnpm --filter @savia/runner typecheck && pnpm --filter @savia/runner test
+      - run: bun install --frozen-lockfile --filter @savia/runner
+      - run: bun run --cwd apps/runner typecheck && bun run --cwd apps/runner test
       - run: cargo test --locked && cargo build --locked --release
         working-directory: apps/runner/native
       - run: apps/runner/scripts/package-linux.sh apps/runner/native/target/release/savia-runner-inference apps/runner/dist/release

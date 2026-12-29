@@ -1,6 +1,6 @@
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -29,7 +29,7 @@ import {
 } from "@savia/studio-shared/csv";
 import type { AccessPolicy } from "@savia/studio-shared/access-control";
 import type { Env } from "../src/context";
-let platform: Awaited<ReturnType<typeof getPlatformProxy<Env["Bindings"]>>>;
+let platform: StudioTestPlatform;
 const app = new Hono<Env>();
 app.use("*", async (c, next) => {
   c.set("tenant", "demo");
@@ -142,10 +142,7 @@ object.config.studio = {
 };
 let record: Awaited<ReturnType<typeof createRecord>>;
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const name of readdirSync("migrations")
     .filter((file) => file.endsWith(".sql"))
     .sort())

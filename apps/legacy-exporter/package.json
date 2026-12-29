@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "test": "vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -12,7 +12,6 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260901.1",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "typescript": "^5.9.3"
   }
 }

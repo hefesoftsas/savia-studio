@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:net";
 import {
   copyFile,
   mkdtemp,
@@ -69,7 +70,7 @@ async function assertRuntimeReleasesPort(t, termination) {
     );
   }
   await writeFile(
-    resolve(root, "pnpm"),
+    resolve(root, "bun"),
     `#!/bin/sh
 exec "$SAVIA_TEST_NODE" "$SAVIA_TEST_WORKER"
 `,
@@ -92,11 +93,13 @@ String(process.pid)
 ], { stdio: "inherit" });
 `,
   );
-  runtime = spawn(process.execPath, ["scripts/dev-api-runtime.mjs"], {
+  // The local stack starts this launcher with Node.js. The test runner's
+  // executable is Bun and has different signal and process-group semantics.
+  runtime = spawn("node", ["scripts/dev-api-runtime.mjs"], {
     cwd: root,
     env: {
       PATH: `${root}:${process.env.PATH}`,
-      SAVIA_TEST_NODE: process.execPath,
+      SAVIA_TEST_NODE: "node",
       SAVIA_TEST_WORKER: worker,
       CRASH_ONCE: termination === "transient failure" ? "1" : "",
       SAVIA_FLOWS_ENABLED: "0",
@@ -116,14 +119,22 @@ String(process.pid)
     });
   assert.equal(await (await checkPort()).text(), "ok");
 
-  const exit = once(runtime, "exit", { signal: AbortSignal.timeout(5000) });
+  // The server inherits stdout. Wait for that descriptor to close so the
+  // assertion observes the entire worker group, including its last child.
+  const exit = once(runtime, "close", { signal: AbortSignal.timeout(5000) });
   if (termination === "launcher hangup") runtime.kill("SIGHUP");
   else process.kill(runtimeGroup, "SIGTERM");
   assert.deepEqual(await exit, [7, null]);
-  await assert.rejects(
-    checkPort(),
-    (error) => error.cause?.code === "ECONNREFUSED",
-  );
+  // Rebind the exact address. A cached HTTP connection may reset after the
+  // worker exits, which does not establish whether its listener was released.
+  const replacement = createServer();
+  try {
+    replacement.listen({ port, host: "127.0.0.1", exclusive: true });
+    await once(replacement, "listening", { signal: AbortSignal.timeout(2000) });
+    assert.equal(replacement.address().port, port);
+  } finally {
+    if (replacement.listening) replacement.close();
+  }
 }
 
 for (const termination of [
@@ -150,7 +161,7 @@ async function runtimeExitWithSimulatedGroupEperm(t, platform) {
       JSON.stringify({ name: app, main: "src/index.ts" }),
     );
   }
-  await writeFile(resolve(root, "pnpm"), "#!/bin/sh\nexit 0\n", {
+  await writeFile(resolve(root, "bun"), "#!/bin/sh\nexit 0\n", {
     mode: 0o700,
   });
   const platformEperm = resolve(root, `${platform}-eperm.mjs`);
@@ -169,7 +180,7 @@ process.kill = (pid, signal) => {
 `,
   );
   const runtime = spawn(
-    process.execPath,
+    "node",
     ["--import", platformEperm, "scripts/dev-api-runtime.mjs"],
     {
       cwd: root,

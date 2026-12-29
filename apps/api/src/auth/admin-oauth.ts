@@ -7,6 +7,7 @@ import {
   isAllowedTenantOrigin,
 } from "@savia/tenant-host/tenant-host";
 import type { AuthService } from "./better-auth";
+import { authorizationUnavailable } from "./authorization-unavailable";
 import {
   clearImpersonationCookies,
   impersonationTokenFromRequest,
@@ -360,14 +361,30 @@ function validClient(value: unknown): value is AdminOAuthClient {
 async function adminClient(
   service: AuthService | undefined,
   timeoutMilliseconds: number,
+  retryLookup = false,
 ): Promise<AdminOAuthClient | undefined> {
   if (!service) return undefined;
-  const result = await requestAuthJson(
-    service,
-    "https://savia-auth.internal/_internal/oauth/admin-client",
-    undefined,
-    timeoutMilliseconds,
-  );
+  const deadline = Date.now() + timeoutMilliseconds;
+  const read = (remaining: number) =>
+    requestAuthJson(
+      service,
+      "https://savia-auth.internal/_internal/oauth/admin-client",
+      undefined,
+      remaining,
+    );
+  let result = await read(timeoutMilliseconds);
+  // This metadata read precedes all one-time state. Give a fast transport
+  // failure one more chance within the original deadline, respecting backoff.
+  const remaining = deadline - Date.now();
+  if (
+    retryLookup &&
+    remaining >= 250 &&
+    (!result ||
+      ([502, 503, 504].includes(result.response.status) &&
+        !result.response.headers.has("retry-after")))
+  ) {
+    result = await read(remaining);
+  }
   return result?.response.ok && validClient(result.payload)
     ? result.payload
     : undefined;
@@ -621,12 +638,13 @@ export function registerAdminOAuthRoutes(
   service?: AuthService,
   canonicalHost: string = DEFAULT_CANONICAL_HOST,
 ): void {
-  const getAdminClient = () =>
+  const getAdminClient = (retryLookup = false) =>
     adminClient(
       service,
       branchPreviewHostname.test(canonicalHost)
         ? branchPreviewAuthClientLookupTimeoutMilliseconds
         : authClientLookupTimeoutMilliseconds,
+      retryLookup,
     );
   const cors = (origin: string | null, client: AdminOAuthClient) =>
     corsHeaders(origin, client, canonicalHost);
@@ -709,21 +727,14 @@ export function registerAdminOAuthRoutes(
   }
 
   app.get("/api/auth/admin/authorize", async (context) => {
-    if (!service)
-      return error(
-        "AUTHENTICATION_UNAVAILABLE",
-        "Authentication service is unavailable",
-        503,
-      );
+    const phases: Array<[string, number]> = [];
+    const unavailable = () =>
+      authorizationUnavailable(context.req.raw, serverTiming(phases));
+    if (!service) return unavailable();
     let phaseStarted = performance.now();
-    const client = await getAdminClient();
-    const clientDuration = performance.now() - phaseStarted;
-    if (!client)
-      return error(
-        "AUTHENTICATION_UNAVAILABLE",
-        "Authentication service is unavailable",
-        503,
-      );
+    const client = await getAdminClient(true);
+    phases.push(["oauth_client", performance.now() - phaseStarted]);
+    if (!client) return unavailable();
     const targetOrigin = resolveInitiatedOrigin(context.req.raw, canonicalHost);
     const initiatedOrigin =
       targetOrigin ??
@@ -745,8 +756,9 @@ export function registerAdminOAuthRoutes(
       client,
       initiatedOrigin,
       resume,
-    );
-    const transactionDuration = performance.now() - phaseStarted;
+    ).catch(() => undefined);
+    phases.push(["oauth_transaction", performance.now() - phaseStarted]);
+    if (!transaction) return unavailable();
     const authorization = new URL(
       "/api/auth/oauth2/authorize",
       context.req.url,
@@ -769,22 +781,10 @@ export function registerAdminOAuthRoutes(
       authorization,
       context.req.raw,
     );
-    const authorizeDuration = performance.now() - phaseStarted;
-    if (!destination)
-      return error(
-        "AUTHENTICATION_UNAVAILABLE",
-        "Authentication service is unavailable",
-        503,
-      );
+    phases.push(["oauth_authorize", performance.now() - phaseStarted]);
+    if (!destination) return unavailable();
     const headers = cacheHeaders({ location: destination });
-    headers.set(
-      "server-timing",
-      serverTiming([
-        ["oauth_client", clientDuration],
-        ["oauth_transaction", transactionDuration],
-        ["oauth_authorize", authorizeDuration],
-      ]),
-    );
+    headers.set("server-timing", serverTiming(phases));
     if (targetOrigin) {
       headers.append(
         "set-cookie",

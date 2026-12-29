@@ -32,10 +32,10 @@ services, native capture devices and external model providers.
 Run from the repository root with pinned dependencies installed.
 
 ```sh
-node --test scripts/personal-plugins.test.mjs apps/admin/scripts/personal-modules.node.mjs
-pnpm --filter @savia/api exec vitest run test/personal-plugin-lifecycle.test.ts test/tenant-workspaces.test.ts test/companion-runner-presence.test.ts test/companion-runner-credentials.test.ts --maxWorkers=1
-pnpm --filter @savia/admin exec vitest run src/features/my-day-widgets/ src/features/pages/pages-page.test.tsx test/public-booking-live-flow.test.tsx --maxWorkers=1
-pnpm --filter @savia/companion test
+bun test --isolate --timeout=90000 scripts/personal-plugins.test.mjs ./apps/admin/scripts/personal-modules.node.mjs
+bun run --cwd apps/api test test/personal-plugin-lifecycle.test.ts test/tenant-workspaces.test.ts test/companion-runner-presence.test.ts test/companion-runner-credentials.test.ts
+bun run --cwd apps/admin test src/features/my-day-widgets/ src/features/pages/pages-page.test.tsx test/public-booking-live-flow.test.tsx
+bun run --cwd apps/companion test
 (cd apps/companion/src-tauri && cargo test --locked --lib -- --test-threads=1)
 ```
 
@@ -50,7 +50,7 @@ configuration, user profile or environment file is needed.
 
 ```sh
 stage=$(mktemp -d)
-SAVIA_ADMIN_IGNORE_ENV_FILES=true SAVIA_DEV_USE_LOCAL_API=true SAVIA_ADMIN_OUT_DIR="$stage/web" pnpm --filter @savia/admin exec vite build
+SAVIA_ADMIN_IGNORE_ENV_FILES=true SAVIA_DEV_USE_LOCAL_API=true SAVIA_ADMIN_OUT_DIR="$stage/web" bun run --cwd apps/admin vite build
 node scripts/build-runner-soak.mjs "$stage/soak.mjs"
 mkdir -p "$stage/scripts/personal-visual"
 cp scripts/personal-regression.mjs scripts/test-personal-offline.sh "$stage/scripts/"
@@ -60,9 +60,9 @@ node "$stage/soak.mjs" 60
 
 Copy just that directory into a private scratch directory on the test host.
 The shell wrapper uses an already installed Playwright 1.63.0 Noble container
-image and read-only copies of the two matching JavaScript packages from a pnpm
+image and read-only copies of the two matching JavaScript packages from a bun
 virtual store. Set `PLAYWRIGHT_STORE` to the absolute path of that
-`node_modules/.pnpm` directory. Run from the scratch directory on the host.
+`node_modules/.bun` directory. Run from the scratch directory on the host.
 
 ```sh
 SAVIA_SOAK_SECONDS=900 sh scripts/test-personal-offline.sh first

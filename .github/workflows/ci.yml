@@ -127,25 +127,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       CHANGED_PLUGINS: ${{ needs.changes.outputs.plugins }}
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
 
       - name: Set up Node.js
         uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Run plugin package checks and pack changed plugins
         shell: bash
@@ -163,7 +161,7 @@ jobs:
             if (pkg?.name) {
               for (const script of ['test', 'typecheck']) {
                 if (!pkg.scripts?.[script]) continue;
-                const run = spawnSync('pnpm', ['--filter', pkg.name, script], { stdio: 'inherit' });
+                const run = spawnSync('bun', ['run', '--cwd', plugin.directory, script], { stdio: 'inherit' });
                 if (run.status !== 0) process.exit(run.status ?? 1);
               }
             }
@@ -173,34 +171,22 @@ jobs:
           NODE
 
   admin:
-    # The six shards use historical costs; all discovered tests still run once.
+    # Bun balances the discovered test files using the recorded durations.
     name: Admin unit tests (shard 1/6)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.ci_kind == 'full' || needs.changes.outputs.ci_kind == 'frontend' || needs.changes.outputs.ci_kind == 'frontend-assistant-api') }}
     timeout-minutes: 15
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/admin
 
       - name: Run Admin unit tests
-        run: VITEST_SHARD_ARGS='--shard 1/6 --config ../../scripts/admin-vitest.config.mts' pnpm run test:unit:admin
+        run: bun run --cwd apps/admin test --shard=1/6
 
   admin-2:
     needs: changes
@@ -208,28 +194,16 @@ jobs:
     name: Admin unit tests (shard 2/6)
     timeout-minutes: 15
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/admin
 
       - name: Run Admin unit tests
-        run: VITEST_SHARD_ARGS='--shard 2/6 --config ../../scripts/admin-vitest.config.mts' pnpm run test:unit:admin
+        run: bun run --cwd apps/admin test --shard=2/6
 
   admin-3:
     needs: changes
@@ -237,28 +211,16 @@ jobs:
     name: Admin unit tests (shard 3/6)
     timeout-minutes: 15
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/admin
 
       - name: Run Admin unit tests
-        run: VITEST_SHARD_ARGS='--shard 3/6 --config ../../scripts/admin-vitest.config.mts' pnpm run test:unit:admin
+        run: bun run --cwd apps/admin test --shard=3/6
 
   admin-4:
     needs: changes
@@ -266,28 +228,16 @@ jobs:
     name: Admin unit tests (shard 4/6)
     timeout-minutes: 15
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/admin
 
       - name: Run Admin unit tests
-        run: VITEST_SHARD_ARGS='--shard 4/6 --config ../../scripts/admin-vitest.config.mts' pnpm run test:unit:admin
+        run: bun run --cwd apps/admin test --shard=4/6
 
   admin-5:
     needs: changes
@@ -295,28 +245,16 @@ jobs:
     name: Admin unit tests (shard 5/6)
     timeout-minutes: 15
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/admin
 
       - name: Run Admin unit tests
-        run: VITEST_SHARD_ARGS='--shard 5/6 --config ../../scripts/admin-vitest.config.mts' pnpm run test:unit:admin
+        run: bun run --cwd apps/admin test --shard=5/6
 
   admin-6:
     needs: changes
@@ -324,28 +262,16 @@ jobs:
     name: Admin unit tests (shard 6/6)
     timeout-minutes: 15
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/admin
 
       - name: Run Admin unit tests
-        run: VITEST_SHARD_ARGS='--shard 6/6 --config ../../scripts/admin-vitest.config.mts' pnpm run test:unit:admin
+        run: bun run --cwd apps/admin test --shard=6/6
 
   api:
     needs: changes
@@ -354,36 +280,27 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       CI_KIND: ${{ needs.changes.outputs.ci_kind }}
       API_SHARD: "1"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/api
 
       - name: Run API unit tests
         run: |
           set -euo pipefail
           if [[ "$CI_KIND" == "api" || "$CI_KIND" == "assistant-api" || "$CI_KIND" == "frontend-assistant-api" ]]; then
-            pnpm --filter @savia/api exec vitest run --shard "$API_SHARD/6"
-            pnpm --filter @savia/api exec vitest run --config vitest.backup-gate.config.ts
+            bun run --cwd apps/api test --shard="$API_SHARD/6"
           else
-            VITEST_SHARD_ARGS='--shard 1/3' pnpm run test:unit:api
+            bun run --cwd apps/api test --shard="$API_SHARD/3"
           fi
+
+      - name: Run native API backup gate
+        run: bun run --cwd apps/api test:backup
 
   api-2:
     needs: changes
@@ -392,34 +309,23 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       CI_KIND: ${{ needs.changes.outputs.ci_kind }}
       API_SHARD: "2"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/api
 
       - name: Run API unit tests
         run: |
           set -euo pipefail
           if [[ "$CI_KIND" == "api" || "$CI_KIND" == "assistant-api" || "$CI_KIND" == "frontend-assistant-api" ]]; then
-            pnpm --filter @savia/api exec vitest run --shard "$API_SHARD/6"
+            bun run --cwd apps/api test --shard="$API_SHARD/6"
           else
-            VITEST_SHARD_ARGS='--shard 2/3' pnpm run test:unit:api
+            bun run --cwd apps/api test --shard="$API_SHARD/3"
           fi
 
   api-3:
@@ -429,34 +335,23 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       CI_KIND: ${{ needs.changes.outputs.ci_kind }}
       API_SHARD: "3"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/api
 
       - name: Run API unit tests
         run: |
           set -euo pipefail
           if [[ "$CI_KIND" == "api" || "$CI_KIND" == "assistant-api" || "$CI_KIND" == "frontend-assistant-api" ]]; then
-            pnpm --filter @savia/api exec vitest run --shard "$API_SHARD/6"
+            bun run --cwd apps/api test --shard="$API_SHARD/6"
           else
-            VITEST_SHARD_ARGS='--shard 3/3' pnpm run test:unit:api
+            bun run --cwd apps/api test --shard="$API_SHARD/3"
           fi
 
   api-extra-shards:
@@ -470,28 +365,17 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       API_SHARD: ${{ matrix.shard }}
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: apps/api
 
       - name: Run additional API unit test shard
-        run: pnpm --filter @savia/api exec vitest run --shard "$API_SHARD"
+        run: bun run --cwd apps/api test --shard="$API_SHARD"
 
   assistant-mcp:
     name: Assistant MCP and shared client checks
@@ -499,31 +383,28 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.ci_kind == 'assistant-api' || needs.changes.outputs.ci_kind == 'frontend-assistant-api') }}
     timeout-minutes: 15
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
 
       - name: Set up Node.js
         uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Test all MCP behavior
-        run: pnpm --filter @savia/mcp test
+        run: bun run --cwd apps/mcp test
 
       - name: Type-check MCP and shared assistant client
-        run: pnpm --filter @savia/mcp exec tsc --noEmit && pnpm --filter @savia/release-catalog typecheck
+        run: bun run --cwd apps/mcp tsc --noEmit && bun run --cwd packages/release-catalog typecheck
 
   runtime-profile:
     name: Focused runtime tests and type checks
@@ -534,25 +415,23 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       CI_KIND: ${{ needs.changes.outputs.ci_kind }}
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
 
       - name: Set up Node.js
         uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Run profile-specific tests and type checks
         shell: bash
@@ -560,36 +439,39 @@ jobs:
           set -euo pipefail
           case "$CI_KIND" in
             frontend)
-              pnpm --filter @savia/admin typecheck
+              bun run --cwd apps/admin typecheck
               ;;
             self-hosted)
-              pnpm --filter @savia/self-hosted test
-              pnpm --filter @savia/self-hosted typecheck
+              bun run --cwd apps/self-hosted test
+              bun run --cwd apps/self-hosted typecheck
               ;;
             auth)
-              pnpm --filter @savia/auth test
-              node --test scripts/auth-deployment/worker.test.mjs scripts/initialize-auth-deployment.test.mjs scripts/check-auth-bridge.test.mjs
-              pnpm --filter @savia/auth exec tsc --noEmit
+              bun run --cwd apps/auth test
+              bun test --isolate --timeout=90000 scripts/auth-deployment/worker.test.mjs scripts/initialize-auth-deployment.test.mjs scripts/check-auth-bridge.test.mjs
+              bun run --cwd apps/auth tsc --noEmit
               ;;
             api)
-              pnpm --filter @savia/api exec tsc --noEmit
-              pnpm --filter @savia/admin typecheck
+              bun run --cwd apps/api tsc --noEmit
+              bun run --cwd apps/admin typecheck
               ;;
             backup-gate)
-              node --test packages/backup-gate/*.test.mjs
-              pnpm --filter @savia/api exec vitest run --config vitest.backup-gate.config.ts
-              pnpm --filter @savia/auth test
-              pnpm --filter @savia/request test
-              pnpm --filter @savia/connector-gateway test
-              pnpm --filter @savia/api exec tsc --noEmit
-              pnpm --filter @savia/auth exec tsc --noEmit
-              pnpm --filter @savia/request typecheck
-              pnpm --filter @savia/connector-gateway typecheck
+              bun test --isolate --timeout=90000 packages/backup-gate/*.test.mjs
+              bun run --cwd apps/api test:backup
+              bun run --cwd apps/auth test
+              bun run --cwd apps/savia-request test
+              bun run --cwd apps/connector-gateway test
+              bun run --cwd apps/api tsc --noEmit
+              bun run --cwd apps/auth tsc --noEmit
+              bun run --cwd apps/savia-request typecheck
+              bun run --cwd apps/connector-gateway typecheck
               ;;
             assistant-api|frontend-assistant-api)
-              pnpm --filter @savia/api exec tsc --noEmit
-              pnpm --filter @savia/admin typecheck
-              pnpm --filter @savia/admin exec vitest run src/features/assistant/assistant-api.test.ts
+              bun run --cwd apps/api tsc --noEmit
+              bun run --cwd apps/admin typecheck
+              # The mixed profile already runs this file in the complete Admin suite.
+              if [[ "$CI_KIND" == "assistant-api" ]]; then
+                bun run --cwd apps/admin test ./src/features/assistant/assistant-api.test.ts
+              fi
               ;;
             *)
               echo "Unsupported focused CI profile: $CI_KIND" >&2
@@ -603,28 +485,25 @@ jobs:
     name: Workspace unit tests (Core packages)
     timeout-minutes: 10
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
 
       - name: Set up Node.js
         uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Run workspace unit tests
-        run: pnpm run test:unit:workspace:core
+        run: bun run test:unit:workspace:core
 
   workspace-3:
     needs: changes
@@ -632,28 +511,16 @@ jobs:
     name: Workspace unit tests (Studio server 1/2)
     timeout-minutes: 10
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: packages/studio-server
 
       - name: Run workspace unit tests
-        run: VITEST_SHARD_ARGS='--shard 1/2' pnpm run test:unit:workspace:studio
+        run: bun run --cwd packages/studio-server test --shard=1/2
 
   workspace-4:
     needs: changes
@@ -661,28 +528,16 @@ jobs:
     name: Workspace unit tests (Studio server 2/2)
     timeout-minutes: 10
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - uses: ./.github/actions/setup-unit-tests
         with:
-          version: 11.24.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          project: packages/studio-server
 
       - name: Run workspace unit tests
-        run: VITEST_SHARD_ARGS='--shard 2/2' pnpm run test:unit:workspace:studio
+        run: bun run --cwd packages/studio-server test --shard=2/2
 
   contract-suite:
     name: Contract suite
@@ -690,44 +545,41 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.reused_pr_ci != 'true' }}
     timeout-minutes: 10
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
 
       - name: Set up Node.js
         uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Install locked infrastructure dependencies
-        run: npm ci --prefix infra/pulumi --ignore-scripts
+        run: bun install --cwd infra/pulumi --frozen-lockfile --ignore-scripts
 
       - name: Run contract tests
-        run: pnpm run test:contracts
+        run: bun run test:contracts
 
-      - name: Verify Admin test distribution
-        run: node --test scripts/admin-test-sequencer.test.mjs scripts/contract-check-gate.test.mjs
+      - name: Verify Admin and Studio Server test distribution
+        run: bun test --isolate --timeout=90000 scripts/bun-tests/shards.test.mjs scripts/contract-check-gate.test.mjs
 
       - name: Verify security analysis selection
-        run: node --test scripts/codeql-plan.test.mjs
+        run: bun test --isolate --timeout=90000 scripts/codeql-plan.test.mjs
 
       - name: Verify durable Preview publication evidence
-        run: node --test scripts/preview-component-evidence.test.mjs scripts/preview-ci-reuse.test.mjs
+        run: bun test --isolate --timeout=90000 scripts/preview-component-evidence.test.mjs scripts/preview-ci-reuse.test.mjs
 
       - name: Run offline Flows recovery contracts for infrastructure changes
         if: ${{ vars.SAVIA_CI_FLOWS_ENABLED != 'false' && needs.changes.outputs.ci_kind == 'infrastructure' }}
-        run: node --test --test-concurrency=1 scripts/flows-*.test.mjs scripts/flows-maintenance/*.test.mjs scripts/encrypt-flows-backup.test.mjs scripts/verify-flows-preview.test.mjs
+        run: bun test --isolate --timeout=90000 scripts/flows-*.test.mjs scripts/flows-maintenance/*.test.mjs scripts/encrypt-flows-backup.test.mjs scripts/verify-flows-preview.test.mjs
 
   contracts:
     name: Contract tests
@@ -747,6 +599,9 @@ jobs:
       - admin-4
       - admin-5
       - admin-6
+      - workspace
+      - workspace-3
+      - workspace-4
     if: ${{ always() && needs.changes.outputs.reused_pr_ci != 'true' }}
     timeout-minutes: 3
     runs-on: ubuntu-24.04
@@ -765,28 +620,25 @@ jobs:
     name: Type-check (Core & Apps)
     timeout-minutes: 10
     runs-on: ubuntu-24.04
-    env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
     steps:
       - name: Check out source
         uses: actions/checkout@v5.1.0
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5.0.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
 
       - name: Set up Node.js
         uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Type-check
-        run: pnpm run typecheck:core
+        run: bun run typecheck:core
 
   flows-api:
     name: Flows API tests
@@ -795,22 +647,20 @@ jobs:
     timeout-minutes: 25
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       NODE_OPTIONS: "--max-old-space-size=1536"
     steps:
       - uses: actions/checkout@v5.1.0
-      - uses: pnpm/action-setup@v5.0.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: Test Flows API shard 1 of 2
-        run: pnpm --filter @savia/flows-api exec vitest run --shard 1/2
+        run: bun run --cwd apps/flows/api test:workers --shard=1/2
       - name: Test Flows API container helpers
-        run: pnpm --filter @savia/flows-api exec node --test 'containers/ffmpeg/*.test.mjs'
+        run: bun run --cwd apps/flows/api test:containers
 
   flows-api-2:
     name: Flows API tests (shard 2/2)
@@ -819,20 +669,18 @@ jobs:
     timeout-minutes: 25
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       NODE_OPTIONS: "--max-old-space-size=1536"
     steps:
       - uses: actions/checkout@v5.1.0
-      - uses: pnpm/action-setup@v5.0.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: Test Flows API shard 2 of 2
-        run: pnpm --filter @savia/flows-api exec vitest run --shard 2/2
+        run: bun run --cwd apps/flows/api test:workers --shard=2/2
 
   flows-core:
     name: Flows core tests
@@ -841,20 +689,18 @@ jobs:
     timeout-minutes: 25
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       NODE_OPTIONS: "--max-old-space-size=1536"
     steps:
       - uses: actions/checkout@v5.1.0
-      - uses: pnpm/action-setup@v5.0.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: Verify imported source and local policy
-        run: pnpm run flows:verify && pnpm --filter @savia/flows test && pnpm --filter @savia/flows-native test
+        run: bun run flows:verify && bun run --cwd apps/flows test && bun run --cwd apps/flows/packages/native test
 
   flows-packages:
     # These source-level suites do not consume the integration job's generated builds.
@@ -864,20 +710,18 @@ jobs:
     timeout-minutes: 25
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       NODE_OPTIONS: "--max-old-space-size=1536"
     steps:
       - uses: actions/checkout@v5.1.0
-      - uses: pnpm/action-setup@v5.0.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: Test independent Flows packages
-        run: pnpm --filter @savia/flows-app test && pnpm --filter @savia/flows-runtime test && pnpm --filter @savia/flows-geo test && pnpm --filter @savia/flows-utils test
+        run: bun run --cwd apps/flows/app test && bun run --cwd apps/flows/packages/runtime test && bun run --cwd apps/flows/packages/geo test && bun run --cwd apps/flows/packages/utils test
 
   flows-readiness:
     name: Flows types and recovery
@@ -886,26 +730,24 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-24.04
     env:
-      PNPM_CONFIG_STRICT_DEP_BUILDS: "false"
       NODE_OPTIONS: "--max-old-space-size=1536"
     steps:
       - uses: actions/checkout@v5.1.0
-      - uses: pnpm/action-setup@v5.0.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          version: 11.24.0
+          bun-version: 1.5.0
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: Type-check Flows and shared executor
         env:
           NODE_OPTIONS: "--max-old-space-size=2048"
-        run: pnpm run flows:typecheck && pnpm --filter @savia/hook-executor typecheck
+        run: bun run flows:typecheck && bun run --cwd apps/hook-executor typecheck
       - name: Install locked infrastructure dependencies
-        run: npm ci --prefix infra/pulumi --ignore-scripts
+        run: bun install --cwd infra/pulumi --frozen-lockfile --ignore-scripts
       - name: Verify infrastructure and recovery helpers offline
-        run: node --test --test-concurrency=1 infra/pulumi/*.test.mjs scripts/flows-*.test.mjs scripts/flows-maintenance/*.test.mjs scripts/encrypt-flows-backup.test.mjs scripts/verify-flows-preview.test.mjs
+        run: bun test --isolate --timeout=90000 infra/pulumi/*.test.mjs scripts/flows-*.test.mjs scripts/flows-maintenance/*.test.mjs scripts/encrypt-flows-backup.test.mjs scripts/verify-flows-preview.test.mjs
 
   flows:
     name: Flows runtime and preview readiness
@@ -931,6 +773,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
       - uses: actions/checkout@v5.1.0
         with:
           fetch-depth: 0
@@ -938,7 +783,7 @@ jobs:
         with:
           node-version: 22
       - name: Check tracked data and local configuration
-        run: node --test scripts/public-release-hygiene.test.mjs
+        run: bun test --isolate --timeout=90000 scripts/public-release-hygiene.test.mjs
       - name: Scan reachable history for secrets
         shell: bash
         run: |

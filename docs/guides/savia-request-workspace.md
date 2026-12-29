@@ -734,9 +734,9 @@ provider field after the next tick. The fixture also serves an empty storage
 listing for unrelated scheduled cleanup.
 
 ```sh
-SAVIA_REQUEST_SOAK=1 pnpm --filter @savia/self-hosted exec vitest run \
+SAVIA_REQUEST_SOAK=1 bun run --cwd apps/self-hosted test \
   test/postgres-request-journey.test.ts test/postgres-savia-request.test.ts \
-  test/postgres-migrations.test.ts --maxWorkers=1 --testTimeout=120000
+  test/postgres-migrations.test.ts --timeout=120000
 ```
 
 The self-hosted fixture sets `SAVIA_FLOWS_LOCAL_ONLY=true`. The host and
@@ -748,7 +748,7 @@ format and [synchronization](request-sync.md) for cursor semantics.
 
 ## Repeat the local quality checks
 
-Run `pnpm test:requests:local` from the repository root. With dependencies
+Run `bun run test:requests:local` from the repository root. With dependencies
 and browsers installed, it runs the admin Requests, Flows and tooltip suites,
 the Requests worker tests with local fixtures, both TypeScript checks and
 the visual regression below. It reports failures even if later checks pass.
@@ -761,7 +761,7 @@ narrow layouts. Record any external validation separately.
 
 ## Local visual regression
 
-Run `pnpm test:visual:requests` from the repository root with the workspace
+Run `bun run test:visual:requests` from the repository root with the workspace
 dependencies and Playwright Chromium and WebKit already installed. The test
 starts a disposable admin server on 127.0.0.1 port 5198 and uses a synthetic
 tenant and mocked API responses. It checks toolbar and action menu screenshots
@@ -774,5 +774,5 @@ References in `apps/self-hosted/request-visual/baselines` were captured on
 macOS. Use the same browser builds, OS and fonts for pixel comparisons.
 Inspect any differences in the temporary savia-requests-visual-results
 directory. After reviewing intentional UI changes, regenerate references
-with `pnpm test:visual:requests --update-snapshots=all`, inspect the changed
+with `bun run test:visual:requests --update-snapshots=all`, inspect the changed
 images and run the normal command again.

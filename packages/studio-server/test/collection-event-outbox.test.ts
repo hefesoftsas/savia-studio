@@ -1,20 +1,17 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { migrationStatements } from "./migration-statements";
 import { historyDatabase } from "../src/record-history-storage";
 import { CollectionEventOutbox } from "../src/collection-event-outbox";
 import { deleteRecord } from "../src/services";
 
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 let db: D1Database;
 const tenant = "collection-events";
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   db = platform.env.DB;
   for (const name of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))

@@ -3,7 +3,7 @@
 Savia is AGPL-3.0-or-later (see `LICENSE`). You run it on **your own**
 Cloudflare account and pay Cloudflare directly — nothing is billed through us.
 
-- **Try first, zero accounts**: `pnpm install && pnpm dev` runs the whole
+- **Try first, zero accounts**: `bun install && bun run dev` runs the whole
   stack locally (admin `http://127.0.0.1:5173`). External features stay
   disabled until you add keys.
 - **Full install cost**: ~$30/mo (Workers Paid ~$5 + Workers for Platforms
@@ -14,8 +14,8 @@ Cloudflare account and pay Cloudflare directly — nothing is billed through us.
 
 ```sh
 git clone <repo> savia && cd savia
-pnpm install
-pnpm setup
+bun install
+bun run setup
 ```
 
 The wizard checks prerequisites, asks for your domain, an admin email, your
@@ -35,13 +35,13 @@ gracefully, the assistant stays disabled, and password reset needs SMTP
 
 - Cloudflare account with Workers Paid and Workers for Platforms, and a
   domain managed by Cloudflare DNS.
-- Node 22, `pnpm@11.24.0`, `wrangler login` completed.
+- Node 22, `bun@1.5.0`, `wrangler login` completed.
 
 ## 1. Clone and install
 
 ```sh
 git clone <repo> savia && cd savia
-pnpm install
+bun install
 ```
 
 ## 2. Create data resources
@@ -94,12 +94,12 @@ The auth database is managed by Better Auth itself at runtime; nothing to run.
 ## 6. Deploy in order
 
 ```sh
-pnpm --filter @savia/auth exec wrangler deploy --config wrangler.production.jsonc
-pnpm --filter @savia/mcp exec wrangler deploy --config wrangler.production.jsonc
-pnpm --filter @savia/request exec wrangler deploy --config wrangler.production.jsonc
-pnpm --filter @savia/api exec wrangler deploy --config wrangler.production.jsonc
-pnpm --filter @savia/admin run build
-pnpm --filter @savia/admin exec wrangler deploy --config wrangler.production.jsonc
+bun run --cwd apps/auth wrangler deploy --config wrangler.production.jsonc
+bun run --cwd apps/mcp wrangler deploy --config wrangler.production.jsonc
+bun run --cwd apps/savia-request wrangler deploy --config wrangler.production.jsonc
+bun run --cwd apps/api wrangler deploy --config wrangler.production.jsonc
+bun run --cwd apps/admin build
+bun run --cwd apps/admin wrangler deploy --config wrangler.production.jsonc
 ```
 
 (The gateway config lives in `apps/admin/` and proxies `/api/*`, `/v1/*` to
@@ -116,11 +116,11 @@ sign-up is disabled, so seed the first admin with a temporary bootstrap
 password, open the login page once, then redeploy auth without it:
 
 ```sh
-pnpm --filter @savia/auth exec wrangler deploy --config wrangler.production.jsonc \
+bun run --cwd apps/auth wrangler deploy --config wrangler.production.jsonc \
   --var 'BETTER_AUTH_BOOTSTRAP_EMAIL:you@example.com' \
   --var 'BETTER_AUTH_BOOTSTRAP_PASSWORD:<min-12-chars>'
 # open https://yourdomain.com/auth/callback login page once, then:
-pnpm --filter @savia/auth exec wrangler deploy --config wrangler.production.jsonc
+bun run --cwd apps/auth wrangler deploy --config wrangler.production.jsonc
 ```
 
 ## Optional: external accounts

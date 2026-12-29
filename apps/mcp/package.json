@@ -6,7 +6,7 @@
     "dev": "tsx watch src/index.ts",
     "inspect": "fastmcp inspect --file src/index.ts --json",
     "start": "tsx src/index.ts",
-    "test": "vitest run"
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/"
   },
   "dependencies": {
     "@prefecthq/fastmcp-ts": "^1.7.0",
@@ -17,7 +17,6 @@
     "@types/node": "^24.10.1",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.0",
     "wrangler": "^4.127.1"
   }
 }

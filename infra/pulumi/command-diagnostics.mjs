@@ -61,7 +61,7 @@ const ERROR_CATEGORIES = [
     code: "MISSING_MODULE",
     remediation: "INSTALL_DEPENDENCIES",
     pattern:
-      /cannot find (?:module|package)|err_module_not_found|module_not_found|err_pnpm_verify_deps_before_run/,
+      /cannot find (?:module|package)|err_module_not_found|module_not_found|lockfile had changes, but lockfile is frozen/,
   },
   {
     code: "DNS_RESOLUTION_FAILED",

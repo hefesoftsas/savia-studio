@@ -29,6 +29,7 @@ import {
   Calculator,
   Link2,
   FolderTree,
+  Download,
 } from "lucide-react";
 import { toast } from "@/components/admin/toast";
 import { api } from "./api";
@@ -52,11 +53,16 @@ import {
   type StudioObject,
 } from "@savia/studio-shared/metadata";
 import {
-  CSV_IMPORT_MAX_LENGTH,
-  CSV_IMPORT_MAX_ROWS,
-  csvImportLine,
-} from "@savia/studio-shared/csv";
+  collectionImportReport,
+  planCollectionImport,
+  readCollectionImportResult,
+  type ImportBatch,
+  type ImportFailure,
+  type ImportSourceRow,
+} from "./collection-import-recovery";
+import { importRecoveryMessages } from "./collection-import-recovery-messages";
 import { LookupIconPicker } from "./lookup-icon-picker";
+import { CSV_IMPORT_MAX_ROWS } from "@savia/studio-shared/csv";
 import "./collection-import-wizard.css";
 
 type WizardStep = "upload" | "screen" | "fields" | "confirm";
@@ -65,61 +71,16 @@ type ExtendedColumn = InferredColumn & {
   included: boolean;
 };
 type ImportColumn = ExtendedColumn & { sourceIndex: number };
-type ImportRecord = {
-  row: ParsedSpreadsheet["rows"][number];
-  position: number;
-};
-
 type ImportCounts = { created: number; skipped: number; errors: number };
-type ImportOutcome = ImportCounts & { firstError?: string };
-type ImportBatchResult = {
-  summary: ImportCounts;
-  data: { status: string; error?: string }[];
+type ImportOutcome = ImportCounts & { failures: ImportFailure[] };
+type ImportRun = {
+  batches: ImportBatch[];
+  nextBatch: number;
+  importId?: string;
+  created: number;
+  failures: Map<number, ImportFailure>;
+  recovery?: boolean;
 };
-
-function planImportBatches(columns: ImportColumn[], records: ImportRecord[]) {
-  const header =
-    "\uFEFF" +
-    csvImportLine(columns.map(({ originalHeader }) => originalHeader));
-  const batches: { csv: string; count: number; through: number }[] = [];
-  let oversized = 0;
-  let firstOversized: number | undefined;
-  let count = 0;
-  let through = 0;
-  let csv = header;
-
-  const flush = () => {
-    through += count;
-    batches.push({ csv, count, through });
-    count = 0;
-    csv = header;
-  };
-
-  for (const { row, position } of records) {
-    const line = csvImportLine(
-      columns.map(({ sourceIndex, type }) => {
-        const value = row[sourceIndex] ?? null;
-        if (!(value instanceof Date)) return value;
-        const iso = value.toISOString();
-        return type === "DateControl" ? iso.slice(0, 10) : iso;
-      }),
-    );
-    if (header.length + line.length > CSV_IMPORT_MAX_LENGTH) {
-      oversized++;
-      firstOversized ??= position;
-      continue;
-    }
-    if (
-      count === CSV_IMPORT_MAX_ROWS ||
-      csv.length + line.length > CSV_IMPORT_MAX_LENGTH
-    )
-      flush();
-    csv += line;
-    count++;
-  }
-  if (count) flush();
-  return { batches, through, oversized, firstOversized };
-}
 
 const FIELD_TYPES = [
   { value: "Textbox", label: "Texto corto" },
@@ -164,6 +125,7 @@ export function CollectionImportWizard({
   onSwitchToBlank?: () => void;
 }) {
   const t = useMessages(studioMessages);
+  const recoveryText = useMessages(importRecoveryMessages);
   const [step, setStep] = useState<WizardStep>("upload");
   const [parsing, setParsing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -238,7 +200,19 @@ export function CollectionImportWizard({
           const value = row[sourceIndex];
           return value != null && value !== "";
         })
-          ? [{ row, position: index + 1 }]
+          ? [
+              {
+                position: spreadsheet.sourceRows[index],
+                values: includedColumns.map(({ sourceIndex, type }) => {
+                  const value = row[sourceIndex];
+                  if (value instanceof Date) {
+                    const iso = value.toISOString();
+                    return type === "DateControl" ? iso.slice(0, 10) : iso;
+                  }
+                  return String(value ?? "");
+                }),
+              },
+            ]
           : [],
       ) ?? [],
     [spreadsheet, includedColumns],
@@ -280,15 +254,19 @@ export function CollectionImportWizard({
   const importPlan = useMemo(
     () =>
       step === "confirm" && importRows && recordsToImport.length
-        ? planImportBatches(includedColumns, recordsToImport)
+        ? planCollectionImport(
+            includedColumns.map(({ originalHeader }) => originalHeader),
+            recordsToImport,
+          )
         : undefined,
     [step, importRows, includedColumns, recordsToImport],
   );
-  const plannedRecords = importPlan?.through ?? 0;
+  const plannedRecords =
+    importPlan?.batches.reduce((n, b) => n + b.rows.length, 0) ?? 0;
   const totalBatches = importPlan?.batches.length ?? 0;
-  const oversizedMessage = importPlan?.firstOversized
+  const oversizedMessage = importPlan?.oversized[0]
     ? t("El registro %{v1} supera el tamaño máximo de un lote.", {
-        v1: importPlan.firstOversized,
+        v1: importPlan.oversized[0].position,
       })
     : undefined;
   const [createdObject, setCreatedObject] = useState<StudioObject | null>(null);
@@ -298,14 +276,11 @@ export function CollectionImportWizard({
   const [importOutcome, setImportOutcome] = useState<ImportOutcome | null>(
     null,
   );
-  const importCheckpoint = useRef<{
-    nextBatch: number;
-    importId?: string;
-    outcome: ImportOutcome;
-  }>({
-    nextBatch: 0,
-    outcome: { created: 0, skipped: 0, errors: 0 },
-  });
+  const importRun = useRef<ImportRun | null>(null);
+  const [importPending, setImportPending] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+  const [recoveryPage, setRecoveryPage] = useState(0);
 
   const readSpreadsheet = async (file: File, sheetName?: string) => {
     setError("");
@@ -494,8 +469,196 @@ export function CollectionImportWizard({
     return res.data;
   };
 
+  const headers = includedColumns.map(({ originalHeader }) => originalHeader);
+  const mapping = Object.fromEntries(
+    includedColumns.map(({ originalHeader, key }) => [originalHeader, key]),
+  );
+
+  const finishImport = async (collection: StudioObject, run: ImportRun) => {
+    setImportPending(true);
+    const importPath = `/import/${encodeURIComponent(collection.name)}`;
+    const total = run.batches.reduce((n, batch) => n + batch.rows.length, 0);
+    for (let b = run.nextBatch; b < run.batches.length; b++) {
+      const batch = run.batches[b];
+      const through = run.batches
+        .slice(0, b)
+        .reduce((n, item) => n + item.rows.length, 0);
+      setImportProgress(Math.round((through / total) * 100));
+      setStatusMessage(
+        run.batches.length > 1
+          ? t("Importando lote %{v1} de %{v2} (%{v3} de %{v4} registros)...", {
+              v1: b + 1,
+              v2: run.batches.length,
+              v3: through + batch.rows.length,
+              v4: total,
+            })
+          : t("Importando %{v1} registros en %{v2}...", {
+              v1: batch.rows.length,
+              v2: collectionLabel,
+            }),
+      );
+      if (!run.importId) {
+        const preview = await api<{ importId: string }>(
+          `${importPath}/preview`,
+          "POST",
+          {
+            csv: batch.csv,
+            mapping,
+          },
+        );
+        if (!preview?.importId)
+          throw new Error(t("No se pudo validar el lote de importación."));
+        run.importId = preview.importId;
+      }
+      let confirmed: unknown;
+      try {
+        confirmed = await api<unknown>(`${importPath}/commit`, "POST", {
+          csv: batch.csv,
+          mapping,
+          importId: run.importId,
+        });
+      } catch (error) {
+        const status = (error as { status?: unknown })?.status;
+        if (typeof status === "number" && status >= 400 && status < 500)
+          throw error;
+        throw new Error(
+          recoveryText(
+            "Se interrumpió la comunicación. Reanuda para consultar el mismo lote sin duplicar registros.",
+          ),
+        );
+      }
+      const result = readCollectionImportResult(batch, run.importId, confirmed);
+      if (!result)
+        throw new Error(
+          recoveryText(
+            "La respuesta del lote no se pudo verificar. Reanuda para consultar el mismo lote sin duplicar registros.",
+          ),
+        );
+      run.created += result.created;
+      for (const row of batch.rows) run.failures.delete(row.position);
+      for (const failure of result.failures)
+        run.failures.set(failure.position, failure);
+      run.nextBatch = b + 1;
+      run.importId = undefined;
+    }
+    const failures = [...run.failures.values()].sort(
+      (a, b) => a.position - b.position,
+    );
+    setImportOutcome({
+      created: run.created,
+      skipped:
+        omittedRows + failures.filter((f) => f.status === "skipped").length,
+      errors: failures.filter((f) => f.status !== "skipped").length,
+      failures,
+    });
+    setSelectedRows(new Set(failures.map((f) => f.position)));
+    setRecoveryPage(0);
+    setImportProgress(100);
+    setImportPending(false);
+    importRun.current = null;
+    return failures.length;
+  };
+
+  const retryRejected = async () => {
+    if (!createdObject || !importOutcome || importPending) return;
+    const rows: ImportSourceRow[] = importOutcome.failures.filter((f) =>
+      selectedRows.has(f.position),
+    );
+    if (!rows.length) return;
+    if (rows.some((row) => row.values.every((value) => value === ""))) {
+      setError(
+        recoveryText("Las filas seleccionadas deben contener algún valor."),
+      );
+      return;
+    }
+    const plan = planCollectionImport(headers, rows);
+    const failures = new Map(
+      importOutcome.failures.map((f) => [f.position, f]),
+    );
+    for (const failure of plan.oversized)
+      failures.set(failure.position, failure);
+    const run: ImportRun = {
+      batches: plan.batches,
+      nextBatch: 0,
+      created: importOutcome.created,
+      failures,
+      recovery: true,
+    };
+    importRun.current = run;
+    setBusy(true);
+    setError("");
+    try {
+      await finishImport(createdObject, run);
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setBusy(false);
+      setStatusMessage("");
+    }
+  };
+
+  const failureStatus = (failure: ImportFailure) =>
+    failure.status === "oversized"
+      ? recoveryText("Tamaño excedido")
+      : failure.status === "skipped"
+        ? recoveryText("Omitida")
+        : recoveryText("Error");
+  const failureReason = (failure: ImportFailure) =>
+    failure.reason ||
+    (failure.status === "oversized"
+      ? recoveryText("Supera el tamaño máximo por lote.")
+      : failure.status === "skipped"
+        ? recoveryText("Omitida por duplicado.")
+        : recoveryText("Fila rechazada."));
+  const downloadReport = () => {
+    if (!importOutcome) return;
+    const csv = collectionImportReport(
+      headers,
+      importOutcome.failures,
+      [
+        recoveryText("Fila de origen"),
+        recoveryText("Estado"),
+        recoveryText("Motivo"),
+      ],
+      failureStatus,
+      failureReason,
+    );
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "collection-import-errors.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const updateFailureValue = (
+    position: number,
+    index: number,
+    value: string,
+  ) => {
+    setImportOutcome(
+      (previous) =>
+        previous && {
+          ...previous,
+          failures: previous.failures.map((failure) =>
+            failure.position === position
+              ? {
+                  ...failure,
+                  values: failure.values.map((v, i) =>
+                    i === index ? value : v,
+                  ),
+                }
+              : failure,
+          ),
+        },
+    );
+  };
+
   const handleCreate = async () => {
     setBusy(true);
+    setConfirmClose(false);
     setError("");
     let collection = createdObject;
 
@@ -505,94 +668,24 @@ export function CollectionImportWizard({
         collection = await createCollection();
         setCreatedObject(collection);
       }
-      if (importOutcome) {
+      if (importRun.current) {
+        const run = importRun.current;
+        const failures = await finishImport(collection, run);
+        if (run.recovery || failures || omittedRows) return;
+      } else if (importOutcome) {
         await onCreated(collection.name, collection);
         return;
-      }
-
-      if (importRows && spreadsheet && spreadsheet.rows.length > 0) {
-        const mapping = Object.fromEntries(
-          includedColumns.map(({ originalHeader, key }) => [
-            originalHeader,
-            key,
-          ]),
-        );
-        const checkpoint = importCheckpoint.current;
-        const importPath = `/import/${encodeURIComponent(collection.name)}`;
-        const batches = importPlan?.batches ?? [];
-        for (let b = checkpoint.nextBatch; b < batches.length; b++) {
-          const { csv, count, through } = batches[b];
-          const currentBatch = b + 1;
-
-          setImportProgress(
-            Math.round(((through - count) / plannedRecords) * 100),
-          );
-          setStatusMessage(
-            batches.length > 1
-              ? t(
-                  "Importando lote %{v1} de %{v2} (%{v3} de %{v4} registros)...",
-                  {
-                    v1: currentBatch,
-                    v2: batches.length,
-                    v3: through,
-                    v4: plannedRecords,
-                  },
-                )
-              : t("Importando %{v1} registros en %{v2}...", {
-                  v1: count,
-                  v2: collectionLabel,
-                }),
-          );
-
-          if (!checkpoint.importId) {
-            const preview = await api<{ importId: string }>(
-              `${importPath}/preview`,
-              "POST",
-              { csv, mapping },
-            );
-            if (!preview?.importId)
-              throw new Error(t("No se pudo validar el lote de importación."));
-            checkpoint.importId = preview.importId;
-          }
-          const confirmed = await api<ImportBatchResult>(
-            `${importPath}/commit`,
-            "POST",
-            { csv, mapping, importId: checkpoint.importId },
-          );
-          const counts = confirmed?.summary;
-          if (
-            !counts ||
-            ![counts.created, counts.skipped, counts.errors].every(
-              (count) => Number.isInteger(count) && count >= 0,
-            ) ||
-            !Array.isArray(confirmed.data)
-          )
-            throw new Error(t("No se pudo confirmar el resultado del lote."));
-          const previous = checkpoint.outcome;
-          checkpoint.outcome = {
-            created: previous.created + counts.created,
-            skipped: previous.skipped + counts.skipped,
-            errors: previous.errors + counts.errors,
-            firstError:
-              previous.firstError ??
-              confirmed.data.find((row) => row.status === "error" && row.error)
-                ?.error,
-          };
-          checkpoint.nextBatch = b + 1;
-          checkpoint.importId = undefined;
-        }
-        setImportProgress(100);
-        const { outcome } = checkpoint;
-        const oversized = importPlan?.oversized ?? 0;
-        if (omittedRows || outcome.skipped || outcome.errors || oversized) {
-          setImportOutcome({
-            ...outcome,
-            skipped: outcome.skipped + omittedRows,
-            errors: outcome.errors + oversized,
-            firstError: oversizedMessage ?? outcome.firstError,
-          });
-          return;
-        }
+      } else if (importRows && spreadsheet && spreadsheet.rows.length > 0) {
+        const plan = importPlan ?? { batches: [], oversized: [] };
+        const run: ImportRun = {
+          batches: plan.batches,
+          nextBatch: 0,
+          created: 0,
+          failures: new Map(plan.oversized.map((f) => [f.position, f])),
+        };
+        importRun.current = run;
+        const failures = await finishImport(collection, run);
+        if (failures || omittedRows) return;
       }
 
       toast.success(
@@ -617,7 +710,14 @@ export function CollectionImportWizard({
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (open || busy) return;
+        if (importPending) setConfirmClose(true);
+        else onClose();
+      }}
+    >
       <DialogContent className="import-wizard-dialog">
         <DialogHeader className="import-wizard-header">
           <div className="import-wizard-title-row">
@@ -696,6 +796,25 @@ export function CollectionImportWizard({
         </DialogHeader>
 
         <div className="import-wizard-body">
+          {confirmClose && (
+            <div role="alert" className="wizard-card-option">
+              <p>
+                {recoveryText(
+                  "Si cierras ahora se perderá el progreso de reanudación. Revisa la colección antes de iniciar otra importación.",
+                )}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setConfirmClose(false)}
+              >
+                {recoveryText("Seguir en el asistente")}
+              </Button>
+              <Button type="button" variant="outline" onClick={onClose}>
+                {recoveryText("Cerrar y perder la reanudación")}
+              </Button>
+            </div>
+          )}
           {error && (
             <div
               role="alert"
@@ -1337,11 +1456,6 @@ export function CollectionImportWizard({
                         },
                       )}
                     </p>
-                    {importOutcome.firstError && (
-                      <p className="text-sm text-muted-foreground">
-                        {importOutcome.firstError}
-                      </p>
-                    )}
                   </div>
                 </div>
               ) : (
@@ -1383,7 +1497,7 @@ export function CollectionImportWizard({
                         {t(
                           "Registros que exceden el tamaño máximo por lote (%{v1}).",
                           {
-                            v1: importPlan?.oversized ?? 0,
+                            v1: importPlan?.oversized.length ?? 0,
                           },
                         )}
                       </p>
@@ -1395,6 +1509,123 @@ export function CollectionImportWizard({
                     disabled={busy || Boolean(createdObject)}
                   />
                 </div>
+              )}
+
+              {importOutcome && importOutcome.failures.length > 0 && (
+                <section
+                  className="import-recovery"
+                  aria-label={recoveryText("Filas para revisar")}
+                >
+                  <h3>{recoveryText("Filas para revisar")}</h3>
+                  <p>
+                    {recoveryText(
+                      "Corrige los valores y selecciona las filas que quieres reintentar. Las filas importadas no se enviarán de nuevo.",
+                    )}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={downloadReport}
+                    disabled={busy || importPending}
+                  >
+                    <Download size={16} />
+                    {recoveryText("Descargar reporte de errores")}
+                  </Button>
+                  <div className="import-recovery-rows">
+                    {importOutcome.failures
+                      .slice(recoveryPage * 20, (recoveryPage + 1) * 20)
+                      .map((failure) => (
+                        <fieldset
+                          key={failure.position}
+                          disabled={busy || importPending}
+                        >
+                          <legend>
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={selectedRows.has(failure.position)}
+                                aria-label={recoveryText(
+                                  "Seleccionar fila %{position}",
+                                  { position: failure.position },
+                                )}
+                                onChange={(event) => {
+                                  const checked = event.target.checked;
+                                  setSelectedRows((previous) => {
+                                    const next = new Set(previous);
+                                    if (checked) next.add(failure.position);
+                                    else next.delete(failure.position);
+                                    return next;
+                                  });
+                                }}
+                              />
+                              {recoveryText("Fila %{position}", {
+                                position: failure.position,
+                              })}
+                            </label>
+                          </legend>
+                          <p>
+                            {failureStatus(failure)}: {failureReason(failure)}
+                          </p>
+                          <div className="import-recovery-fields">
+                            {includedColumns.map(
+                              ({ label, originalHeader }, index) => (
+                                <label key={originalHeader}>
+                                  <span>{label}</span>
+                                  <textarea
+                                    value={failure.values[index] ?? ""}
+                                    onChange={(event) =>
+                                      updateFailureValue(
+                                        failure.position,
+                                        index,
+                                        event.target.value,
+                                      )
+                                    }
+                                  />
+                                </label>
+                              ),
+                            )}
+                          </div>
+                        </fieldset>
+                      ))}
+                  </div>
+                  {importOutcome.failures.length > 20 && (
+                    <div className="import-recovery-actions">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={recoveryPage === 0 || busy}
+                        onClick={() => setRecoveryPage((page) => page - 1)}
+                      >
+                        {recoveryText("Página anterior")}
+                      </Button>
+                      <span>
+                        {recoveryText("Página %{page} de %{total}", {
+                          page: recoveryPage + 1,
+                          total: Math.ceil(importOutcome.failures.length / 20),
+                        })}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={
+                          (recoveryPage + 1) * 20 >=
+                            importOutcome.failures.length || busy
+                        }
+                        onClick={() => setRecoveryPage((page) => page + 1)}
+                      >
+                        {recoveryText("Página siguiente")}
+                      </Button>
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={retryRejected}
+                    disabled={busy || importPending || selectedRows.size === 0}
+                  >
+                    {recoveryText("Reintentar filas seleccionadas")}
+                  </Button>
+                </section>
               )}
 
               {busy && !importOutcome && (
@@ -1516,15 +1747,17 @@ export function CollectionImportWizard({
                 ) : (
                   <>
                     <Sparkles size={16} />
-                    {importOutcome
-                      ? t("Abrir pantalla")
-                      : createdObject
-                        ? t("Reanudar importación")
-                        : plannedRecords > 0
-                          ? t("Crear e Importar %{v1} registros", {
-                              v1: plannedRecords,
-                            })
-                          : t("Crear Colección y Pantalla")}
+                    {importPending
+                      ? t("Reanudar importación")
+                      : importOutcome
+                        ? t("Abrir pantalla")
+                        : createdObject
+                          ? t("Reanudar importación")
+                          : plannedRecords > 0
+                            ? t("Crear e Importar %{v1} registros", {
+                                v1: plannedRecords,
+                              })
+                            : t("Crear Colección y Pantalla")}
                   </>
                 )}
               </Button>

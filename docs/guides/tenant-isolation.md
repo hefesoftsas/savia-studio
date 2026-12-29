@@ -518,7 +518,7 @@ login and clear its session even when only one tenant is used.
 
 ## Local checks
 
-Run `node --test scripts/tenant-only-migration.test.mjs` for populated SQLite
+Run `bun test --isolate --timeout=90000 scripts/tenant-only-migration.test.mjs` for populated SQLite
 fixtures, collision rollback, permission conflicts, credentials, and widgets.
 Run the API/admin suites for workspace selection, forms, permissions and routes.
 

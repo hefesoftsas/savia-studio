@@ -402,6 +402,182 @@ describe("admin OAuth bridge", () => {
     },
   );
 
+  const authorizePath = "http://127.0.0.1:8787/api/auth/admin/authorize";
+
+  it.each(["network", 502, 503, 504])(
+    "recovers one transient metadata failure (%s) before creating a single authorization",
+    async (failure) => {
+      const authFetch = vi.fn(async (request: Request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/_internal/oauth/admin-client") {
+          if (authFetch.mock.calls.length === 1) {
+            if (failure === "network") throw new Error("connection reset");
+            return new Response("upstream unavailable", {
+              status: Number(failure),
+            });
+          }
+          return Response.json(adminClient);
+        }
+        return Response.json({ redirect: true, url: "/api/auth/login" });
+      });
+      const app = createApiShell(env.DB, undefined, { fetch: authFetch });
+      const response = await app.request(authorizePath);
+      expect(response.status).toBe(302);
+      expect(
+        authFetch.mock.calls.map(([r]) => [r.method, new URL(r.url).pathname]),
+      ).toEqual([
+        ["GET", "/_internal/oauth/admin-client"],
+        ["GET", "/_internal/oauth/admin-client"],
+        ["GET", "/api/auth/oauth2/authorize"],
+      ]);
+      expect(
+        await env.DB.prepare(
+          "SELECT count(*) AS n FROM admin_oauth_transactions",
+        ).first("n"),
+      ).toBe(1);
+    },
+  );
+
+  it.each([400, 401, 403, 429, 500, 503])(
+    "does not immediately repeat a refused lookup or ignore Retry-After (%s)",
+    async (status) => {
+      const authFetch = vi.fn(
+        async () =>
+          new Response("provider detail", {
+            status,
+            headers: status === 503 ? { "retry-after": "15" } : {},
+          }),
+      );
+      const response = await createApiShell(env.DB, undefined, {
+        fetch: authFetch,
+      }).request(authorizePath);
+      expect(response.status).toBe(503);
+      expect(authFetch).toHaveBeenCalledOnce();
+      expect(response.headers.get("server-timing")).toMatch(
+        /^oauth_client;dur=[\d.]+$/,
+      );
+      expect(
+        await env.DB.prepare(
+          "SELECT state FROM admin_oauth_transactions",
+        ).first(),
+      ).toBeNull();
+    },
+  );
+
+  it("bounds the second read by the original deadline, including a stalled body", async () => {
+    let attempts = 0;
+    const authFetch = vi.fn(async () => {
+      if (++attempts === 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        return new Response(null, { status: 502 });
+      }
+      return new Response(new ReadableStream());
+    });
+    const app = createApiShell(env.DB, undefined, { fetch: authFetch });
+    vi.useFakeTimers();
+    try {
+      const pending = app.request(authorizePath);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect((await pending).status).toBe(503);
+      expect(attempts).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(
+      await env.DB.prepare(
+        "SELECT state FROM admin_oauth_transactions",
+      ).first(),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["es-CO", "Volver a intentar"],
+    ["en-US", "Try again"],
+    ["pt-BR", "Tentar novamente"],
+  ])(
+    "offers a safe manual retry for a %s browser without replaying authorization",
+    async (language, button) => {
+      const authFetch = vi.fn(async (request: Request) =>
+        new URL(request.url).pathname === "/_internal/oauth/admin-client"
+          ? Response.json(adminClient)
+          : new Response("private upstream failure", { status: 503 }),
+      );
+      const app = createApiShell(env.DB, undefined, { fetch: authFetch });
+      const response = await app.request(
+        authorizePath + "?resume=studio&injected=bad-destination.invalid",
+        {
+          headers: {
+            accept: "text/html,application/xhtml+xml",
+            "sec-fetch-dest": "document",
+            "accept-language": language,
+            cookie: "private-test-cookie=123",
+          },
+        },
+      );
+      expect(response.status).toBe(503);
+      expect(authFetch).toHaveBeenCalledTimes(2);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("server-timing")).toMatch(
+        /^oauth_client;dur=[\d.]+, oauth_transaction;dur=[\d.]+, oauth_authorize;dur=[\d.]+$/,
+      );
+      expect(response.headers.get("content-type")).toContain("text/html");
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(response.headers.get("content-security-policy")).toContain(
+        "frame-ancestors 'none'",
+      );
+      expect(response.headers.has("set-cookie")).toBe(false);
+      expect(response.headers.has("location")).toBe(false);
+      const page = await response.text();
+      expect(page).toContain('<a href="">' + button + "</a>");
+      expect(page).not.toMatch(
+        /private-test-cookie|bad-destination|private upstream|<script|state=|code_challenge|refresh/i,
+      );
+    },
+  );
+
+  it.each([
+    ["application/json", "document"],
+    ["text/html;q=0,application/json", "document"],
+    ["text/html", "empty"],
+  ])(
+    "keeps the API failure contract for %s requests to %s",
+    async (accept, destination) => {
+      const authFetch = vi.fn(async () => new Response(null, { status: 502 }));
+      const response = await createApiShell(env.DB, undefined, {
+        fetch: authFetch,
+      }).request(authorizePath, {
+        headers: { accept, "sec-fetch-dest": destination },
+      });
+      expect(authFetch).toHaveBeenCalledTimes(2);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: {
+          code: "AUTHENTICATION_UNAVAILABLE",
+          message: "Authentication service is unavailable",
+        },
+      });
+    },
+  );
+
+  it("reports a failed state write without leaking database details or contacting the authorization endpoint", async () => {
+    const database = {
+      prepare: env.DB.prepare.bind(env.DB),
+      batch: async () => {
+        throw new Error("private storage details");
+      },
+    } as unknown as D1Database;
+    const authFetch = vi.fn(async () => Response.json(adminClient));
+    const response = await createApiShell(database, undefined, {
+      fetch: authFetch,
+    }).request(authorizePath);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("server-timing")).toMatch(
+      /^oauth_client;dur=[\d.]+, oauth_transaction;dur=[\d.]+$/,
+    );
+    expect(authFetch).toHaveBeenCalledOnce();
+    expect(await response.text()).not.toContain("private storage details");
+  });
+
   it("allows a slow Auth cold start before redirecting a branch Preview login", async () => {
     const canonicalHost = "savia-preview-feat-test.account.workers.dev";
     const origin = `https://${canonicalHost}`;

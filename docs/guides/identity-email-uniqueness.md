@@ -4,6 +4,12 @@ Savia prevents a new active principal from using another active principal's emai
 
 The identity repository checks before an authentication principal is created or changes email. User provisioning checks before creating the Better Auth account or sending a password setup message. A conflict returns HTTP 409 with code `IDENTITY_EMAIL_CONFLICT`; administrators must resolve the conflicting identity explicitly. Successful repeat logins with the same issuer and subject retain the principal ID and assignments. If the normalized email and display name are unchanged, the login does not rewrite the principal's `updated_at`; changed profile data is persisted. An inactive principal is not automatically reactivated by login.
 
+Two requests for the same first login can arrive together. If an email becomes
+occupied after the initial lookup, Savia reads the authenticated issuer and
+subject again. Both requests can use the principal only when that lookup
+returns the exact row that owns the email. A different issuer or subject
+still produces a conflict.
+
 Tenant creation with `initialUser` provisions a new authentication account. If
 the email already exists in Better Auth, the private provisioning bridge returns
 the same HTTP 409 conflict instead of throwing an unhandled service error. The

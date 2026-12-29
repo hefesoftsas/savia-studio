@@ -56,7 +56,7 @@ async function buildIdentity({
   repository,
   revision,
   tree,
-  pnpmVersion,
+  bunVersion,
   env = process.env,
 }) {
   if (
@@ -88,14 +88,14 @@ async function buildIdentity({
       "apps/admin",
       "packages",
       "package.json",
-      "pnpm-lock.yaml",
-      "pnpm-workspace.yaml",
+      "bun.lock",
+      "bunfig.toml",
     ],
     { cwd: checkout },
   );
   if (changedInputs)
     throw new Error("Preview frontend build inputs differ from the Git tree");
-  if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(pnpmVersion))
+  if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(bunVersion))
     throw new Error("The Preview frontend package manager version is invalid");
   const buildEnvironment = Object.keys(env)
     .filter((key) => key.startsWith("VITE_") || publicBuildKeys.has(key))
@@ -114,7 +114,7 @@ async function buildIdentity({
       revision,
       tree,
       nodeVersion: process.version,
-      pnpmVersion,
+      bunVersion,
       buildEnvironmentSha256: sha256(
         JSON.stringify({
           values: buildEnvironment,

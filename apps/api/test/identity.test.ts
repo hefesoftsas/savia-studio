@@ -4028,6 +4028,47 @@ describe("Identity and access", () => {
     expect(users?.total).toBe(1);
   });
 
+  it("rechecks the exact login when a concurrent insert wins after the subject lookup", async () => {
+    const identity = {
+      issuer: "savia:better-auth",
+      subject: "same-session-window",
+      email: "session-window@savia.test",
+      displayName: "Two tabs",
+    };
+    const winner = await upsertPrincipal(env.DB, identity);
+    // Reproduce an empty initial subject read. All subsequent queries see the
+    // row committed by the other request, including the email availability check.
+    let firstRead = true;
+    const lagging = new Proxy(env.DB, {
+      get(target, key) {
+        if (key !== "prepare") return Reflect.get(target, key, target);
+        return (query: string) => {
+          if (firstRead && /^select\b/i.test(query)) {
+            firstRead = false;
+            return target.prepare(`SELECT * FROM (${query}) WHERE 0`);
+          }
+          return target.prepare(query);
+        };
+      },
+    });
+    const same = await upsertPrincipal(lagging, {
+      ...identity,
+      email: " SESSION-WINDOW@SAVIA.TEST ",
+    });
+    expect(firstRead).toBe(false);
+    expect(same).toEqual(winner);
+    for (const other of [
+      { issuer: "other:issuer" },
+      { subject: "other-user" },
+    ]) {
+      await expect(
+        upsertPrincipal(env.DB, { ...identity, ...other }),
+      ).rejects.toMatchObject({
+        code: "IDENTITY_EMAIL_CONFLICT",
+      });
+    }
+  });
+
   it("does not rewrite an unchanged principal during a repeated login", async () => {
     const identity = {
       issuer: "savia:better-auth",

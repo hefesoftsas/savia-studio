@@ -16,6 +16,27 @@ vi.mock("../api", () => ({
   api: vi.fn(),
 }));
 
+function commitResult(body: unknown, skipped = 0, errors = 0) {
+  const { csv, importId } = body as { csv: string; importId: string };
+  const { rows } = parseCsv(csv);
+  const data = rows.map((_, index) => ({
+    row: index + 2,
+    status:
+      index < errors
+        ? "error"
+        : index < errors + skipped
+          ? "skipped"
+          : "created",
+    ...(index < errors ? { error: "Cantidad inválida" } : {}),
+  }));
+  return {
+    importId,
+    total: rows.length,
+    data,
+    summary: { created: rows.length - skipped - errors, skipped, errors },
+  };
+}
+
 beforeEach(() => {
   (apiModule.api as any).mockImplementation((path: string) => {
     if (path === "/objects") {
@@ -84,6 +105,79 @@ describe("Spreadsheet Parser", () => {
 });
 
 describe("CollectionImportWizard Component", () => {
+  it("corrects only rejected source rows and resumes the same commit after a lost response", async () => {
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    const api = vi.mocked(apiModule.api);
+    const commits: { csv: string; importId: string }[] = [];
+    let previews = 0;
+    api.mockImplementation(async (path, method, body) => {
+      if (path === "/objects" && method === "POST")
+        return { data: objectSchema.parse(body) };
+      if (path.endsWith("/preview")) return { importId: `batch-${++previews}` };
+      if (path.endsWith("/commit")) {
+        const request = body as { csv: string; importId: string };
+        commits.push(request);
+        if (commits.length === 3) throw new Error("Connection lost");
+        const result = commitResult(request);
+        if (commits.length <= 2) {
+          const last = result.data.length - 1;
+          result.data[last].status = "error";
+          result.data[last].error = "Invalid name";
+          result.summary.created--;
+          result.summary.errors++;
+        }
+        return result;
+      }
+      return { data: [] };
+    });
+    render(<CollectionImportWizard onClose={vi.fn()} onCreated={onCreated} />);
+    const lines = Array.from({ length: 1001 }, (_, i) => `Name-${i + 1}`);
+    await user.upload(
+      document.querySelector<HTMLInputElement>('input[type="file"]')!,
+      new File([`Name\n${lines.join("\n")}\n`], "names.csv", {
+        type: "text/csv",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /Continuar a Pantalla/ }),
+    );
+    await user.click(screen.getByRole("button", { name: /Revisar Campos/ }));
+    await user.click(
+      screen.getByRole("button", { name: /Confirmar e Importar/ }),
+    );
+    await user.click(screen.getByRole("button", { name: /Crear e Importar/ }));
+    await screen.findByText("Fila 1002");
+    expect(screen.getByText("Fila 1001")).toBeInTheDocument();
+    const fields = screen.getAllByRole("textbox", { name: "Name" });
+    await user.clear(fields[0]);
+    await user.type(fields[0], "Corrected first");
+    await user.clear(fields[1]);
+    await user.type(fields[1], "Corrected second");
+    await user.click(
+      screen.getByRole("button", { name: "Reintentar filas seleccionadas" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Se interrumpió la comunicación",
+    );
+    expect(screen.getAllByRole("textbox", { name: "Name" })[0]).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "Reanudar importación" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent("1001 importados"),
+    );
+    expect(commits).toHaveLength(4);
+    expect(commits[2]).toEqual(commits[3]);
+    expect(parseCsv(commits[2].csv).rows).toEqual([
+      ["Corrected first"],
+      ["Corrected second"],
+    ]);
+    expect(previews).toBe(3);
+    await user.click(screen.getByRole("button", { name: "Abrir pantalla" }));
+    expect(onCreated).toHaveBeenCalledOnce();
+  });
+
   it("renders wizard header, stepper and dropzone on mount", async () => {
     const onClose = vi.fn();
     const onCreated = vi.fn();
@@ -131,8 +225,7 @@ describe("CollectionImportWizard Component", () => {
       if (path === "/objects" && method === "POST")
         return { data: objectSchema.parse(body) };
       if (path.endsWith("/preview")) return { importId: "headers-import" };
-      if (path.endsWith("/commit"))
-        return { data: [], summary: { created: 1, skipped: 0, errors: 0 } };
+      if (path.endsWith("/commit")) return commitResult(body);
       return { data: [] };
     });
 
@@ -232,8 +325,7 @@ describe("CollectionImportWizard Component", () => {
         return { data: savedCollection };
       }
       if (path.endsWith("/preview")) return { importId: "retry-import" };
-      if (path.endsWith("/commit"))
-        return { data: [], summary: { created: 1, skipped: 0, errors: 0 } };
+      if (path.endsWith("/commit")) return commitResult(body);
       return { data: [] };
     });
 
@@ -345,8 +437,7 @@ describe("CollectionImportWizard Component", () => {
     api.mockImplementation(async (path, method, body) => {
       if (path === "/objects" && method === "POST") return { data: body };
       if (path.endsWith("/preview")) return { importId: "inventory-import" };
-      if (path.endsWith("/commit"))
-        return { data: [], summary: { created: 2, skipped: 0, errors: 0 } };
+      if (path.endsWith("/commit")) return commitResult(body);
       return { data: [] };
     });
 
@@ -473,10 +564,7 @@ describe("CollectionImportWizard Component", () => {
           return Promise.resolve({ importId: "import_123" });
         }
         if (path.includes("/import") && path.includes("/commit")) {
-          return Promise.resolve({
-            data: [],
-            summary: { created: 2, skipped: 0, errors: 0 },
-          });
+          return Promise.resolve(commitResult(body));
         }
         return Promise.resolve({ data: [] });
       },
@@ -599,8 +687,7 @@ describe("CollectionImportWizard Component", () => {
         if (path === "/objects" && method === "POST")
           return { data: objectSchema.parse(body) };
         if (path.endsWith("/preview")) return { importId: "orders-import" };
-        if (path.endsWith("/commit"))
-          return { data: [], summary: { created: 2, skipped: 0, errors: 0 } };
+        if (path.endsWith("/commit")) return commitResult(body);
         return { data: [] };
       });
 
@@ -739,8 +826,7 @@ describe("CollectionImportWizard Component", () => {
         if (path === "/objects" && method === "POST")
           return { data: objectSchema.parse(body) };
         if (path.endsWith("/preview")) return { importId: "notes-import" };
-        if (path.endsWith("/commit"))
-          return { data: [], summary: { created: 1, skipped: 0, errors: 0 } };
+        if (path.endsWith("/commit")) return commitResult(body);
         return { data: [] };
       });
 
@@ -824,8 +910,7 @@ describe("CollectionImportWizard Component", () => {
         previews.push(request);
         return { importId: `size-batch-${previews.length}` };
       }
-      if (path.endsWith("/commit"))
-        return { data: [], summary: { created: 1, skipped: 0, errors: 0 } };
+      if (path.endsWith("/commit")) return commitResult(body);
       return { data: [] };
     });
 
@@ -856,7 +941,10 @@ describe("CollectionImportWizard Component", () => {
     expect(result).toHaveTextContent(
       "2 importados · 0 omitidos · 1 con errores",
     );
-    expect(result).toHaveTextContent(/registro 2 supera el tamaño máximo/i);
+    expect(await screen.findByText("Fila 3")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Supera el tamaño máximo por lote/i),
+    ).toBeInTheDocument();
     expect(previews.map(({ csv }) => parseCsv(csv).rows[0][0])).toEqual([
       "Primero",
       "Último",
@@ -908,16 +996,7 @@ describe("CollectionImportWizard Component", () => {
           const batch = Number(body.importId.at(-1));
           const skipped = partial && batch !== 2 ? 1 : 0;
           const errors = partial && batch === 2 ? 1 : 0;
-          return Promise.resolve({
-            summary: {
-              created: (batch === 3 ? 250 : 1000) - skipped - errors,
-              skipped,
-              errors,
-            },
-            data: errors
-              ? [{ row: 2, status: "error", error: "Cantidad inválida" }]
-              : [],
-          });
+          return Promise.resolve(commitResult(body, skipped, errors));
         }
         return Promise.resolve({ data: [] });
       },
@@ -964,7 +1043,7 @@ describe("CollectionImportWizard Component", () => {
 
     if (loseResponse) {
       expect(await screen.findByRole("alert")).toHaveTextContent(
-        "Connection interrupted",
+        "Se interrumpió la comunicación",
       );
       expect(previewCalls).toHaveLength(2);
       expect(onCreated).not.toHaveBeenCalled();
@@ -981,7 +1060,7 @@ describe("CollectionImportWizard Component", () => {
       expect(outcome).toHaveTextContent(
         /2247 importados.*2 omitidos.*1 con errores/i,
       );
-      expect(outcome).toHaveTextContent("Cantidad inválida");
+      expect(await screen.findByText(/Cantidad inválida/)).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Abrir pantalla" }));
     }
 

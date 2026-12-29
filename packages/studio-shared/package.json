@@ -7,7 +7,7 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 --environment=jsdom --parallel=2",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -21,7 +21,6 @@
     "@types/node": "^24.13.3",
     "jsdom": "^28.1.0",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.11",
     "react": "^19.2.8",
     "@types/react": "^19.2.18"
   },

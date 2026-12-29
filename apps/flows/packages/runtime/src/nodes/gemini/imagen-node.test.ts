@@ -3,38 +3,38 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { ImagenNode } from "./imagen-node";
 
-describe("ImagenNode", () => {
-  vi.mock("@google/genai", () => ({
-    GoogleGenAI: class MockGoogleGenAI {
-      models = {
-        generateImages: vi.fn().mockResolvedValue({
-          generatedImages: [
-            {
-              image: {
-                imageBytes: "aGVsbG8=", // "hello" in base64
-                mimeType: "image/png",
-              },
-              finishReason: "STOP",
-              safetyRatings: [],
+vi.mock("@google/genai", () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    models = {
+      generateImages: vi.fn().mockResolvedValue({
+        generatedImages: [
+          {
+            image: {
+              imageBytes: "aGVsbG8=", // "hello" in base64
+              mimeType: "image/png",
             },
-            {
-              image: {
-                imageBytes: "d29ybGQ=", // "world" in base64
-                mimeType: "image/png",
-              },
-              finishReason: "STOP",
-              safetyRatings: [],
-            },
-          ],
-          usageMetadata: {
-            promptTokenCount: 10,
-            totalTokenCount: 10,
+            finishReason: "STOP",
+            safetyRatings: [],
           },
-        }),
-      };
-    },
-  }));
+          {
+            image: {
+              imageBytes: "d29ybGQ=", // "world" in base64
+              mimeType: "image/png",
+            },
+            finishReason: "STOP",
+            safetyRatings: [],
+          },
+        ],
+        usageMetadata: {
+          promptTokenCount: 10,
+          totalTokenCount: 10,
+        },
+      }),
+    };
+  },
+}));
 
+describe("ImagenNode", () => {
   const nodeId = "imagen";
   const node = new ImagenNode({
     nodeId,

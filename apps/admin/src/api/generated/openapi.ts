@@ -14278,6 +14278,201 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/savia-flows/collection-outbox": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: {
+          tenant?: string;
+          cursor?: string;
+          limit?: number;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Collection delivery diagnostics */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              pending: number;
+              failed: number;
+              oldestPendingAgeMs: number | null;
+              oldestFailedAgeMs: number | null;
+              failures: {
+                id: string;
+                collection: string;
+                /** @enum {string} */
+                operation: "created" | "updated" | "deleted" | "restored";
+                attempts: number;
+                reviewable: boolean;
+                createdAt: number;
+                ageMs: number;
+                cause: {
+                  /** @enum {string} */
+                  category:
+                    | "admission_rejected"
+                    | "transport_unavailable"
+                    | "unknown";
+                  httpStatus?: number;
+                };
+              }[];
+              nextCursor: string | null;
+              /** @enum {string} */
+              recovery: "review" | "blocked";
+            };
+          };
+        };
+        /** @description Invalid diagnostic request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Forbidden */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/savia-flows/collection-outbox/recover": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            tenant: string;
+            eventId: string;
+            reason: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Reviewed delivery confirmed */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @enum {string} */
+              outcome: "delivered";
+            };
+          };
+        };
+        /** @description Invalid review */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Forbidden */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Event cannot be recovered safely */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+        /** @description Delivery is unconfirmed */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              error: {
+                code: string;
+                message: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/tenants/{tenantId}/agent-tools/screens": {
     parameters: {
       query?: never;

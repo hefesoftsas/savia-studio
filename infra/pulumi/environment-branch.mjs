@@ -158,8 +158,7 @@ export async function runBranchDeployment(
         "TEMP",
         "CI",
         "NODE_OPTIONS",
-        "PNPM_HOME",
-        "PNPM_CONFIG_STRICT_DEP_BUILDS",
+        "BUN_INSTALL",
       ].includes(key),
     ),
   );
@@ -193,7 +192,7 @@ export async function runBranchDeployment(
       sourceRoot === root &&
       env.SAVIA_RELEASE_ASSETS_PREBUILT !== "true"
     )
-      await run("pnpm", ["--filter", "@savia/admin", "run", "build"], {
+      await run("bun", ["run", "--cwd", "apps/admin", "build"], {
         cwd: sourceRoot,
         env: buildEnv,
       });

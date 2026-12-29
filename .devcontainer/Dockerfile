@@ -4,8 +4,8 @@ FROM node:22-bookworm
 RUN --mount=type=secret,id=proxy_ca \
     if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi \
     && apt-get update && apt-get install -y --no-install-recommends curl lsof ca-certificates git procps python3 make g++ zip unzip \
-    && rm -rf /var/lib/apt/lists/* \
-    && npm install --global pnpm@11.24.0
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 /usr/local/bin/bun /usr/local/bin/bun
 
 WORKDIR /workspace
 # Seed writable directories for Docker named volumes before the source bind mount.
@@ -48,7 +48,7 @@ RUN mkdir -p \
     /workspace/apps/auth/.wrangler \
     /workspace/apps/hook-executor/.wrangler \
     /workspace/apps/savia-request/.wrangler \
-    /home/node/.local/share/pnpm/store \
-    && chown -R node:node /workspace /home/node/.local
+    /home/node/.bun/install/cache \
+    && chown -R node:node /workspace /home/node/.bun
 USER node
 CMD ["sh", ".devcontainer/start.sh"]

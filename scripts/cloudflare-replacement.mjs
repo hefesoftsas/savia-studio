@@ -8,8 +8,8 @@ const execFileAsync = promisify(execFile);
 
 export async function runWrangler(...args) {
   return execFileAsync(
-    "pnpm",
-    ["--filter", "@savia/api", "exec", "wrangler", ...args],
+    "bun",
+    ["run", "--cwd", "apps/api", "wrangler", ...args],
     { cwd: process.cwd() },
   );
 }

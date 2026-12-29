@@ -1,15 +1,13 @@
 import { migrationStatements } from "./migration-statements";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import { createStudioApp } from "../src/index";
 import { installSolution } from "../src/solutions";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import { createExtensionRegistry } from "@savia/studio-shared/extension-package";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 const manifest = {
   format: "savia.solution",
   formatVersion: 1,
@@ -78,10 +76,7 @@ async function json(
   return payload;
 }
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))
     .sort())
@@ -809,4 +804,213 @@ it("requires the owner dependency for cross-package relations but permits local 
       .canInstall,
   ).toBe(true);
   await json(localTenant, "/solutions/install", "POST", related);
+});
+
+it("exports current portable schema separately and preserves the installed manifest", async () => {
+  const tenant = "current-export-source";
+  await json(tenant, "/solutions/install", "POST", manifest);
+  const original = await json(tenant, `/solutions/${manifest.id}/export`);
+  await json(tenant, "/records/appointments", "POST", {
+    name: "Private patient",
+  });
+  const object = (await json(tenant, "/objects")).data.find(
+    (o: any) => o.name === "appointments",
+  );
+  await json(tenant, "/objects/appointments", "PUT", {
+    ...object,
+    // The designer sends these defaults even for a single optional field.
+    config: {
+      ...makeConfig({
+        ...object.config.fields,
+        notes: {
+          type: "Textarea",
+          label: "Notas",
+          labels: { en: "Notes", pt: "Notas" },
+        },
+      }),
+      settings: {},
+      studio: { columns: 1, sections: [] },
+    },
+  });
+  const path = `/solutions/${manifest.id}/current-export`;
+  const result = (await json(tenant, path, "POST", { version: "1.1.0" })).data;
+  expect(result.changes).toContainEqual({
+    object: "appointments",
+    field: "notes",
+    kind: "added",
+  });
+  expect(result.manifest.objects[0].config.fields.notes.labels.en).toBe(
+    "Notes",
+  );
+  expect(JSON.stringify(result)).not.toContain("Private patient");
+  expect(await json(tenant, `/solutions/${manifest.id}/export`)).toEqual(
+    original,
+  );
+  expect(original.objects[0].config.fields.notes).toBeUndefined();
+  expect(
+    (await request(tenant, path, "POST", { version: "1.0.0" })).status,
+  ).toBe(409);
+  expect(
+    (await request(tenant, path, "POST", { version: "01.1.0" })).status,
+  ).toBe(422);
+  expect(
+    (await request("current-export-other", path, "POST", { version: "1.1.0" }))
+      .status,
+  ).toBe(404);
+
+  const destination = "current-export-destination";
+  expect(
+    (await json(destination, "/solutions/preview", "POST", result.manifest))
+      .data.canInstall,
+  ).toBe(true);
+  await json(destination, "/solutions/install", "POST", result.manifest);
+  expect((await json(destination, "/records/appointments")).total).toBe(0);
+  const imported = (await json(destination, "/objects")).data.find(
+    (o: any) => o.name === "appointments",
+  );
+  expect(imported.config.fields.notes.labels.en).toBe("Notes");
+  const collision = "current-export-collision";
+  await json(collision, "/solutions/install", "POST", manifest);
+  const conflicting = (await json(collision, "/objects")).data.find(
+    (o: any) => o.name === "appointments",
+  );
+  await json(collision, "/objects/appointments", "PUT", {
+    ...conflicting,
+    config: makeConfig({
+      name: { type: "Textbox", label: "Local name", required: true },
+    }),
+  });
+  const preview = (
+    await json(collision, "/solutions/preview", "POST", result.manifest)
+  ).data;
+  expect(preview.canInstall).toBe(false);
+  expect(preview.conflicts.join(" ")).toMatch(/personalizaciones/);
+  expect(
+    (await request(collision, "/solutions/install", "POST", result.manifest))
+      .status,
+  ).toBe(409);
+});
+
+it("rejects nonportable current configurations and external relationships explicitly", async () => {
+  const tenant = "current-export-strict";
+  await json(tenant, "/solutions/install", "POST", manifest);
+  const path = `/solutions/${manifest.id}/current-export`;
+  const object = (await json(tenant, "/objects")).data.find(
+    (o: any) => o.name === "appointments",
+  );
+  for (const extra of [
+    { settings: { privateToken: "hidden-credential" } },
+    { studio: { columns: 1, sections: [], capabilities: { update: true } } },
+    { studio: { requestPage: { endpoint: "hidden-endpoint" } } },
+  ]) {
+    await platform.env.DB.prepare(
+      "UPDATE studio_objects SET config=? WHERE tenant_id=? AND name=?",
+    )
+      .bind(
+        JSON.stringify({ ...object.config, ...extra }),
+        tenant,
+        "appointments",
+      )
+      .run();
+    const denied = await request(tenant, path, "POST", { version: "2.0.0" });
+    expect(denied.status).toBe(422);
+    expect(await denied.text()).not.toMatch(
+      /hidden-credential|hidden-endpoint/,
+    );
+  }
+  const config = structuredClone(object.config);
+  config.fields.name.config = {
+    pluginLookup: { sourceId: "private-connection" },
+  };
+  await platform.env.DB.prepare(
+    "UPDATE studio_objects SET config=? WHERE tenant_id=? AND name=?",
+  )
+    .bind(JSON.stringify(config), tenant, "appointments")
+    .run();
+  let response = await request(tenant, path, "POST", { version: "2.0.0" });
+  expect(response.status).toBe(422);
+  expect(await response.text()).toMatch(/no transportable/);
+  config.fields.name = {
+    type: "Dropdown",
+    label: "Relation",
+    config: { relation: "external" },
+  };
+  await platform.env.DB.prepare(
+    "UPDATE studio_objects SET config=? WHERE tenant_id=? AND name=?",
+  )
+    .bind(JSON.stringify(config), tenant, "appointments")
+    .run();
+  response = await request(tenant, path, "POST", { version: "2.0.0" });
+  expect(response.status).toBe(422);
+  expect(await response.text()).toMatch(/colección externa/);
+});
+
+it("preserves relationships inside the package and rejects restricted access", async () => {
+  const tenant = "current-export-relations";
+  const related = {
+    ...manifest,
+    objects: [
+      {
+        name: "teams",
+        label: "Teams",
+        description: "",
+        config: makeConfig({
+          name: { type: "Textbox", label: "Name" },
+        }),
+      },
+      {
+        name: "members",
+        label: "Members",
+        description: "",
+        config: makeConfig({
+          name: { type: "Textbox", label: "Name" },
+          team: {
+            type: "Dropdown",
+            label: "Team",
+            options: [],
+            config: { relation: "teams" },
+          },
+        }),
+      },
+    ],
+  };
+  await json(tenant, "/solutions/install", "POST", related);
+  const path = `/solutions/${manifest.id}/current-export`;
+  const exported = (await json(tenant, path, "POST", { version: "2.0.0" })).data
+    .manifest;
+  await json(
+    "current-export-related-destination",
+    "/solutions/install",
+    "POST",
+    exported,
+  );
+  const team = (
+    await json("current-export-related-destination", "/records/teams", "POST", {
+      name: "A",
+    })
+  ).data;
+  const member = (
+    await json(
+      "current-export-related-destination",
+      "/records/members",
+      "POST",
+      { name: "B", team: team.id },
+    )
+  ).data;
+  expect(member.team).toBe(team.id);
+  const response = await request(
+    tenant,
+    path,
+    "POST",
+    { version: "2.0.0" },
+    {
+      accessPolicy: {
+        principalId: "reader",
+        scope: "tenant:" + tenant,
+        revision: 1,
+        grants: [],
+      },
+    },
+  );
+  expect(response.status).toBe(403);
 });

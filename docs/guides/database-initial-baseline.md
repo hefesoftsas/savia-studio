@@ -72,7 +72,7 @@ recognize and skip the existing entry; fresh installations apply it once.
 This reconciliation does not reset data or rewrite the migration ledger.
 
 Keep the baseline immutable after this reset. Add a small forward migration for
-each subsequent change. `pnpm --filter @savia/db generate <change_name>` creates
+each subsequent change. `bun run --cwd packages/db generate <change_name>` creates
 an empty numbered SQL migration for review. Use `--> statement-breakpoint` between
 complete statements, never inside a trigger body. SQL is authoritative: the old
 partial Drizzle snapshots are removed so generation cannot recreate retired tables.

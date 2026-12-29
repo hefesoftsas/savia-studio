@@ -34,6 +34,13 @@ export type Mutation = {
   localSnapshot?: StudioRecord;
   quarantined?: boolean;
 };
+export class SyncAuthorizationError extends Error {}
+
+/** A request may only commit to the local access context that issued it. */
+export type SyncAccess = {
+  generation?: string;
+  policyIdentity?: string;
+};
 export type SyncState = {
   collection: string;
   /** Atomic record/index revision for snapshot-safe in-memory query caches. */

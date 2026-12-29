@@ -155,16 +155,16 @@ for backend_port in $backend_ports; do
 done
 require_free_port "$admin_port"
 
-pnpm --filter @savia/admin run build:downloads
+bun run --cwd apps/admin build:downloads
 
-CI=1 pnpm --filter @savia/api exec wrangler d1 migrations apply savia-agencies \
+CI=1 bun run --cwd apps/api wrangler d1 migrations apply savia-agencies \
   --local --config wrangler.jsonc
 
-pnpm --filter @savia/request run setup:local
-CI=1 pnpm --filter @savia/request run migrate:local
+bun run --cwd apps/savia-request setup:local
+CI=1 bun run --cwd apps/savia-request migrate:local
 
 if [ "$SAVIA_FLOWS_ENABLED" = "1" ]; then
-  pnpm flows:build
+  bun run flows:build
 fi
 
 if [ -n "${SAVIA_INTERNAL_BRIDGE_KEY:-}" ]; then
@@ -189,7 +189,7 @@ SAVIA_ADMIN_REDIRECT_URI="$admin_origin/auth/callback" \
   SAVIA_SMTP_ALLOW_INSECURE="${SAVIA_SMTP_ALLOW_INSECURE:-}" \
   SAVIA_SMTP_USERNAME="${SAVIA_SMTP_USERNAME:-}" \
   SAVIA_SMTP_PASSWORD="${SAVIA_SMTP_PASSWORD:-}" \
-  start_process Auth pnpm exec node scripts/dev-auth-runtime.mjs
+  start_process Auth bun run node scripts/dev-auth-runtime.mjs
 wait_for_service Auth http_is_ready http://127.0.0.1:8788/_internal/session
 
 if [ -n "${SAVIA_MCP_SHARED_SECRET:-}" ]; then
@@ -197,16 +197,16 @@ if [ -n "${SAVIA_MCP_SHARED_SECRET:-}" ]; then
     MCP_TRANSPORT=http MCP_HOST=127.0.0.1 MCP_PORT=8789 \
     SAVIA_API_URL=http://127.0.0.1:8787 \
     SAVIA_MCP_SHARED_SECRET="$SAVIA_MCP_SHARED_SECRET" \
-    pnpm --filter @savia/mcp start
+    bun run --cwd apps/mcp start
 fi
 
-start_process Hook-Executor pnpm --filter @savia/hook-executor exec wrangler dev --local \
+start_process Hook-Executor bun run --cwd apps/hook-executor wrangler dev --local \
   --ip 127.0.0.1 --port 8798 --inspector-port 9233 --config wrangler.jsonc
-start_process Request pnpm --filter @savia/request exec wrangler dev --local \
+start_process Request bun run --cwd apps/savia-request wrangler dev --local \
   --ip 127.0.0.1 --port 8797 --inspector-port 9232 --config wrangler.jsonc
 
 if [ "$SAVIA_FLOWS_ENABLED" = "1" ]; then
-  start_process Flows env "SAVIA_FLOWS_PUBLIC_ORIGIN=$admin_origin" pnpm flows:dev
+  start_process Flows env "SAVIA_FLOWS_PUBLIC_ORIGIN=$admin_origin" bun run flows:dev
   wait_for_service Flows http_is_ready http://127.0.0.1:8796/health
 fi
 
@@ -218,7 +218,7 @@ start_api() {
     SAVIA_INTERNAL_BRIDGE_KEY="$identity_bridge_key" \
     SAVIA_DISABLE_CAPTCHA=1 \
     SAVIA_MOCK_QUOTES="${SAVIA_MOCK_QUOTES:-1}" \
-    exec pnpm exec node scripts/dev-api-runtime.mjs
+    exec bun run node scripts/dev-api-runtime.mjs
 }
 start_process API start_api
 wait_for_service API http_is_ready http://127.0.0.1:8787/health api_is_ready
@@ -227,7 +227,7 @@ wait_for_service Request private_http_is_ready http://127.0.0.1:8797/api/health 
 wait_for_service Hook-Executor private_http_is_ready http://127.0.0.1:8798/execute \
   404 'Not found'
 start_process Admin env SAVIA_DEV_USE_LOCAL_API=true \
-  pnpm --filter @savia/admin exec vite --host "$admin_host" \
+  bun run --cwd apps/admin vite --host "$admin_host" \
   --port "$admin_port" --strictPort
 
 while [ -n "$processes" ]; do

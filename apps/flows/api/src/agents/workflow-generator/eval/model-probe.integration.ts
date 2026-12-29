@@ -15,7 +15,8 @@ import type { Bindings } from "../../../context";
  * Deliberately tiny — a six-word prompt and a low token ceiling. If a request
  * this small times out, size is not the problem.
  *
- *   pnpm --filter '@savia/flows-api' eval:probe
+ * This upstream provider evaluation is archived. Savia's local Bun suites
+ * exercise the generator with isolated fixtures.
  */
 
 const bindings = env as unknown as Bindings;

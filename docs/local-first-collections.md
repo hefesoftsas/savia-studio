@@ -84,6 +84,21 @@ edit. Deletion tombstones must remain until an explicit cursor reset/retention
 protocol is implemented. A cursor and its downloaded records commit together.
 Local pending edits are protected from incoming remote versions.
 
+Before applying a response, Studio compares the current authorization and
+policy with those that issued the request. A downloaded page must also match
+the active collection, schema, capability and starting cursor. The checks and
+writes share one IndexedDB transaction. A late response cannot restore data
+after another tab revokes access or discard a newer session after a denial.
+Edits made while a valid page is in flight keep their local values.
+
+Studio validates catalog entries, page structure, removal IDs and cursor
+progress before replacing local state. A single-record push needs the
+expected ID and a positive integer version before dependent edits can advance.
+An invalid acknowledgement leaves the original operation queued for replay.
+The server checks a supplied policy revision even on the first page. A
+workspace catalog requires both page and collection reads. Direct record
+access follows the separate [collection grants](permissions.md#permission-semantics).
+
 A presentation-only form publication updates the collection metadata in the
 manifest without advancing the record journal. The browser refreshes that
 metadata and keeps its cursor and queued edits. It rebuilds local sort keys
@@ -206,6 +221,17 @@ PostgreSQL before rolling out the new server. It keeps the permission revision
 stable for verified presentation changes. Older publishers and unverified
 configuration updates still invalidate the revision. Standalone Studio does
 not install the core access trigger.
+
+Apply `0140_studio_workflow_publication.sql` next for core D1 or PostgreSQL.
+Standalone Studio uses `0084_studio_workflow_publication.sql`. These changes
+keep schema rewrites out of native workflow update triggers. They do not
+remove earlier events or backfill records. See the
+[publication review](guides/studio-reliability.md#review-a-publication).
+
+Core deployments also need `0141_savia_flows_recovery.sql` before enabling
+the [collection diagnostics and reviewed recovery](guides/savia-flows.md#collection-delivery-diagnostics).
+Apply migrations before the corresponding server release and deploy the
+Flows recovery endpoint before exposing the operator action in Admin.
 
 Apply `packages/db/migrations/0053_local_sync.sql` before deploying the API, and
 `packages/studio-server/migrations/0015_local_sync.sql` for standalone Studio databases.

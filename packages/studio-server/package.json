@@ -8,8 +8,9 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "test": "vitest run $VITEST_SHARD_ARGS",
-    "typecheck": "tsc --noEmit"
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 --timings=../../scripts/studio-server-test-durations.json",
+    "typecheck": "tsc --noEmit",
+    "test:workflows": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/workflows.test.ts ./test/workflow-webhooks.test.ts ./test/workflow-webhook-transport.test.ts"
   },
   "dependencies": {
     "@savia/studio-shared": "workspace:*",
@@ -21,8 +22,8 @@
   "devDependencies": {
     "@cloudflare/workers-types": "5.20260901.1",
     "@types/node": "^24.13.3",
+    "miniflare": "5.20260828.0-alpha",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.11",
     "wrangler": "^4.127.1"
   }
 }

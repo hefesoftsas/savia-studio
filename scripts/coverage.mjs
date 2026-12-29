@@ -11,12 +11,23 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
-import libCoverage from "istanbul-lib-coverage";
-import libReport from "istanbul-lib-report";
-import reports from "istanbul-reports";
+import {
+  lcovFiles,
+  lineSummary,
+  mergeCoverage,
+  parseLcov,
+  sourceInventory,
+  writeIndex,
+  writeReports,
+} from "./bun-tests/coverage-lines.mjs";
+
+export { mergeCoverage };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = join(root, "coverage");
+const shardCounts = { admin: 6, api: 3, studio: 2 };
+const groups = new Set(["admin", "api", "core", "service", "studio"]);
+const digest = (data) => createHash("sha256").update(data).digest("hex");
 
 export function discoverProjects() {
   return ["apps", "packages"]
@@ -46,23 +57,17 @@ export function discoverProjects() {
           return {
             path,
             group,
-            provider: pkg.devDependencies?.["@cloudflare/vitest-plugin"]
-              ? "istanbul"
-              : "v8",
-            hasTests: Boolean(pkg.scripts?.test?.includes("vitest")),
+            hasTests: Boolean(pkg.scripts?.test),
+            workers: Boolean(
+              pkg.scripts?.test?.includes("scripts/bun-tests/workers/run.ts"),
+            ),
           };
         }),
     )
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
-export function mergeCoverage(maps) {
-  const merged = libCoverage.createCoverageMap({});
-  for (const map of maps) merged.merge(map);
-  return merged;
-}
-
-function sourceFingerprint() {
+export function sourceFingerprint() {
   const result = spawnSync(
     "git",
     [
@@ -73,12 +78,18 @@ function sourceFingerprint() {
       "--",
       "apps",
       "packages",
+      "scripts",
+      "patches",
+      "assets",
+      "infra",
+      "store-ports",
       "package.json",
-      "pnpm-lock.yaml",
-      "pnpm-workspace.yaml",
-      "scripts/coverage.mjs",
+      "bun.lock",
+      "bunfig.toml",
+      "tsconfig.json",
+      ".github/workflows/coverage.yml",
     ],
-    { cwd: root, encoding: "utf8" },
+    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   if (result.status !== 0)
     throw new Error("Cannot fingerprint coverage sources: git ls-files failed");
@@ -86,20 +97,26 @@ function sourceFingerprint() {
   for (const file of [
     ...new Set(result.stdout.split("\0").filter(Boolean)),
   ].sort()) {
-    hash.update(file).update("\0");
-    hash.update(
-      existsSync(join(root, file))
-        ? readFileSync(join(root, file))
-        : "<deleted>",
-    );
-    hash.update("\0");
+    hash
+      .update(file)
+      .update("\0")
+      .update(
+        existsSync(join(root, file))
+          ? readFileSync(join(root, file))
+          : "<deleted>",
+      )
+      .update("\0");
   }
   return hash.digest("hex");
 }
 
 export function coverageIssues(projects, statuses, fingerprint) {
   const issues = [];
-  for (const { path } of projects) {
+  const known = new Set(projects.map((p) => p.path));
+  for (const s of statuses)
+    if (!known.has(s.project)) issues.push(`Unexpected project: ${s.project}`);
+  for (const project of projects) {
+    const { path, group } = project;
     const runs = statuses.filter((s) => s.project === path);
     if (!runs.length) {
       issues.push(`${path}: missing report`);
@@ -109,12 +126,23 @@ export function coverageIssues(projects, statuses, fingerprint) {
       issues.push(
         `${path}: stale or incompatible source snapshot; rerun coverage`,
       );
-    if (runs.some((s) => s.exitCode !== 0 || !s.hasReport))
+    if (
+      runs.some(
+        (s) =>
+          s.exitCode !== 0 ||
+          !s.hasReport ||
+          (project.hasTests === false
+            ? !s.noTests
+            : !s.hasCoverage || s.noTests),
+      )
+    )
       issues.push(`${path}: failed tests or missing coverage`);
     if (runs.length === 1 && runs[0].shard === "full") continue;
     const parts = runs.map((s) => /^(\d+)\/(\d+)$/.exec(s.shard));
     const total = Number(parts[0]?.[2]);
     if (
+      !total ||
+      (shardCounts[group] && total !== shardCounts[group]) ||
       parts.some(
         (p) =>
           !p ||
@@ -123,80 +151,120 @@ export function coverageIssues(projects, statuses, fingerprint) {
           Number(p[1]) > total,
       ) ||
       runs.length !== total ||
-      new Set(parts.map((p) => p?.[1])).size !== total
-    ) {
+      new Set(parts.map((p) => Number(p?.[1]))).size !== total
+    )
       issues.push(`${path}: missing, duplicate, or incompatible shards`);
-    }
   }
   return issues;
 }
 
+function loadStatus(directory) {
+  const status = JSON.parse(
+    readFileSync(join(directory, "status.json"), "utf8"),
+  );
+  const file = join(directory, "coverage-final.json");
+  let report;
+  try {
+    if (existsSync(file)) {
+      const contents = readFileSync(file, "utf8");
+      if (digest(contents) !== status.reportSha256)
+        throw new Error("coverage digest mismatch");
+      report = mergeCoverage([JSON.parse(contents)]);
+      const prefix = status.project + "/src/";
+      if (
+        Object.keys(report.files).some(
+          (p) => !p.startsWith(prefix) || !existsSync(join(root, p)),
+        )
+      )
+        throw new Error("coverage contains an unknown source file");
+    }
+  } catch (error) {
+    console.error(`${directory}: ${error.message}`);
+    report = undefined;
+  }
+  return {
+    status: {
+      ...status,
+      hasReport: Boolean(report),
+      hasCoverage: Boolean(report && lineSummary(report).total),
+    },
+    report,
+  };
+}
+
 function report() {
   const raw = join(output, "raw");
-  const statuses = [];
-  const maps = [];
+  const statuses = [],
+    reports = [],
+    issues = [];
+  const fingerprint = sourceFingerprint();
   for (const name of existsSync(raw) ? readdirSync(raw) : []) {
     const directory = join(raw, name);
-    if (!existsSync(join(directory, "status.json"))) continue;
-    const status = JSON.parse(
-      readFileSync(join(directory, "status.json"), "utf8"),
-    );
-    const file = join(directory, "coverage-final.json");
-    statuses.push({ ...status, hasReport: existsSync(file) });
-    if (existsSync(file)) maps.push(JSON.parse(readFileSync(file, "utf8")));
+    if (!existsSync(join(directory, "status.json"))) {
+      issues.push(`${name}: missing status`);
+      continue;
+    }
+    try {
+      const loaded = loadStatus(directory);
+      statuses.push(loaded.status);
+      if (loaded.report && loaded.status.fingerprint === fingerprint)
+        reports.push(loaded.report);
+    } catch (error) {
+      issues.push(`${name}: invalid status (${error.message})`);
+    }
   }
-  const issues = coverageIssues(
-    discoverProjects(),
-    statuses,
-    sourceFingerprint(),
-  );
-  const merged = mergeCoverage(maps);
-  const context = libReport.createContext({ dir: output, coverageMap: merged });
-  for (const name of ["html", "lcovonly", "json-summary", "text-summary"])
-    reports.create(name).execute(context);
-  const summary = merged.getCoverageSummary();
-  const lines = [
+  const projects = discoverProjects();
+  issues.push(...coverageIssues(projects, statuses, fingerprint));
+  const merged = mergeCoverage(reports);
+  rmSync(join(output, "files"), { recursive: true, force: true });
+  const inventory = sourceInventory(root, projects);
+  const result = writeReports(output, root, merged, inventory);
+  writeIndex(output, result, issues);
+  const { lines } = result.summary.total;
+  const linesText = [
     "# Test coverage",
     "",
     issues.length
-      ? "**INCOMPLETE / FAILED — these percentages are diagnostic, not the full baseline.**"
-      : "All workspace coverage runs completed successfully.",
+      ? "**INCOMPLETE / FAILED — these percentages are diagnostic.**"
+      : "All expected workspace coverage runs completed successfully.",
     "",
-    "Scope: each workspace's src JavaScript/TypeScript measured by its own Vitest suite, including untested files. Cross-workspace imports are credited in their owning workspace's suite only.",
+    "Scope: Bun instrumented lines in each owning workspace's loaded `src/` files. Unloaded files have no line map and are reported as unmeasured. Cross-workspace imports are credited only in their owning workspace.",
     "",
     "| Metric | Covered | Total | Coverage |",
     "| --- | ---: | ---: | ---: |",
+    `| lines | ${lines.covered} | ${lines.total} | ${lines.pct === null ? "unmeasured" : lines.pct + "%"} |`,
+    "",
+    `${result.unmeasured.length} source files are unmeasured. Function, statement and branch coverage are unavailable in Bun LCOV and are not estimated.`,
+    "",
+    "Test files, declarations, generated code, contract scripts, Rust, SQL, and store-ports are outside this scope.",
+    "",
+    "Open `index.html` for line detail and the unmeasured file list.",
   ];
-  for (const metric of ["lines", "statements", "functions", "branches"]) {
-    const value = summary[metric];
-    lines.push(
-      `| ${metric} | ${value.covered} | ${value.total} | ${value.pct}% |`,
-    );
-  }
-  lines.push(
-    "",
-    "Not measured: Node contract/script tests, Rust, SQL, store-ports, generated code, declarations, and test files.",
-    "",
-    "Download the coverage-report artifact and open index.html for the per-file report.",
-  );
   if (issues.length)
-    lines.push(
+    linesText.push(
       "",
       "## Incomplete runs",
       "",
-      ...issues.map((issue) => `- ${issue}`),
+      ...issues.map((i) => `- ${i}`),
     );
-  writeFileSync(join(output, "summary.md"), `${lines.join("\n")}\n`);
-  console.log(lines.join("\n"));
+  writeFileSync(join(output, "summary.md"), linesText.join("\n") + "\n");
+  console.log(linesText.join("\n"));
   return issues.length ? 1 : 0;
 }
 
-function run(values) {
-  const projects = discoverProjects().filter(
-    (project) => !values.group || project.group === values.group,
+export function selectProjects(projects, group) {
+  if (group !== undefined && !groups.has(group))
+    throw new Error(`Unknown coverage group: ${group}`);
+  const selected = projects.filter(
+    (p) => group === undefined || p.group === group,
   );
-  if (!projects.length)
-    throw new Error(`Unknown coverage group: ${values.group}`);
+  if (!selected.length && group !== "service")
+    throw new Error(`No projects found for coverage group: ${group ?? "all"}`);
+  return selected;
+}
+
+function run(values) {
+  const projects = selectProjects(discoverProjects(), values.group);
   if (
     values.shard &&
     (!values.group ||
@@ -204,8 +272,16 @@ function run(values) {
       Number(values.shard.split("/")[0]) > Number(values.shard.split("/")[1]))
   )
     throw new Error("Use --group with a valid --shard index/count");
+  if (!projects.length) {
+    if (values.shard) throw new Error("Cannot shard an empty coverage group");
+    console.log(
+      "No service workspaces in this checkout; no coverage runs required.",
+    );
+    return 0;
+  }
   if (!values.group) rmSync(output, { recursive: true, force: true });
   const fingerprint = sourceFingerprint();
+  const bun = process.versions.bun ? process.execPath : "bun";
   let failed = false;
   for (const project of projects) {
     const shard = values.shard ?? "full";
@@ -215,45 +291,93 @@ function run(values) {
       `${project.path.replaceAll("/", "-")}-${shard.replace("/", "-of-")}`,
     );
     rmSync(directory, { recursive: true, force: true });
-    const args = [
-      "exec",
-      "vitest",
-      "run",
-      "--maxWorkers=1",
-      "--testTimeout=60000",
-      "--hookTimeout=60000",
-      "--coverage.enabled",
-      `--coverage.provider=${project.provider}`,
-      "--coverage.include=src/**/*.{ts,tsx,js,jsx,mjs,cjs}",
-      "--coverage.exclude=**/*.d.ts",
-      "--coverage.exclude=**/*.{test,spec}.*",
-      "--coverage.exclude=**/{test,tests,__tests__,generated}/**",
-      "--coverage.reporter=json",
-      "--coverage.reportOnFailure",
-      `--coverage.reportsDirectory=${directory}`,
-    ];
-    if (!project.hasTests) args.push("--passWithNoTests");
-    if (values.shard) args.push(`--shard=${values.shard}`);
-    // The gateway's regular command limits discovery to test/.
-    if (project.path === "apps/connector-gateway") args.push("test");
-    console.log(`\nCoverage: ${project.path} (${shard})`);
-    const result = spawnSync("pnpm", args, {
-      cwd: join(root, project.path),
-      stdio: "inherit",
-      env: { ...process.env, SAVIA_COVERAGE: "1" },
-      timeout: 20 * 60 * 1000,
-    });
-    const exitCode = result.status ?? 1;
     mkdirSync(directory, { recursive: true });
+    const native = join(directory, "native");
+    const env = { ...process.env, SAVIA_COVERAGE: "1" };
+    const commands = [];
+    if (project.hasTests) {
+      if (project.workers) {
+        env.SAVIA_BUN_COVERAGE_DIR = native;
+        commands.push([
+          "run",
+          "--cwd",
+          project.path,
+          "test",
+          ...(values.shard ? [`--shard=${shard}`] : []),
+        ]);
+        // The backup gate has one dedicated test file outside the API runner.
+        if (
+          project.path === "apps/api" &&
+          (!values.shard || shard.startsWith("1/"))
+        )
+          commands.push([
+            join(root, "scripts/bun-tests/workers/run.ts"),
+            "api-backup",
+          ]);
+      } else {
+        commands.push([
+          "run",
+          "--cwd",
+          project.path,
+          "test",
+          "--coverage",
+          "--coverage-reporter=lcov",
+          `--coverage-dir=${native}`,
+          "--timeout=60000",
+          ...(values.shard ? [`--shard=${shard}`] : []),
+        ]);
+      }
+    }
+    console.log(`\nCoverage: ${project.path} (${shard})`);
+    let exitCode = 0;
+    for (const args of commands) {
+      const result = spawnSync(bun, args, {
+        cwd: root,
+        env,
+        stdio: "inherit",
+        timeout: 20 * 60 * 1000,
+      });
+      if (result.error) console.error(result.error.message);
+      if (result.status !== 0) exitCode = result.status || 1;
+    }
+    let reportSha256;
+    try {
+      const files = lcovFiles(native);
+      if (project.hasTests && !files.length)
+        throw new Error("Bun produced no LCOV reports");
+      const merged = mergeCoverage(
+        files.map((file) =>
+          parseLcov(readFileSync(file, "utf8"), {
+            root,
+            project: project.path,
+          }),
+        ),
+      );
+      if (project.hasTests && !lineSummary(merged).total)
+        throw new Error("Bun produced no owned source line coverage");
+      const contents = JSON.stringify(merged);
+      writeFileSync(join(directory, "coverage-final.json"), contents);
+      reportSha256 = digest(contents);
+      rmSync(native, { recursive: true, force: true });
+    } catch (error) {
+      console.error(`${project.path}: ${error.message}`);
+      exitCode ||= 1;
+    }
     writeFileSync(
       join(directory, "status.json"),
       JSON.stringify(
-        { project: project.path, shard, exitCode, fingerprint },
+        {
+          project: project.path,
+          shard,
+          exitCode,
+          fingerprint,
+          noTests: !project.hasTests,
+          reportSha256,
+        },
         null,
         2,
       ),
     );
-    if (result.error) console.error(result.error.message);
     failed ||= exitCode !== 0;
   }
   if (!values.group) return report() || Number(failed);
@@ -271,7 +395,7 @@ if (
     });
     if (positionals.length !== 1 || !["run", "report"].includes(positionals[0]))
       throw new Error(
-        "Usage: node scripts/coverage.mjs run [--group admin|api|core|service|studio] [--shard 1/2] | report",
+        "Usage: bun scripts/coverage.mjs run [--group admin|api|core|service|studio] [--shard 1/6] | report",
       );
     process.exitCode = positionals[0] === "report" ? report() : run(values);
   } catch (error) {

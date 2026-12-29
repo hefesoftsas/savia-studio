@@ -29,7 +29,9 @@ test("makes the legacy PostgreSQL source opt-in", () => {
 
 test("isolates dependencies for every workspace package in writable volumes", async () => {
   const dockerfile = await readFile(".devcontainer/Dockerfile", "utf8");
-  const workspaceConfig = await readFile("pnpm-workspace.yaml", "utf8");
+  const { workspaces: packagePatterns } = JSON.parse(
+    await readFile("package.json", "utf8"),
+  );
   const mounted = new Set(
     [
       ...compose.matchAll(/^      - \w+:\/workspace\/(.+)\/node_modules$/gm),
@@ -49,14 +51,10 @@ test("isolates dependencies for every workspace package in writable volumes", as
       ([, directory]) => directory,
     ),
   );
-  const packagePatterns = workspaceConfig
-    .match(/^packages:\n((?:[ \t]+-\s+[^\n]*\n)+)/m)?.[1]
-    .matchAll(/^\s+-\s+([^\s#]+)/gm);
   assert.ok(
-    packagePatterns,
-    "pnpm-workspace.yaml must declare package patterns",
+    Array.isArray(packagePatterns) && packagePatterns.length,
+    "package.json must declare the workspace patterns",
   );
-
   async function expandPackagePattern(pattern) {
     let paths = [""];
     for (const segment of pattern.split("/")) {
@@ -88,7 +86,7 @@ test("isolates dependencies for every workspace package in writable volumes", as
   }
 
   const workspaces = new Set();
-  for (const [, pattern] of packagePatterns) {
+  for (const pattern of packagePatterns) {
     for (const directory of await expandPackagePattern(pattern)) {
       workspaces.add(directory);
     }
@@ -116,9 +114,22 @@ test("connects the development Worker to the ready Mailpit service", () => {
 });
 
 test("installs the package manager pinned by the repository", async () => {
-  const dockerfile = await readFile(".devcontainer/Dockerfile", "utf8");
   const manifest = JSON.parse(await readFile("package.json", "utf8"));
-  assert.ok(
-    dockerfile.includes(`pnpm@${manifest.packageManager.split("@")[1]}`),
-  );
+  for (const path of [
+    ".devcontainer/Dockerfile",
+    "apps/db-bridge/Dockerfile",
+    "apps/self-hosted/Dockerfile",
+  ]) {
+    const dockerfile = await readFile(path, "utf8");
+    assert.ok(
+      dockerfile.includes(
+        `--from=oven/bun:${manifest.packageManager.split("@")[1]}@sha256:`,
+      ),
+      path,
+    );
+    assert.match(
+      dockerfile,
+      /@sha256:[0-9a-f]{64} \/usr\/local\/bin\/bun \/usr\/local\/bin\/bun/,
+    );
+  }
 });

@@ -56,7 +56,7 @@ test("standard preparation derives actual binding IDs and freezes the exact sour
                     ? "export const x = 1"
                     : "",
           };
-        assert.equal(binary, "pnpm");
+        assert.equal(binary, "bun");
         assert.match(
           options.env.VITE_PLUGIN_EDITOR_RUNTIME_URL,
           /test-account\.workers\.dev\/plugin-editor$/,
@@ -353,7 +353,7 @@ test("a full Preview release uses verified warm assets or rebuilds the full Work
     client: { api: async () => ({ subdomain: "test-account" }) },
     render: async () => events.push("render"),
     run: async (binary, args, { env }) => {
-      if (binary === "pnpm" && args[0] === "--version")
+      if (binary === "bun" && args[0] === "--version")
         return { stdout: "11.24.0\n" };
       if (binary === "git")
         return {
@@ -391,14 +391,14 @@ test("a full Preview release uses verified warm assets or rebuilds the full Work
         repository,
         revision,
         tree,
-        pnpmVersion,
+        bunVersion,
         env,
       }) => {
         assert.equal(directory, "/secure/preview-warm-assets");
         assert.equal(repository, "team/savia");
         assert.equal(revision, "b".repeat(40));
         assert.equal(tree, "b".repeat(40));
-        assert.equal(pnpmVersion, "11.24.0");
+        assert.equal(bunVersion, "11.24.0");
         assert.equal(env.SAVIA_ADMIN_IGNORE_ENV_FILES, "true");
         assert.equal(
           env.VITE_PLUGIN_EDITOR_RUNTIME_URL,

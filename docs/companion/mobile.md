@@ -128,7 +128,7 @@ Local evidence on 2026-10-03:
 | Flutter analyzer                | No issues                                                                                             |
 | Flutter tests                   | 46 passed: configuration, session, transport, capture, playback, controller and widget coverage       |
 | Android debug APK               | Built with task-local Temurin 17, Android SDK 36 and Flutter 3.47.6; no public client ID configured   |
-| Root `pnpm run typecheck`       | Passed                                                                                                |
+| Root `bun run typecheck`       | Passed                                                                                                |
 | API regressions                 | 138 passed across eight auth/identity/Companion suites                                                |
 | Real Better Auth native fixture | 19 native tests; the current full auth suite passed 199 tests across 23 files                         |
 | Visual review                   | Synthetic library/detail rendered at 390 × 844; ES/EN/PT failure rendering and 200% text tests passed |

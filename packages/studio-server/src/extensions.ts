@@ -31,6 +31,7 @@ import { audit, guard, transaction } from "./services";
 import {
   accessDenied,
   canReadCollectionPage,
+  queryAccessFields,
   policyFor,
 } from "./access-authorization";
 import type { Hono } from "hono";
@@ -362,11 +363,59 @@ export function registerExtensions(
         );
         if (!installation?.enabled) return [];
         const screens =
-          config?.screens.filter((screen) =>
-            Boolean(
-              screen.object && canReadCollectionPage(policy, screen.object),
-            ),
-          ) ?? [];
+          config?.screens
+            .filter((screen) =>
+              Boolean(
+                screen.object && canReadCollectionPage(policy, screen.object),
+              ),
+            )
+            .map((screen) => {
+              if ("id" in screen || screen.view !== "records") return screen;
+              const readable = queryAccessFields(policy, screen.object);
+              const writable = new Set(
+                policy.grants
+                  .filter(
+                    (grant) =>
+                      grant.resource === `collection:${screen.object}` &&
+                      grant.action === "update" &&
+                      "all" in grant.predicate &&
+                      grant.predicate.all,
+                  )
+                  .flatMap((grant) => grant.fields),
+              );
+              const dayTask = screen.dayTask;
+              if (!dayTask)
+                return {
+                  ...screen,
+                  dayTaskWritableFields: readable.filter((field) =>
+                    writable.has(field),
+                  ),
+                };
+              const { dayTask: _declaration, ...rest } = screen;
+              if (
+                ![
+                  dayTask.titleField,
+                  dayTask.dueField,
+                  dayTask.completedField,
+                ].every((field) => readable.includes(field))
+              )
+                return { ...rest, dayTask: null, dayTaskWritableFields: [] };
+              const parent = dayTask.parent;
+              const parentAllowed =
+                parent &&
+                readable.includes(parent.field) &&
+                canReadCollectionPage(policy, parent.collection);
+              return {
+                ...rest,
+                dayTask: {
+                  ...dayTask,
+                  parent: parentAllowed ? parent : undefined,
+                },
+                dayTaskWritableFields: readable.filter((field) =>
+                  writable.has(field),
+                ),
+              };
+            }) ?? [];
         if (screens.length === 0) return [];
         return [
           {

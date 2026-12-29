@@ -11,7 +11,7 @@ import { createServer, type InlineConfig } from "vite";
 import { adminServiceProxy } from "./service-proxy.ts";
 
 const adminRoot = fileURLToPath(new URL("../", import.meta.url));
-const usage = "Usage: pnpm dev:preview --url <https://preview-gateway>";
+const usage = "Usage: bun run dev:preview --url <https://preview-gateway>";
 const branchHost = /^savia-preview-[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/;
 const tenantHost = /^[a-z0-9-]+\.savia-preview\.hefesoft\.com$/;
 const run = promisify(execFile);

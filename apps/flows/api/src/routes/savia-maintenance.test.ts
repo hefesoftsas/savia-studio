@@ -1,11 +1,11 @@
-import { env as workerEnv, runInDurableObject } from "cloudflare:test";
+import { env as workerEnv } from "cloudflare:test";
+import { flowStorageTest } from "../../../../../scripts/bun-tests/workers/flow-storage-test";
 import { Hono } from "hono";
 import { SignJWT } from "jose";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiContext, Bindings } from "../context";
 import {
-  exportWorkflowBackupPage,
-  restoreWorkflowBackupPage,
+  encodeKvValue,
   type WorkflowBackupCursor,
   type WorkflowBackupPage,
 } from "../services/durable-backup";
@@ -97,32 +97,24 @@ describe("Savia maintenance mixed WorkflowAgent snapshots", () => {
       workerBindings.WORKFLOW_AGENT.idFromName(`${workflowId}-restore`),
     );
 
-    await runInDurableObject(source, async (_instance, state) => {
-      state.storage.sql.exec(
-        "CREATE TABLE route_records (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL)",
-      );
-      state.storage.sql.exec("CREATE TABLE route_audit (record_id INTEGER)");
-      state.storage.sql.exec(
-        "CREATE INDEX route_records_label_idx ON route_records(label)",
-      );
-      state.storage.sql.exec(
-        "CREATE TRIGGER route_records_audit AFTER INSERT ON route_records BEGIN INSERT INTO route_audit VALUES (new.id); END",
-      );
-      for (let index = 1; index <= 260; index++)
-        state.storage.sql.exec(
-          "INSERT INTO route_records(id,label) VALUES (?,?)",
-          index,
-          `record-${index}`,
-        );
-      await state.storage.put("execbuf:preserved", {
-        result: new Uint8Array([0, 127, 255]),
-      });
-      await state.storage.put("fform:settings", new Map([["enabled", true]]));
-      for (let index = 0; index < 135; index++)
-        await state.storage.put(
-          `form:route:${index.toString().padStart(3, "0")}`,
-          { index },
-        );
+    await flowStorageTest(source, "sql", { statements: [
+      { query: "CREATE TABLE route_records (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL)" },
+      { query: "CREATE TABLE route_audit (record_id INTEGER)" },
+      { query: "CREATE INDEX route_records_label_idx ON route_records(label)" },
+      { query: "CREATE TRIGGER route_records_audit AFTER INSERT ON route_records BEGIN INSERT INTO route_audit VALUES (new.id); END" },
+      ...Array.from({ length: 260 }, (_, n) => ({
+        query: "INSERT INTO route_records(id,label) VALUES (?,?)", values: [n + 1, `record-${n + 1}`],
+      })),
+    ] });
+    const entries: [string, unknown][] = [
+      ["execbuf:preserved", { result: new Uint8Array([0, 127, 255]) }],
+      ["fform:settings", new Map([["enabled", true]])],
+      ...Array.from({ length: 135 }, (_, index): [string, unknown] => [
+        `form:route:${index.toString().padStart(3, "0")}`, { index },
+      ]),
+    ];
+    await flowStorageTest(source, "put", {
+      entries: entries.map(([key, value]) => [key, encodeKvValue(value)]),
     });
 
     let restoreTarget = false;
@@ -131,16 +123,12 @@ describe("Savia maintenance mixed WorkflowAgent snapshots", () => {
       return {
         flushForBackup: async () => undefined,
         backupPage: async (cursor?: WorkflowBackupCursor) =>
-          runInDurableObject(stub, (_instance, state) =>
-            exportWorkflowBackupPage(state.storage, cursor),
-          ),
+          flowStorageTest<WorkflowBackupPage>(stub, "export-workflow", { cursor }),
         restoreBackupPage: async (
           page: WorkflowBackupPage,
           checkpoint: { snapshotId: string; page: number; sha256: string },
         ) =>
-          runInDurableObject(stub, (_instance, state) =>
-            restoreWorkflowBackupPage(state.storage, page, checkpoint),
-          ),
+          flowStorageTest(stub, "restore-workflow", { operations: [{ page, checkpoint }] }),
       } as never;
     });
 
@@ -226,42 +214,19 @@ describe("Savia maintenance mixed WorkflowAgent snapshots", () => {
       });
       expect(firstSqlReplay.status).toBe(200);
 
-      await runInDurableObject(target, async (_instance, state) => {
-        const count = state.storage.sql
-          .exec("SELECT COUNT(*) AS count FROM route_records")
-          .one().count;
-        expect(Number(count)).toBe(260);
-        expect(
-          state.storage.sql
-            .exec(
-              "SELECT name FROM sqlite_master WHERE type='index' AND name='route_records_label_idx'",
-            )
-            .toArray(),
-        ).toHaveLength(1);
-        state.storage.sql.exec(
-          "INSERT INTO route_records(label) VALUES (?)",
-          "after-restore",
-        );
-        expect(
-          state.storage.sql
-            .exec("SELECT id FROM route_records WHERE label='after-restore'")
-            .one().id,
-        ).toBe(261);
-        expect(
-          state.storage.sql
-            .exec("SELECT COUNT(*) AS count FROM route_audit")
-            .one().count,
-        ).toBe(261);
-        expect(await state.storage.get("execbuf:preserved")).toEqual({
-          result: new Uint8Array([0, 127, 255]),
-        });
-        expect(await state.storage.get("fform:settings")).toEqual(
-          new Map([["enabled", true]]),
-        );
-        expect(await state.storage.get("form:route:134")).toEqual({
-          index: 134,
-        });
-      });
+      const rows = await flowStorageTest<unknown[][]>(target, "sql", { statements: [
+        { query: "SELECT COUNT(*) AS count FROM route_records", rows: true },
+        { query: "SELECT name FROM sqlite_master WHERE type='index' AND name='route_records_label_idx'", rows: true },
+        { query: "INSERT INTO route_records(label) VALUES (?)", values: ["after-restore"] },
+        { query: "SELECT id FROM route_records WHERE label='after-restore'", rows: true },
+        { query: "SELECT COUNT(*) AS count FROM route_audit", rows: true },
+      ] });
+      expect(rows[0]).toEqual([{ count: 260 }]);
+      expect(rows[1]).toHaveLength(1);
+      expect(rows[3]).toEqual([{ id: 261 }]);
+      expect(rows[4]).toEqual([{ count: 261 }]);
+      for (const [key, value] of [entries[0], entries[1], entries.at(-1)!])
+        expect(await flowStorageTest(target, "get", { key })).toEqual(encodeKvValue(value));
     } finally {
       if (pageKeys.length) await workerBindings.RESSOURCES.delete(pageKeys);
       await workerBindings.RESSOURCES.delete(

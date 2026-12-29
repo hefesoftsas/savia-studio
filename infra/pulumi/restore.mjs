@@ -606,12 +606,9 @@ export function buildFlowsD1MigrationsCommand(workerName, stack) {
     throw new Error("Flows worker name is required to apply D1 migrations");
   }
   return [
-    "pnpm",
+    "bun",
     [
-      "--filter",
-      "@savia/flows-api",
-      "exec",
-      "wrangler",
+      "run", "--cwd", "apps/flows/api", "wrangler",
       "d1",
       "migrations",
       "apply",
@@ -627,12 +624,9 @@ export function buildFlowsD1MigrationsCommand(workerName, stack) {
 export function buildD1ExecuteCommand(dbName, sqlFile) {
   if (!dbName || !sqlFile) throw new Error("dbName and sqlFile required");
   return [
-    "pnpm",
+    "bun",
     [
-      "--filter",
-      "@savia/api",
-      "exec",
-      "wrangler",
+      "run", "--cwd", "apps/api", "wrangler",
       "d1",
       "execute",
       dbName,

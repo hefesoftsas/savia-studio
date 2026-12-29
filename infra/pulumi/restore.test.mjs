@@ -385,12 +385,9 @@ describe("pulumi restore", () => {
     assert.deepEqual(
       buildFlowsD1MigrationsCommand("savia-flows-preview", "preview"),
       [
-        "pnpm",
+        "bun",
         [
-          "--filter",
-          "@savia/flows-api",
-          "exec",
-          "wrangler",
+          "run", "--cwd", "apps/flows/api", "wrangler",
           "d1",
           "migrations",
           "apply",
@@ -794,7 +791,7 @@ describe("pulumi restore", () => {
 
   it("builds D1 load and R2 sync-back commands", () => {
     const [command, args] = buildD1ExecuteCommand("savia-auth", "/out/a.sql");
-    assert.equal(command, "pnpm");
+    assert.equal(command, "bun");
     assert.ok(args.includes("execute"));
     assert.ok(args.includes("--remote"));
     assert.ok(args.includes("--file"));

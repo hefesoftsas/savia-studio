@@ -1,6 +1,6 @@
 import type { SaviaCollectionEvent } from "@savia/studio-shared/savia-flows";
 import { and, eq, gt, lte, or } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { jwtVerify } from "jose";
 import type { ApiContext } from "../context";
 import {
@@ -26,7 +26,27 @@ import {
 export const saviaCollectionEventRoutes = new Hono<ApiContext>();
 const INLINE_ADMISSION_LEASE_MS = 60_000;
 
-saviaCollectionEventRoutes.post("/", async (c) => {
+const NORMAL_AUDIENCE = "savia-flows-collection-events";
+const RECOVERY_AUDIENCE = "savia-flows-collection-event-recovery";
+const RECOVERY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+saviaCollectionEventRoutes.post("/", (c) => handleCollectionEvent(c, false));
+saviaCollectionEventRoutes.post("/recover", async (c) => {
+  try {
+    return await handleCollectionEvent(c, true);
+  } catch {
+    console.error("Savia event recovery could not be completed");
+    return c.json(
+      { error: "Savia event recovery is temporarily unavailable" },
+      503,
+    );
+  }
+});
+
+async function handleCollectionEvent(
+  c: Context<ApiContext>,
+  recovery: boolean,
+) {
   const secret = c.env.SAVIA_FLOWS_BRIDGE_SECRET;
   if (!secret || new TextEncoder().encode(secret).byteLength < 32) {
     return c.json({ error: "Savia collection events are unavailable" }, 503);
@@ -39,9 +59,30 @@ saviaCollectionEventRoutes.post("/", async (c) => {
     return c.json({ error: "Savia collection event is too large" }, 413);
   let event: SaviaCollectionEvent;
   try {
-    event = await verifySaviaCollectionEvent(token, rawBody, secret);
+    event = await verifySaviaCollectionEvent(
+      token,
+      rawBody,
+      secret,
+      recovery ? RECOVERY_AUDIENCE : NORMAL_AUDIENCE,
+    );
   } catch {
     return c.json({ error: "Invalid Savia collection event signature" }, 401);
+  }
+
+  if (recovery) {
+    const age = Date.now() - Date.parse(event.timestamp);
+    if (age < 0 || age > RECOVERY_WINDOW_MS)
+      return c.json(
+        { error: "Savia event is outside the recovery window" },
+        409,
+      );
+    const existing = await c.env.DB.prepare(
+      "SELECT 1 FROM savia_collection_admissions WHERE event_id = ? LIMIT 1",
+    )
+      .bind(event.id)
+      .first();
+    if (existing)
+      return c.json({ error: "Savia event already has an admission" }, 409);
   }
 
   const db = createDatabase(c.env.DB);
@@ -64,9 +105,91 @@ saviaCollectionEventRoutes.post("/", async (c) => {
       ),
     );
 
+  // Reserve all qualifying receipts in one serialized statement. The global
+  // absence check and inserts must share a transaction, including across
+  // concurrent recovery requests. A normal delivery can only claim its own
+  // pending or expired receipt, so fresh processing receipts remain ours.
+  let recoveryReceipts: Map<string, string> | undefined;
+  const recoveryClaimTime = Date.now();
+  if (recovery) {
+    const candidates = [];
+    for (const subscription of subscriptions) {
+      const config = JSON.parse(
+        subscription.config,
+      ) as SaviaCollectionSubscription;
+      if (
+        !subscription.enabled ||
+        subscription.workflowTrigger !== "savia_collection_event" ||
+        subscription.createdAt.getTime() > Date.parse(event.timestamp) ||
+        !matchesSaviaCollectionSource(event, config)
+      )
+        continue;
+      candidates.push({
+        workflowId: subscription.workflowId,
+        principalId: subscription.principalId,
+        config: subscription.config,
+        createdAt: subscription.createdAt.getTime(),
+        executionId: `savia-${await shortHash(`${event.id}:${subscription.workflowId}`)}`,
+        status:
+          config.batchWindowSeconds === 60
+            ? "recovery_reserved"
+            : "recovery_processing",
+      });
+    }
+    if (!candidates.length)
+      return c.json({ error: "No qualifying Savia subscription" }, 409);
+    const reserved = await c.env.DB.prepare(
+      `
+      WITH allowed AS MATERIALIZED (
+        SELECT 1 WHERE NOT EXISTS (
+          SELECT 1 FROM savia_collection_admissions WHERE event_id = ?
+        )
+      )
+      INSERT INTO savia_collection_admissions
+        (event_id, workflow_id, execution_id, status, updated_at)
+      SELECT ?, t.workflow_id, json_extract(candidate.value, '$.executionId'),
+        json_extract(candidate.value, '$.status'), ?
+      FROM json_each(?) AS candidate
+      JOIN savia_collection_triggers AS t
+        ON t.workflow_id = json_extract(candidate.value, '$.workflowId')
+       AND t.principal_id = json_extract(candidate.value, '$.principalId')
+       AND t.config = json_extract(candidate.value, '$.config')
+       AND t.created_at = json_extract(candidate.value, '$.createdAt')
+       AND t.created_at <= ? AND t.active = 1 AND t.organization_id = ?
+      JOIN workflows AS w ON w.id = t.workflow_id
+       AND w.organization_id = t.organization_id AND w.enabled = 1
+       AND w.trigger = 'savia_collection_event'
+      CROSS JOIN allowed
+      RETURNING workflow_id, execution_id
+    `,
+    )
+      .bind(
+        event.id,
+        event.id,
+        recoveryClaimTime,
+        JSON.stringify(candidates),
+        Date.parse(event.timestamp),
+        event.tenant,
+      )
+      .all<{ workflow_id: string; execution_id: string }>();
+    if (!reserved.results.length)
+      return c.json(
+        {
+          error:
+            "Savia event is already admitted or has no qualifying subscription",
+        },
+        409,
+      );
+    recoveryReceipts = new Map(
+      reserved.results.map((row) => [row.workflow_id, row.execution_id]),
+    );
+  }
+
   let accepted = 0;
   let retryExpiredAdmission = false;
   for (const subscription of subscriptions) {
+    if (recoveryReceipts && !recoveryReceipts.has(subscription.workflowId))
+      continue;
     const config = JSON.parse(
       subscription.config,
     ) as SaviaCollectionSubscription;
@@ -80,17 +203,28 @@ saviaCollectionEventRoutes.post("/", async (c) => {
         accepted += 1;
         continue;
       }
-      const queued = await enqueueSaviaCollectionEventBatch(c.env, event, {
-        workflowId: subscription.workflowId,
-        organizationId: event.tenant,
-        principalId: subscription.principalId,
-        configCreatedAt: subscription.createdAt,
-      });
+      const queued = await enqueueSaviaCollectionEventBatch(
+        c.env,
+        event,
+        {
+          workflowId: subscription.workflowId,
+          organizationId: event.tenant,
+          principalId: subscription.principalId,
+          configCreatedAt: subscription.createdAt,
+        },
+        undefined,
+        recovery,
+      );
       if (["queued", "accepted", "skipped"].includes(queued.status)) {
         accepted += 1;
         continue;
       }
       if (queued.status === "too-large") {
+        if (recovery)
+          return c.json(
+            { error: "Savia event recovery could not be completed" },
+            503,
+          );
         return c.json(
           {
             error:
@@ -118,58 +252,74 @@ saviaCollectionEventRoutes.post("/", async (c) => {
       eq(saviaCollectionAdmissions.workflowId, subscription.workflowId),
     );
     const now = new Date();
-    await db
-      .insert(saviaCollectionAdmissions)
-      .values({
-        eventId: event.id,
-        workflowId: subscription.workflowId,
-        executionId,
-        status: "pending",
-        updatedAt: now,
-      })
-      .onConflictDoNothing();
-    const [admission] = await db
-      .select()
-      .from(saviaCollectionAdmissions)
-      .where(admissionScope)
-      .limit(1);
-    if (!admission)
-      return c.json({ error: "Could not persist Savia event admission" }, 503);
-    if (admission.status === "accepted" || admission.status === "skipped") {
-      accepted += 1;
-      continue;
-    }
-    // A delivery may be redelivered after a manager changed the batching mode.
-    // The durable queued receipt owns it; never switch it into inline execution.
-    if (admission.status === "queued") {
-      accepted += 1;
-      continue;
-    }
-    let claimTime = new Date();
-    const claimed = await db
-      .update(saviaCollectionAdmissions)
-      .set({ status: "processing", updatedAt: claimTime })
-      .where(
-        and(
-          admissionScope,
-          or(
-            eq(saviaCollectionAdmissions.status, "pending"),
-            and(
-              eq(saviaCollectionAdmissions.status, "processing"),
-              lte(
-                saviaCollectionAdmissions.updatedAt,
-                new Date(claimTime.getTime() - INLINE_ADMISSION_LEASE_MS),
+    let admission: { executionId: string };
+    let claimTime: Date;
+    if (recoveryReceipts) {
+      admission = {
+        executionId: recoveryReceipts.get(subscription.workflowId)!,
+      };
+      claimTime = new Date(recoveryClaimTime);
+    } else {
+      await db
+        .insert(saviaCollectionAdmissions)
+        .values({
+          eventId: event.id,
+          workflowId: subscription.workflowId,
+          executionId,
+          status: "pending",
+          updatedAt: now,
+        })
+        .onConflictDoNothing();
+      const [existingAdmission] = await db
+        .select()
+        .from(saviaCollectionAdmissions)
+        .where(admissionScope)
+        .limit(1);
+      if (!existingAdmission)
+        return c.json(
+          { error: "Could not persist Savia event admission" },
+          503,
+        );
+      if (
+        existingAdmission.status === "accepted" ||
+        existingAdmission.status === "skipped"
+      ) {
+        accepted += 1;
+        continue;
+      }
+      // A delivery may be redelivered after a manager changed the batching mode.
+      // The durable queued receipt owns it; never switch it into inline execution.
+      if (existingAdmission.status === "queued") {
+        accepted += 1;
+        continue;
+      }
+      claimTime = new Date();
+      const claimed = await db
+        .update(saviaCollectionAdmissions)
+        .set({ status: "processing", updatedAt: claimTime })
+        .where(
+          and(
+            admissionScope,
+            or(
+              eq(saviaCollectionAdmissions.status, "pending"),
+              and(
+                eq(saviaCollectionAdmissions.status, "processing"),
+                lte(
+                  saviaCollectionAdmissions.updatedAt,
+                  new Date(claimTime.getTime() - INLINE_ADMISSION_LEASE_MS),
+                ),
               ),
             ),
           ),
-        ),
-      )
-      .returning({ executionId: saviaCollectionAdmissions.executionId });
-    if (!claimed.length)
-      return c.json(
-        { error: "Savia event admission is already in progress" },
-        503,
-      );
+        )
+        .returning({ executionId: saviaCollectionAdmissions.executionId });
+      if (!claimed.length)
+        return c.json(
+          { error: "Savia event admission is already in progress" },
+          503,
+        );
+      admission = existingAdmission;
+    }
 
     const setOwnedStatus = async (
       status: "processing" | "pending" | "skipped" | "accepted",
@@ -177,11 +327,20 @@ saviaCollectionEventRoutes.post("/", async (c) => {
       const updatedAt = new Date();
       const [owned] = await db
         .update(saviaCollectionAdmissions)
-        .set({ status, updatedAt })
+        .set({
+          status:
+            recovery && status === "processing"
+              ? "recovery_processing"
+              : status,
+          updatedAt,
+        })
         .where(
           and(
             admissionScope,
-            eq(saviaCollectionAdmissions.status, "processing"),
+            eq(
+              saviaCollectionAdmissions.status,
+              recovery ? "recovery_processing" : "processing",
+            ),
             eq(saviaCollectionAdmissions.updatedAt, claimTime),
             gt(
               saviaCollectionAdmissions.updatedAt,
@@ -240,8 +399,8 @@ saviaCollectionEventRoutes.post("/", async (c) => {
         await skip();
         continue;
       }
-      console.error("Savia event authorization failed", error);
-      await setOwnedStatus("pending");
+      console.error("Savia event authorization failed");
+      if (!recovery) await setOwnedStatus("pending");
       return c.json(
         { error: "Savia event authorization is temporarily unavailable" },
         503,
@@ -365,8 +524,8 @@ saviaCollectionEventRoutes.post("/", async (c) => {
       }
       if (await setOwnedStatus("accepted")) accepted += 1;
     } catch (error) {
-      console.error("Savia workflow admission failed", error);
-      await setOwnedStatus("pending");
+      console.error("Savia workflow admission failed");
+      if (!recovery) await setOwnedStatus("pending");
       return c.json(
         { error: "Savia workflow admission is temporarily unavailable" },
         503,
@@ -376,8 +535,10 @@ saviaCollectionEventRoutes.post("/", async (c) => {
 
   if (retryExpiredAdmission)
     return c.json({ error: "Savia event admission lease expired" }, 503);
-  return c.json({ accepted });
-});
+  return recovery
+    ? c.json({ recovered: true, accepted })
+    : c.json({ accepted });
+}
 
 export function isTerminalSaviaAuthorizationSkip(error: unknown): boolean {
   return (
@@ -429,13 +590,16 @@ export async function verifySaviaCollectionEvent(
   token: string,
   rawBody: string,
   secret: string,
+  audience: typeof NORMAL_AUDIENCE | typeof RECOVERY_AUDIENCE = NORMAL_AUDIENCE,
 ): Promise<SaviaCollectionEvent> {
   const verified = await jwtVerify(token, new TextEncoder().encode(secret), {
     issuer: "savia",
-    audience: "savia-flows-collection-events",
+    audience,
     algorithms: ["HS256"],
     maxTokenAge: "30s",
   });
+  if (verified.payload.aud !== audience)
+    throw new Error("Invalid event audience");
   const nowSeconds = Math.floor(Date.now() / 1000);
   const issuedAt = verified.payload.iat;
   const expiresAt = verified.payload.exp;

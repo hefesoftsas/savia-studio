@@ -4,7 +4,7 @@ import deploymentWorker, {
   deploymentTenants,
 } from "../../../scripts/plugin-deployment/worker";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import {
   existsSync,
   readFileSync,
@@ -23,9 +23,7 @@ import {
 } from "../src/plugin-store";
 import { verifyPluginEntryGrant } from "@savia/studio-shared/plugin-entry-grant";
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 
 // --- Escritor ZIP mínimo (stored + deflated) para las pruebas ---
 
@@ -307,10 +305,7 @@ function raceStoreWritesAfterRead(db: D1Database): D1Database {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())
@@ -346,13 +341,13 @@ describe("plugin store file attachments", () => {
     });
     expect(draft.status).toBe(201);
     const id = draft.json.data.id as string;
-    const update = (version: number, title: string, contents: string) => {
+    const update = (version: number, title: string, contents: string, type = "application/json; charset=utf-8") => {
       const form = new FormData();
       form.set("record", JSON.stringify({ _version: version, title }));
       form.set("field", "originals");
       form.set(
         "file",
-        new File([contents], "originals.json", { type: "application/json" }),
+        new File([contents], "originals.json", { type }),
       );
       return app(tenant).request(
         `http://localhost/api/records/${object}/${id}`,
@@ -362,6 +357,8 @@ describe("plugin store file attachments", () => {
     };
     const attachments = async () =>
       (await api(tenant, `/files/${object}/${id}?field=originals`)).json.data;
+    expect((await update(1, "Wrong type", "archive", "text/plain; charset=utf-8")).status).toBe(422);
+    expect(await attachments()).toHaveLength(0);
     const original = await update(1, "Prepared", "first archive");
     expect(original.status, await original.clone().text()).toBe(200);
     const first = (await attachments())[0];
@@ -3132,7 +3129,7 @@ const ECHO_ARTIFACT = new URL(
   import.meta.url,
 );
 
-// Requiere `pnpm store:pack store-ports/http-echo`. En CI sin artefacto se omite.
+// Requiere `bun store:pack store-ports/http-echo`. En CI sin artefacto se omite.
 const hasEchoArtifact = existsSync(ECHO_ARTIFACT);
 const maybeEcho = hasEchoArtifact ? it : it.skip;
 
@@ -4024,4 +4021,112 @@ it("keeps admin options tenant scoped at install and exposes only the active pro
       ).ok,
     ).toBe(true);
   }
+});
+
+it("projects My Day declarations through collection and field permissions", async () => {
+  const tenant = "tenant:912";
+  const store = {
+    format: "savia.store",
+    formatVersion: 1,
+    collections: [
+      {
+        object: {
+          name: "service_visits",
+          label: "Visits",
+          description: "",
+          config: makeConfig({
+            summary: { type: "Textbox", label: "Summary" },
+            deadline: { type: "DateControl", label: "Deadline" },
+            resolved: { type: "Toggle", label: "Resolved" },
+            asset: {
+              type: "Dropdown",
+              label: "Asset",
+              options: [],
+              config: { relation: "assets" },
+            },
+          }),
+        },
+      },
+      {
+        object: {
+          name: "assets",
+          label: "Assets",
+          description: "",
+          config: makeConfig({
+            name: { type: "Textbox", label: "Name" },
+          }),
+        },
+      },
+    ],
+    screens: [
+      {
+        object: "service_visits",
+        dayTask: {
+          titleField: "summary",
+          dueField: "deadline",
+          completedField: "resolved",
+          completion: "toggle",
+          parent: { collection: "assets", field: "asset" },
+        },
+      },
+      { object: "assets" },
+    ],
+  };
+  expect((await uploadZip(tenant, pluginZip({ store }))).status).toBe(200);
+  expect(
+    (await api(tenant, "/extensions/custom.demo/install", "POST")).status,
+  ).toBe(200);
+  const grant = (
+    resource: string,
+    action: "read" | "update",
+    fields: string[],
+  ) => ({
+    id: resource + action,
+    roleId: "role",
+    resource: resource as `collection:${string}` | `page:${string}`,
+    action,
+    fields,
+    predicate: { all: true as const },
+  });
+  const read = [
+    grant("page:service_visits", "read", []),
+    grant("collection:service_visits", "read", [
+      "summary",
+      "deadline",
+      "resolved",
+      "asset",
+    ]),
+  ];
+  async function screens(grants: typeof read) {
+    const response = await createStudioApp(tenant, {
+      accessPolicy: {
+        principalId: "reader",
+        scope: "tenant:912",
+        revision: 1,
+        grants,
+      },
+    }).request("http://localhost/api/extensions", {}, platform.env);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as any).data[0].screens;
+  }
+  const limited = await screens(read);
+  expect(limited).toHaveLength(1);
+  expect(limited[0].dayTask.parent).toBeUndefined();
+  expect(limited[0].dayTaskWritableFields).toEqual([]);
+  const full = await screens([
+    ...read,
+    grant("page:assets", "read", []),
+    grant("collection:assets", "read", ["name"]),
+    grant("collection:service_visits", "update", ["resolved"]),
+  ]);
+  expect(full[0].dayTask.parent).toEqual({
+    collection: "assets",
+    field: "asset",
+  });
+  expect(full[0].dayTaskWritableFields).toEqual(["resolved"]);
+  const missingField = await screens([
+    grant("page:service_visits", "read", []),
+    grant("collection:service_visits", "read", ["summary", "resolved"]),
+  ]);
+  expect(missingField[0].dayTask).toBeNull();
 });

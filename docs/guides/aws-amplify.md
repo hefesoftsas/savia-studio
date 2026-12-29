@@ -15,15 +15,15 @@ GitHub environment review.
 
 ## Build from the repository root
 
-Use a Git checkout, Node.js 22.18+ or 24, the repository's pinned pnpm version,
+Use a Git checkout, Node.js 22.18+ or 24, the repository's pinned bun version,
 and a POSIX shell. The initial build needs the package registry and the Office
 runtime downloads. The Office installer checks the pinned hashes before use.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm run amplify:build
-pnpm run amplify:verify
-pnpm --filter @savia/amplify test
+bun install --frozen-lockfile
+bun run amplify:build
+bun run amplify:verify
+bun run --cwd apps/amplify test
 ```
 
 The publishable directory is **`apps/amplify/dist`**. The build uses a separate
@@ -45,13 +45,13 @@ output over 1 GB and compute over 512 MB. The build never publishes to AWS.
 
 ## Test on a workstation or NAS
 
-For a local test, run `pnpm run amplify:smoke` after building. Docker, OpenSSL
+For a local test, run `bun run amplify:smoke` after building. Docker, OpenSSL
 and enough memory for two disposable containers are required. The first run
 pulls two digest-pinned images. The package uses the official Amplify local
 backend and hosting emulator. An emulator that implements only the older
 `amplify` service cannot test the Gen 3 deployment manifest or database.
 
-To test on a separate Docker host, run `pnpm run amplify:bundle` on the build
+To test on a separate Docker host, run `bun run amplify:bundle` on the build
 machine. Copy the two generated files from `apps/amplify/.amplify/` into a
 new private directory on the host. Run these commands there.
 

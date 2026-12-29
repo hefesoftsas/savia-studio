@@ -256,12 +256,9 @@ async function runPreviewSession(env, callback) {
   const port = await availablePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(
-    "pnpm",
+    "bun",
     [
-      "--dir",
-      "apps/api",
-      "exec",
-      "wrangler",
+      "run", "--cwd", "apps/api", "wrangler",
       "dev",
       "--remote",
       "--config",

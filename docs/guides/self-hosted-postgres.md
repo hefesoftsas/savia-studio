@@ -69,7 +69,7 @@ Create an empty PostgreSQL database owned by the destination role. Supply its UR
 privately through `SAVIA_POSTGRES_URL`, then run from the repository:
 
 ```sh
-pnpm --filter @savia/self-hosted import:sqlite /absolute/path/to/stopped-data
+bun run --cwd apps/self-hosted import:sqlite /absolute/path/to/stopped-data
 ```
 
 In the application image, invoke the same command with the source directory
@@ -101,7 +101,7 @@ Use a disposable PostgreSQL server. The test role must be able to create and dro
 fixture databases. Set `SAVIA_TEST_POSTGRES_URL` privately and run:
 
 ```sh
-pnpm --filter @savia/self-hosted test:postgres
+bun run --cwd apps/self-hosted test:postgres
 ```
 
 The required lane fails when its connection setting is missing, instead of

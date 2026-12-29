@@ -285,4 +285,3 @@ describe("UserMenu", () => {
     expect(setColorTheme).toHaveBeenCalledWith("blue");
   });
 });
-/// <reference types="vitest/jsdom" />

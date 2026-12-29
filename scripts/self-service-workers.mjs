@@ -99,7 +99,7 @@ export function toolEnv(env, home) {
     HOME: home,
     CI: "true",
     WRANGLER_SEND_METRICS: "false",
-    ...(env.PNPM_HOME ? { PNPM_HOME: env.PNPM_HOME } : {}),
+    ...(env.BUN_INSTALL ? { BUN_INSTALL: env.BUN_INSTALL } : {}),
   };
 }
 
@@ -135,7 +135,7 @@ export async function buildStandalone({ repositoryId, sha, destination }) {
     console.log(
       "Building the public web application with local environment files disabled.",
     );
-    await run("pnpm", ["--filter", "@savia/admin", "run", "build:assets"], {
+    await run("bun", ["run", "--cwd", "apps/admin", "build:assets"], {
       cwd: root,
       maxBuffer: 16 * 1024 * 1024,
       env: {

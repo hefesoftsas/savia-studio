@@ -26,7 +26,7 @@ Las pantallas anteriores `/sample-request-quotes/*` y `/provider-credentials` re
 
 ## Desarrollo local
 
-Desde la raíz: `pnpm install` y `pnpm dev`. El administrador usa el puerto 5173 o el siguiente disponible. La API está en 8787 y el motor privado en 8797. Se ejecuta todo localmente; no requiere desplegar en Cloudflare.
+Desde la raíz: `bun install` y `bun run dev`. El administrador usa el puerto 5173 o el siguiente disponible. La API está en 8787 y el motor privado en 8797. Se ejecuta todo localmente; no requiere desplegar en Cloudflare.
 
 Para copiar una instalación existente del MVP a un destino todavía vacío:
 

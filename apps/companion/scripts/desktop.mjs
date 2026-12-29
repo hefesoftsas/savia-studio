@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const command = process.argv[2];
 if (!["dev", "build"].includes(command)) {
-  console.error("Usage: pnpm desktop:dev or pnpm desktop:build");
+  console.error("Usage: bun run desktop:dev or bun run desktop:build");
   process.exit(1);
 }
 const environment = { ...process.env };
@@ -21,15 +21,10 @@ if (
   environment.RUSTUP_HOME = path.join(toolchain, "rustup");
   environment.PATH = `${cargoBin}${path.delimiter}${environment.PATH ?? ""}`;
 }
-// Invoke the same pnpm runtime that launched this script; never interpolate a shell command.
-const pnpmRuntime = process.env.npm_execpath;
-if (!pnpmRuntime) {
-  console.error("Launch the desktop scripts through pnpm.");
-  process.exit(1);
-}
+// Bun exposes its executable in npm_execpath on macOS and Windows.
 const child = spawn(
-  process.execPath,
-  [pnpmRuntime, "exec", "tauri", command, ...process.argv.slice(3)],
+  process.env.npm_execpath || "bun",
+  ["run", "tauri", command, ...process.argv.slice(3)],
   {
     cwd: root,
     env: environment,

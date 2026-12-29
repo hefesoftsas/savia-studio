@@ -221,7 +221,7 @@ function generatePort({ packageDir, outDir }) {
   writeFileSync(join(out, "store.json"), `${JSON.stringify(store, null, 2)}\n`);
   writeFileSync(
     join(out, "README.md"),
-    `# Port: ${portManifest.label} (\`${portManifest.id}\` ${portManifest.version})\n\nGenerado con \`pnpm store:port ${packageDir}\` desde el release ${manifest.version}.\n\n\`\`\`bash\npnpm store:pack ${relative(workspaceRoot, out)}\n\`\`\`\n\nSi cambia el paquete original, regenera el port y vuelve a empaquetar.\n`,
+    `# Port: ${portManifest.label} (\`${portManifest.id}\` ${portManifest.version})\n\nGenerado con \`bun store:port ${packageDir}\` desde el release ${manifest.version}.\n\n\`\`\`bash\nbun store:pack ${relative(workspaceRoot, out)}\n\`\`\`\n\nSi cambia el paquete original, regenera el port y vuelve a empaquetar.\n`,
   );
   return {
     outDir: relative(workspaceRoot, out),

@@ -1,6 +1,6 @@
 import { migrationStatements } from "./migration-statements";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { existsSync } from "node:fs";
 import { readFileSync, readdirSync } from "node:fs";
 import { createExtensionRegistry } from "@savia/studio-shared/extension-package";
@@ -13,12 +13,10 @@ const ARTIFACT = new URL(
   import.meta.url,
 );
 
-// Requiere `pnpm store:pack store-ports/collections`. En CI sin artefacto se omite.
+// Requiere `bun store:pack store-ports/collections`. En CI sin artefacto se omite.
 const maybe = existsSync(ARTIFACT) ? it : it.skip;
 
-let platform: Awaited<
-  ReturnType<typeof getPlatformProxy<{ DB: D1Database; POC_LOCAL: string }>>
->;
+let platform: StudioTestPlatform;
 
 // Copia compilada 1.0.0 que vive en el release.
 const compiledRegistry = createExtensionRegistry([
@@ -82,10 +80,7 @@ async function call(
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   for (const file of readdirSync("migrations")
     .filter((name) => name.endsWith(".sql"))
     .sort())

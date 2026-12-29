@@ -9,11 +9,11 @@ import {
   expect,
   vi,
 } from "vitest";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { readFileSync, readdirSync } from "node:fs";
 import app, { createStudioApp } from "../src/index";
 import { exampleOpenApi } from "@savia/studio-shared/seed";
-let platform: Awaited<ReturnType<typeof getPlatformProxy<any>>>;
+let platform: StudioTestPlatform;
 const request = (path: string, method = "GET", body?: unknown) =>
   app.request(
     `http://localhost/api${path}`,
@@ -31,10 +31,7 @@ async function json(path: string, method = "GET", body?: unknown) {
   return data;
 }
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   platform.env.INTEGRATION_KEY = "a".repeat(64);
   for (const name of readdirSync("migrations")
     .filter((n) => n.endsWith(".sql"))

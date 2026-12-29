@@ -1,5 +1,3 @@
-/// <reference types="vitest/jsdom" />
-
 import { StrictMode } from "react";
 import {
   act,
@@ -238,12 +236,18 @@ describe("App", () => {
       render(<App services={services} />);
 
       await waitFor(() => expect(window.location.hash).toBe("#/tenants"));
-      expect(
-        await screen.findByRole("link", { name: "Tenants" }),
-      ).toBeVisible();
+      // The breadcrumb can briefly have the same accessible name as the
+      // sidebar link while navigation settles. Check the actual destination.
+      await waitFor(() =>
+        expect(
+          screen
+            .queryAllByRole("link", { name: "Tenants" })
+            .find((link) => link.getAttribute("href") === "#/tenants"),
+        ).toBeVisible(),
+      );
       expect(screen.getByRole("link", { name: "Usuarios" })).toBeVisible();
       for (const link of screen.getAllByRole("link")) {
-        expect(link.getAttribute("href")).not.toMatch(
+        expect(link.getAttribute("href") ?? "").not.toMatch(
           /#\/(bookings|pages|studio|plugin-studio|my-day|my-integrations|office-suite|savia-flows|companion-recordings)(?:[/?]|$)/,
         );
       }
@@ -924,9 +928,12 @@ describe("App", () => {
       "/v1/savia-request/api/folders?tenant=tenant%3A42",
     );
     expect(screen.queryByTitle("Savia request")).not.toBeInTheDocument();
-    const flowNavigation = screen.getByRole("navigation", {
-      name: "Flows de Savia Request",
-    });
+    // The sidebar is a separate lazy import from the main Request page.
+    const flowNavigation = await screen.findByRole(
+      "navigation",
+      { name: "Flows de Savia Request" },
+      { timeout: 5000 },
+    );
     const saviaRequest = screen.getByRole("button", { name: "Savia request" });
     expect(flowNavigation).toBeVisible();
     expect(saviaRequest).toBeVisible();

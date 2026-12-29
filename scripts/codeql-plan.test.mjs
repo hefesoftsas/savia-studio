@@ -22,7 +22,7 @@ test("selects languages in stable order across supported source and manifest fil
       "web/page.html",
       "web/component.tsx",
       "package.json",
-      "pnpm-lock.yaml",
+      "bun.lock",
       "service/requirements-dev.txt",
       "service/app.pyi",
       "crates/core/Cargo.toml",

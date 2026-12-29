@@ -134,6 +134,7 @@ import { getScrollParent, syncScrollButtonPosition } from "./table-scroll";
 import { resetRecordListViewport } from "./record-list-context";
 import "./records.css";
 import { RecordsCommandToolbar } from "./records-command-toolbar";
+import { restoreRecordFilters } from "./records-filters-panel";
 import {
   crmProviderLabel,
   isHubspotArchive,
@@ -701,6 +702,10 @@ function Records({
     setS({
       ...defaults,
       ...view.config,
+      filters: restoreRecordFilters(
+        object,
+        view.config.filters ?? defaults.filters,
+      ),
       ...normalizeTablePreferences(view.config, defaults, availableColumnKeys),
     });
     setTrash(false);

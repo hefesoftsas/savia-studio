@@ -25,7 +25,7 @@
     "./workbench.css": "./src/workbench.css"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "bun test --no-env-file --no-install --isolate --timeout=30000 ./test/",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -41,7 +41,6 @@
     "@testing-library/jest-dom": "^6.9.1",
     "jsdom": "^28.1.0",
     "react-dom": "^19.2.8",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "typescript": "^5.9.3"
   }
 }

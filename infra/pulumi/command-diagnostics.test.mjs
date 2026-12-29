@@ -154,7 +154,7 @@ test("public failures expose only allowlisted diagnostics and safe metadata", as
     ],
     [
       "dependency drift",
-      "[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the enableGlobalVirtualStore setting has changed",
+      "error: lockfile had changes, but lockfile is frozen",
       "MISSING_MODULE",
       "INSTALL_DEPENDENCIES",
     ],

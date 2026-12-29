@@ -3,18 +3,19 @@ import type { Node } from "@savia/flows-types";
 import { describe, expect, it, vi } from "vitest";
 import { Gpt5NanoNode } from "./gpt-5-nano-node";
 
+vi.mock("openai", () => ({
+  default: class MockOpenAI {
+    chat = {
+      completions: {
+        create: vi.fn().mockResolvedValue({
+          choices: [{ message: { content: "mocked response" } }],
+        }),
+      },
+    };
+  },
+}));
+
 describe("Gpt5NanoNode", () => {
-  vi.mock("openai", () => ({
-    default: class MockOpenAI {
-      chat = {
-        completions: {
-          create: vi.fn().mockResolvedValue({
-            choices: [{ message: { content: "mocked response" } }],
-          }),
-        },
-      };
-    },
-  }));
   const nodeId = "gpt-5-nano";
   const node = new Gpt5NanoNode({
     nodeId,

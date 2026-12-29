@@ -61,6 +61,28 @@ function completion(principalId: string, nangoConnectionId: string) {
 const identity = (accountId: string, retrievedAt: string, label = "Verified") =>
   ({ accountId, retrievedAt, label }) satisfies JiraIdentity;
 
+// Both completions must read the same generation before either batch writes.
+// Starting two promises together alone permits fully sequential execution.
+function competingCompletions() {
+  const ready = Promise.withResolvers<void>();
+  let arrivals = 0;
+  return createJiraPrivacyRepository(
+    new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "batch") {
+          return async (statements: D1PreparedStatement[]) => {
+            if (++arrivals === 2) ready.resolve();
+            await ready.promise;
+            return target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  );
+}
+
 describe("Jira privacy repository", () => {
   beforeAll(applyMigrations);
   beforeEach(async () => {
@@ -146,8 +168,10 @@ describe("Jira privacy repository", () => {
       repository.claimDueReports("jira", "2026-07-01T00:00:00.000Z"),
       repository.claimDueReports("jira", "2026-07-01T00:00:00.000Z"),
     ]);
-    expect(first.accounts).toHaveLength(90);
-    expect(second.accounts).toHaveLength(1);
+    // Either claimant can reach D1 first.
+    expect(
+      [first.accounts.length, second.accounts.length].sort((a, b) => a - b),
+    ).toEqual([1, 90]);
     expect(
       new Set(
         [...first.accounts, ...second.accounts].map((item) => item.accountId),
@@ -304,12 +328,13 @@ describe("Jira privacy repository", () => {
       identity("acct-start", "2026-01-01T00:00:00.000Z"),
     );
 
+    const competing = competingCompletions();
     const outcomes = await Promise.allSettled([
-      repository.saveVerifiedConnection(
+      competing.saveVerifiedConnection(
         completion("jira-privacy-one", "nango-a"),
         identity("acct-a", "2026-02-01T00:00:00.000Z"),
       ),
-      repository.saveVerifiedConnection(
+      competing.saveVerifiedConnection(
         completion("jira-privacy-one", "nango-b"),
         identity("acct-b", "2026-03-01T00:00:00.000Z"),
       ),
@@ -360,7 +385,7 @@ describe("Jira privacy repository", () => {
 
   it("keeps concurrent first completions from creating multiple active Jira rows", async () => {
     await seedPrincipal("jira-privacy-one");
-    const repository = createJiraPrivacyRepository(env.DB);
+    const repository = competingCompletions();
     const outcomes = await Promise.allSettled([
       repository.saveVerifiedConnection(
         completion("jira-privacy-one", "nango-first-a"),

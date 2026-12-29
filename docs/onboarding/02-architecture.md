@@ -1,6 +1,6 @@
 # 02 — Architecture (45 min)
 
-pnpm monorepo (`apps/*`, `packages/*`). Five production Workers plus the
+bun monorepo (`apps/*`, `packages/*`). Five production Workers plus the
 frontend; everything else (legacy, old providers) is history — see
 [06-glossary.md](06-glossary.md).
 

@@ -1,12 +1,12 @@
 import { migrationStatements } from "./migration-statements";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
-import { getPlatformProxy } from "wrangler";
+import { createStudioPlatform, type StudioTestPlatform } from "./platform";
 import { z } from "zod";
 import type { ExtensionSettingsDefinition } from "@savia/studio-shared/extension-runtime";
 import { ExtensionSettingsRepository } from "../src/extension-settings";
 
-let platform: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>;
+let platform: StudioTestPlatform;
 
 const definition: ExtensionSettingsDefinition = {
   extensionId: "inventory.sync",
@@ -37,10 +37,7 @@ function repository(extensionActive = true) {
 }
 
 beforeAll(async () => {
-  platform = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: false,
-  });
+  platform = await createStudioPlatform();
   await applyMigrations();
 });
 

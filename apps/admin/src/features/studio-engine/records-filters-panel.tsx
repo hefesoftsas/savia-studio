@@ -32,6 +32,53 @@ const FILTER_OPERATORS: Record<string, keyof typeof recordListMessages> = {
   empty: "Vacío",
 };
 
+const numericTypes = new Set(["Number", "Currency", "Percentage", "Rating"]);
+const textOperators = new Set(["contains", "startsWith", "endsWith"]);
+
+function supportsOperator(type: string, op: string) {
+  if (type === "Toggle") return ["eq", "ne", "empty"].includes(op);
+  return !numericTypes.has(type) || !textOperators.has(op);
+}
+
+function newCondition(object: StudioObject, field: string, op = "contains") {
+  const type = object.config.fields[field].type;
+  return {
+    field,
+    op: supportsOperator(type, op) ? op : "eq",
+    value: type === "Toggle" ? false : "",
+  };
+}
+
+// Older views could store the untouched “No” option as an empty string.
+// Only repair this exact representation, leaving explicit null and list filters intact.
+export function restoreRecordFilters(
+  object: StudioObject,
+  filters: RecordsFilters,
+): RecordsFilters {
+  return {
+    ...filters,
+    conditions: filters.conditions.map((condition) =>
+      object.config.fields[condition.field]?.type === "Toggle" &&
+      (condition.op === "eq" || condition.op === "ne") &&
+      condition.value === ""
+        ? { ...condition, value: false }
+        : condition,
+    ),
+  };
+}
+
+export function hasIncompleteNumericFilter(
+  object: StudioObject,
+  filters: RecordsFilters,
+) {
+  return filters.conditions.some(
+    ({ field, op, value }) =>
+      numericTypes.has(object.config.fields[field]?.type ?? "") &&
+      op !== "empty" &&
+      value === "",
+  );
+}
+
 export function RecordsFiltersPanel({
   object,
   filters,
@@ -74,7 +121,10 @@ export function RecordsFiltersPanel({
             className="select-input"
             value={condition.field}
             onChange={(event) =>
-              onConditionChange(index, { field: event.target.value, value: "" })
+              onConditionChange(
+                index,
+                newCondition(object, event.target.value, condition.op),
+              )
             }
           >
             {fields.map(([key, field]) => (
@@ -88,14 +138,29 @@ export function RecordsFiltersPanel({
             className="select-input"
             value={condition.op}
             onChange={(event) =>
-              onConditionChange(index, { op: event.target.value })
+              onConditionChange(index, {
+                op: event.target.value,
+                ...(object.config.fields[condition.field]?.type === "Toggle" &&
+                typeof condition.value !== "boolean"
+                  ? { value: false }
+                  : {}),
+              })
             }
           >
-            {Object.entries(FILTER_OPERATORS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {t(label)}
-              </option>
-            ))}
+            {Object.entries(FILTER_OPERATORS)
+              .filter(
+                ([op]) =>
+                  op === condition.op ||
+                  supportsOperator(
+                    object.config.fields[condition.field]?.type ?? "",
+                    op,
+                  ),
+              )
+              .map(([value, label]) => (
+                <option key={value} value={value}>
+                  {t(label)}
+                </option>
+              ))}
           </select>
           {condition.op !== "empty" &&
             (object.config.fields[condition.field]?.type === "Toggle" ? (
@@ -115,7 +180,7 @@ export function RecordsFiltersPanel({
               <Input
                 aria-label={t("Valor del filtro %{p0}", { p0: index + 1 })}
                 type={
-                  ["Number", "Currency", "Percentage", "Rating"].includes(
+                  numericTypes.has(
                     object.config.fields[condition.field]?.type ?? "",
                   )
                     ? "number"
@@ -125,7 +190,7 @@ export function RecordsFiltersPanel({
                 onChange={(event) =>
                   onConditionChange(index, {
                     value:
-                      ["Number", "Currency", "Percentage", "Rating"].includes(
+                      numericTypes.has(
                         object.config.fields[condition.field]?.type ?? "",
                       ) && event.target.value !== ""
                         ? Number(event.target.value)
@@ -160,11 +225,7 @@ export function RecordsFiltersPanel({
             ...filters,
             conditions: [
               ...filters.conditions,
-              {
-                field: firstField,
-                op: "contains",
-                value: "",
-              },
+              newCondition(object, firstField),
             ],
           })
         }

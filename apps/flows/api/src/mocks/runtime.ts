@@ -16,15 +16,8 @@
  *
  * ## Usage
  *
- * Exported from `test-entry.ts` as "Runtime" for wrangler test configuration:
- * ```ts
- * // vitest.config.ts
- * poolOptions: {
- *   workers: {
- *     main: "./src/test-entry.ts"
- *   }
- * }
- * ```
+ * The local Bun test entry re-exports the runtime from `test-entry.ts`
+ * for the workerd workflow binding in `wrangler.test.jsonc`.
  *
  * @see {@link Runtime} - Base runtime class
  * @see {@link WorkflowRuntime} - Production implementation
