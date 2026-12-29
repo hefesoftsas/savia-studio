@@ -77,13 +77,35 @@ export async function assertIdentityEmailAvailable(
   email: string,
   excludingId?: string,
 ): Promise<void> {
-  const duplicate = await d1
+  if (await findActiveEmailOwner(d1, email, excludingId)) throw emailConflict();
+}
+
+async function findActiveEmailOwner(
+  d1: D1Database,
+  email: string,
+  excludingId?: string,
+) {
+  return d1
     .prepare(
       "SELECT id FROM identity_principal WHERE is_active=1 AND lower(trim(email))=? AND id<>? LIMIT 1",
     )
     .bind(email.trim().toLowerCase(), excludingId ?? "")
     .first<{ id: string }>();
-  if (duplicate) throw emailConflict();
+}
+
+async function findLoginPrincipal(d1: D1Database, external: ExternalIdentity) {
+  const bySubject = () =>
+    findPrincipalBySubject(d1, external.issuer, external.subject);
+  const existing = await bySubject();
+  if (existing) return existing;
+  const owner = await findActiveEmailOwner(d1, external.email);
+  if (!owner) return undefined;
+
+  // Another request may have committed this exact login between the two
+  // reads. Recheck the authenticated tuple before accepting the winning row.
+  const concurrent = await bySubject();
+  if (concurrent?.id !== owner.id) throw emailConflict();
+  return concurrent;
 }
 
 export async function readIdentityDirectoryRevision(
@@ -120,19 +142,14 @@ export async function upsertPrincipal(
   directoryRevision?: number,
 ): Promise<IdentityPrincipal | undefined> {
   external = { ...external, email: external.email.trim().toLowerCase() };
-  const existing = await findPrincipalBySubject(
-    d1,
-    external.issuer,
-    external.subject,
-  );
+  const existing = await findLoginPrincipal(d1, external);
   if (directoryRevision !== undefined && existing?.deletionStartedAt)
     return undefined;
   if (
-    !existing ||
-    (existing.isActive &&
-      existing.email.trim().toLowerCase() !== external.email)
+    existing?.isActive &&
+    existing.email.trim().toLowerCase() !== external.email
   ) {
-    await assertIdentityEmailAvailable(d1, external.email, existing?.id);
+    await assertIdentityEmailAvailable(d1, external.email, existing.id);
   }
   if (
     existing &&
