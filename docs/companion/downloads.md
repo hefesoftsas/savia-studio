@@ -4,10 +4,17 @@ The Integrations page lists the latest published Companion preview from the
 same-origin `/companion-downloads.json` endpoint. Savia fetches the public
 GitHub Releases catalog on the server and caches it for ten minutes, so browser
 visits do not consume users' shared GitHub API quota. Concurrent refreshes share
-one in-flight request. Upstream redirects are rejected using the Workers-compatible
-manual redirect mode. Request credentials are never forwarded to GitHub.
+one in-flight request. Request credentials are never forwarded to GitHub.
 The Apps tab links to the release notes for the same complete set of downloads
 so users can check signing details before installing.
+
+If the public API is throttled or unavailable, the server checks the repository's
+Atom feed and verifies the prerelease label on GitHub. It requests only metadata
+for the three expected installers. All fetches use manual redirect handling.
+Only a download's redirect to this repository's GitHub asset storage is accepted
+for a single HEAD request. Temporary links never enter the catalog. The server
+rejects incomplete sets, unexpected redirects and mismatched file names.
+If discovery fails, the Apps tab offers a retry and a link to GitHub Releases.
 
 Create preview releases from the repository's `main` branch by running the
 **Companion downloads** workflow in GitHub Actions. A run publishes a new immutable `companion-preview-*` prerelease
