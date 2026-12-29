@@ -175,9 +175,30 @@ test("member lookup changes select the frontend pair and the affected API", asyn
   );
 });
 
-test("other additions, symlinks, binary content and removals keep the full release", async (t) => {
+test("safe additions and removals stay scoped while symlinks, binary content, entrypoints and schema keep the full release", async (t) => {
   const { cwd, git, commit } = releaseRepo(t);
   let base = commit("apps/admin/src/app.tsx", "export const view = null;\n");
+  for (const [path, content, expected] of [
+    [
+      "apps/admin/src/features/studio-engine/plugin-project-session.ts",
+      "export const session = 'new';\n",
+      ["pluginEditor", "gateway"],
+    ],
+    [
+      "apps/admin/src/features/pages/known.ts",
+      "export const x = 1;\n",
+      ["pluginEditor", "gateway"],
+    ],
+    ["apps/api/src/new-worker-source.ts", "export const x = 1;\n", ["api"]],
+  ]) {
+    const head = commit(path, content);
+    assert.deepEqual(await derivePreviewCodeScope({ base, head, cwd }), {
+      base,
+      head,
+      targets: expected,
+    });
+    base = head;
+  }
   for (const [path, content] of [
     [
       "apps/admin/src/features/studio-engine/unknown.ts",
@@ -188,16 +209,13 @@ test("other additions, symlinks, binary content and removals keep the full relea
       "export const x = 1;\n",
     ],
     [
-      "apps/admin/src/features/studio-engine/plugin-project-session.ts",
-      "export const session = 'new';\n",
-    ],
-    ["apps/admin/src/features/pages/known.ts", "export const x = 1;\n"],
-    [
       "apps/admin/src/components/Schema.tsx",
       "const sql = 'CREATE TABLE sample';\n",
     ],
     ["apps/admin/src/components/Bundle.tsx", Buffer.from([0])],
-    ["apps/api/src/new-worker-source.ts", "export const x = 1;\n"],
+    ["apps/api/src/index.ts", "export const x = 1;\n"],
+    ["apps/api/src/new-schema.ts", "CREATE TABLE users (id TEXT);\n"],
+    ["apps/api/src/migration-helper.ts", "export const x = 1;\n"],
     ["apps/admin/wrangler.preview.jsonc", "{}\n"],
   ]) {
     const head = commit(path, content);
@@ -214,13 +232,32 @@ test("other additions, symlinks, binary content and removals keep the full relea
   git("rm", "apps/admin/src/app.tsx");
   git("commit", "-m", "Remove fixture component");
   head = git("rev-parse", "HEAD");
-  assert.equal(await derivePreviewCodeScope({ base, head, cwd }), null);
-  base = commit(
-    "apps/admin/src/features/studio-engine/plugin-project-session.ts",
-    "export const session = 'existing';\n",
-  );
+  assert.deepEqual(await derivePreviewCodeScope({ base, head, cwd }), {
+    base,
+    head,
+    targets: ["pluginEditor", "gateway"],
+  });
+  base = head;
   git("rm", "apps/admin/src/features/studio-engine/plugin-project-session.ts");
   git("commit", "-m", "Remove plugin project session module");
+  head = git("rev-parse", "HEAD");
+  assert.deepEqual(await derivePreviewCodeScope({ base, head, cwd }), {
+    base,
+    head,
+    targets: ["pluginEditor", "gateway"],
+  });
+  base = head;
+  git("rm", "apps/api/src/new-worker-source.ts");
+  git("commit", "-m", "Remove safe API source module");
+  head = git("rev-parse", "HEAD");
+  assert.deepEqual(await derivePreviewCodeScope({ base, head, cwd }), {
+    base,
+    head,
+    targets: ["api"],
+  });
+  base = head;
+  git("rm", "apps/api/src/new-schema.ts");
+  git("commit", "-m", "Remove schema-containing API module");
   head = git("rev-parse", "HEAD");
   assert.equal(await derivePreviewCodeScope({ base, head, cwd }), null);
 });
@@ -316,7 +353,7 @@ test("unknown, configuration, schema and entrypoint changes require full publica
   assert.equal(classifyPreviewCodeChanges([file("docs/guide.md")]), null);
 });
 
-test("an OpenAPI description update keeps an eligible frontend and API release scoped", () => {
+test("generated OpenAPI path updates keep an eligible frontend and API release scoped", () => {
   const path = "apps/admin/src/api/generated/openapi.ts";
   const before = [
     "export interface paths {",
@@ -338,13 +375,20 @@ test("an OpenAPI description update keeps an eligible frontend and API release s
     classifyPreviewCodeChanges([...runtime, { path, before, after }]),
     ["api", "pluginEditor", "gateway"],
   );
+  assert.deepEqual(
+    classifyPreviewCodeChanges([
+      ...runtime,
+      {
+        path,
+        before,
+        after: after.replace("calendar: string", "calendar: number"),
+      },
+    ]),
+    ["api", "pluginEditor", "gateway"],
+  );
   for (const unclassified of [
-    {
-      path,
-      before,
-      after: after.replace("calendar: string", "calendar: number"),
-    },
-    { path, before, after: after + "export const version = 2;\n" },
+    { path, before, after: "export const version = 2;\n" },
+    { path, before, after: after + "\nCREATE TABLE leaked (id TEXT);\n" },
     { path, before, after: null },
   ])
     assert.equal(classifyPreviewCodeChanges([...runtime, unclassified]), null);

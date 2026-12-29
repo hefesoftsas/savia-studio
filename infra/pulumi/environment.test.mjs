@@ -369,3 +369,65 @@ test("saved provision plan applies only when explicitly selected and binds the e
   );
   assert.deepEqual(deps.calls, []);
 });
+
+test("snapshot option is limited to preview plan/apply and threads through cleanly", async () => {
+  for (const bad of [
+    ["plan", "--environment", "production", "--snapshot", "/s.json"],
+    ["inventory", "--environment", "preview", "--snapshot", "/s.json"],
+    [
+      "destroy",
+      "--environment",
+      "preview",
+      "--manifest",
+      "/m.json",
+      "--snapshot",
+      "/s.json",
+    ],
+  ])
+    assert.throws(() => parseEnvironmentArgs(bad), /snapshot/i);
+
+  const deps = dependencies();
+  let written, hydrated;
+  deps.writeSnapshot = async (info) => {
+    written = info;
+  };
+  deps.hydrateSnapshot = async (info) => {
+    hydrated = info;
+  };
+  const planArgs = parseEnvironmentArgs([
+    "plan",
+    "--environment",
+    "preview",
+    "--artifact",
+    "/release",
+    "--plan",
+    "/plan.json",
+    "--snapshot",
+    "/snap.json",
+  ]);
+  const generated = await runEnvironmentOperation(planArgs, deps);
+  assert.equal(written.path, "/snap.json");
+  assert.equal(written.manifestHash, generated.manifestHash);
+
+  deps.readSavedPlan = async () => ({
+    ...generated,
+    manifest,
+  });
+  await runEnvironmentOperation(
+    parseEnvironmentArgs([
+      "apply",
+      "--environment",
+      "preview",
+      "--artifact",
+      "/release",
+      "--plan",
+      "/plan.json",
+      "--snapshot",
+      "/snap.json",
+      "--apply",
+    ]),
+    deps,
+  );
+  assert.equal(hydrated.path, "/snap.json");
+  assert.equal(hydrated.manifestHash, generated.manifestHash);
+});

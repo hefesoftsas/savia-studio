@@ -360,8 +360,13 @@ a partial artifact cannot be used as a full release. Entrypoint and schema
 changes still require the full lane, including Auth's `src/index.ts`.
 
 Full Preview publication overlaps at most four independent Worker deployments.
-Auth publication and initialization finish first. Hook Executor precedes Request
-and Flows, Request precedes Connectors, and the API follows its providers.
+Hook Executor, Plugin Editor, and MCP can publish concurrently with Auth and Auth
+initialization; Request precedes Connectors, and Flows, API, and the gateway
+wait for Auth initialization and their providers.
+When Preview backups and Flows management are disabled and the read-only D1
+migration check reports no pending migrations, Preview skips the maintenance
+quiesce and migration apply stages; any pending migration or check failure
+falls back to full quiesce and migration.
 Each Worker can start as soon as its own prerequisites finish. For example,
 Flows can publish while the plugin editor is still being published or verified.
 Both the editor readiness check and the API's providers finish before the API
@@ -516,7 +521,11 @@ This changes scheduling, not the required validation coverage.
 
 ## Bounded Preview infrastructure reads
 
-Preview snapshots read at most eight independent Worker chains concurrently. Each
+Preview snapshots read at most eight independent Worker chains concurrently and
+skip known production, shared, and management Workers (while still inspecting
+Preview and unknown `savia-*` Workers). During Preview releases, `apply` can
+reuse a fresh (`<= 120s`) private `plan` snapshot matching the exact account,
+environment, and manifest hash, falling back to live reads otherwise. Each
 chain still verifies the native identity, fully serving deployment, version
 bindings, execution policy and schedules in order. Results retain input order;
 a failure stops new reads and settles in-flight requests before returning an

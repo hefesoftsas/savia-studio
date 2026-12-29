@@ -20,6 +20,7 @@ export function parseEnvironmentArgs(argv) {
       "--artifact",
       "--plan",
       "--out",
+      "--snapshot",
     ],
     switches = ["--all", "--apply", "--delete-data", "--provision"];
   for (let index = 1; index < argv.length; index++) {
@@ -66,6 +67,11 @@ export function parseEnvironmentArgs(argv) {
   if (flags.has("--delete-data") && action !== "destroy")
     throw new Error("--delete-data is destroy-only");
   if (
+    values["--snapshot"] &&
+    (!["plan", "apply"].includes(action) || environment !== "preview")
+  )
+    throw new Error("--snapshot is only supported for preview plan/apply");
+  if (
     action === "inventory" &&
     (flags.has("--apply") || flags.has("--delete-data"))
   )
@@ -78,6 +84,9 @@ export function parseEnvironmentArgs(argv) {
     artifact: values["--artifact"],
     plan: values["--plan"],
     out: values["--out"],
+    ...(values["--snapshot"] !== undefined
+      ? { snapshot: values["--snapshot"] }
+      : {}),
     apply: flags.has("--apply"),
     deleteData: flags.has("--delete-data"),
     provision: flags.has("--provision"),
@@ -128,12 +137,6 @@ export async function runEnvironmentOperation(args, deps) {
     throw new Error(
       "Management requires the reviewed ownership-transfer operation",
     );
-  const context = await deps.context(descriptor);
-  validateManagementOutputs(context.management, {
-    accountId,
-    backendUrl: context.backendUrl,
-  });
-  const live = await deps.inventory(args.environment);
   const saved =
     args.action === "apply" ? await deps.readSavedPlan(args.plan) : undefined;
   if (
@@ -143,6 +146,24 @@ export async function runEnvironmentOperation(args, deps) {
       saved.operation !== (args.provision ? "provision" : "release"))
   )
     throw new Error("Saved plan identity mismatch");
+  if (
+    args.action === "apply" &&
+    args.environment === "preview" &&
+    args.snapshot &&
+    saved?.manifestHash
+  )
+    await deps.hydrateSnapshot?.({
+      path: args.snapshot,
+      accountId,
+      environment: args.environment,
+      manifestHash: saved.manifestHash,
+    });
+  const context = await deps.context(descriptor);
+  validateManagementOutputs(context.management, {
+    accountId,
+    backendUrl: context.backendUrl,
+  });
+  const live = await deps.inventory(args.environment);
   const raw = args.manifest
     ? await deps.readManifest(args.manifest)
     : (saved?.manifest ??
@@ -256,6 +277,13 @@ export async function runEnvironmentOperation(args, deps) {
     plan.operation !== operation
   )
     throw new Error("Generated plan identity mismatch");
+  if (args.action === "plan" && args.environment === "preview" && args.snapshot)
+    await deps.writeSnapshot?.({
+      path: args.snapshot,
+      accountId,
+      environment: args.environment,
+      manifestHash,
+    });
   if ((args.action === "adopt" || args.provision) && args.apply)
     return deps.applyPlan(plan, { descriptor, manifest, context, args });
   return plan;

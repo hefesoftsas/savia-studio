@@ -124,3 +124,45 @@ test("non-Preview inventory remains serial and reads existing settings dependenc
   assert.equal(settingsCalls, 1);
   assert.deepEqual(worker.dependencies, ["savia-request-production"]);
 });
+
+test("Preview inventory skips snapshotting known production and shared Workers while inspecting unknown savia Workers", async () => {
+  const accountId = "a".repeat(32);
+  const allWorkers = [
+    { id: "1".repeat(32), name: "savia-agencies-preview" },
+    { id: "2".repeat(32), name: "savia-rogue" },
+    { id: "3".repeat(32), name: "savia-agencies" },
+    { id: "4".repeat(32), name: "savia-auth" },
+    { id: "5".repeat(32), name: "savia-plugin-registry" },
+  ];
+  let inspected = [];
+  const rows = await listEnvironmentCloudResources({
+    accountId,
+    env: { SAVIA_DEPLOY_ENVIRONMENT: "preview" },
+    buckets: async () => [],
+    makeClient: (inputs) => ({
+      list: async (path) => (path === "/workers/workers" ? allWorkers : []),
+      api: async () => {
+        throw new Error("unexpected api call");
+      },
+      readSnapshot: async () => {
+        inspected = inputs.workers.map((w) => w.name);
+        return {
+          workerVersions: inputs.workers.map((w) => ({
+            ...w,
+            versionId: `v-${w.name}`,
+          })),
+          workerDependencies: inputs.workers.map((w) => ({
+            name: w.name,
+            dependencies: [],
+          })),
+          namespaceIds: [],
+          attachments: [],
+          secretWorkerNames: [],
+        };
+      },
+      readRoutes: async () => [],
+    }),
+  });
+  assert.deepEqual(inspected, ["savia-agencies-preview", "savia-rogue"]);
+  assert.equal(rows.filter((r) => r.kind === "worker").length, 5);
+});

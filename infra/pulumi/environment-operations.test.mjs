@@ -1615,3 +1615,91 @@ for (const action of [
         await rm(result.journalDir, { recursive: true, force: true });
     }
   });
+
+test("Preview snapshot reuse skips live cloud/catalog reads only when fresh and identity-matched", async () => {
+  const { mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createEnvironmentDependencies } =
+    await import("./environment-operations.mjs");
+  const directory = await mkdtemp(join(tmpdir(), "savia-snapshot-reuse-"));
+  const snapshotPath = join(directory, "snapshot.json");
+  let cloudCalls = 0;
+  let catalogCalls = 0;
+  const backendUrl = stateBackendUrl(accountId, "savia-pulumi-state-preview");
+  const makeDeps = () =>
+    createEnvironmentDependencies({
+      env: {
+        CLOUDFLARE_ACCOUNT_ID: accountId,
+        PULUMI_BACKEND_URL: backendUrl,
+        PULUMI_CONFIG_PASSPHRASE: "test-passphrase-for-snapshot-unit-test",
+        AWS_ACCESS_KEY_ID: "test-access-key",
+        AWS_SECRET_ACCESS_KEY: "test-secret-key",
+        SAVIA_DEPLOY_ENVIRONMENT: "preview",
+      },
+      cloud: async () => {
+        cloudCalls++;
+        return [
+          {
+            kind: "r2",
+            name: "savia-pulumi-state-preview",
+            cloudId: "savia-pulumi-state-preview",
+            accountId,
+          },
+        ];
+      },
+      catalog: async () => {
+        catalogCalls++;
+        return [];
+      },
+    });
+  try {
+    const planner = makeDeps();
+    await planner.writeSnapshot({
+      path: snapshotPath,
+      accountId,
+      environment: "preview",
+      manifestHash: "a".repeat(64),
+    });
+    assert.equal(cloudCalls, 1);
+    assert.equal(catalogCalls, 1);
+
+    const applier = makeDeps();
+    assert.equal(
+      await applier.hydrateSnapshot({
+        path: snapshotPath,
+        accountId,
+        environment: "preview",
+        manifestHash: "a".repeat(64),
+      }),
+      true,
+    );
+    assert.equal(cloudCalls, 1);
+    assert.equal(catalogCalls, 1);
+
+    assert.equal(
+      await applier.hydrateSnapshot({
+        path: snapshotPath,
+        accountId,
+        environment: "preview",
+        manifestHash: "b".repeat(64),
+      }),
+      false,
+    );
+
+    const stale = JSON.parse(await readFile(snapshotPath, "utf8"));
+    stale.createdAt = new Date(Date.now() - 180_000).toISOString();
+    await writeFile(snapshotPath, JSON.stringify(stale));
+    assert.equal(
+      await applier.hydrateSnapshot({
+        path: snapshotPath,
+        accountId,
+        environment: "preview",
+        manifestHash: "a".repeat(64),
+      }),
+      false,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

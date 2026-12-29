@@ -1203,3 +1203,116 @@ test("the backup pause consumes a lower generation than the one immutable final 
   const paused = plan.quiesce.find((step) => step.worker === "flows");
   assert.ok(paused.args.includes("SAVIA_FLOWS_POLICY_GENERATION:99"));
 });
+
+test("Preview skips quiesce and migrate when backups and Flows are off and D1 check succeeds", async () => {
+  for (const [checkFails, environment, expectedQuiesce] of [
+    [false, "preview", false],
+    [true, "preview", true],
+    [false, "production", true],
+  ]) {
+    const root = await mkdtemp(join(tmpdir(), "savia-skip-quiesce-"));
+    try {
+      const source = join(root, "source");
+      await mkdir(join(source, "migrations"), { recursive: true });
+      await writeFile(join(source, "migrations", "0000.sql"), "SELECT 1;");
+      await writeFile(join(source, "worker.mjs"), "export default {};");
+      const suffix = environment === "preview" ? "-preview" : "";
+      const names = [
+        `savia${suffix}`,
+        `savia-agencies${suffix}`,
+        `savia-auth${suffix}`,
+        `savia-mcp${suffix}`,
+        `savia-request${suffix}`,
+        `savia-connectors${suffix}`,
+        `savia-hook-executor${suffix}`,
+      ];
+      const artifact = await prepareRuntimeArtifact({
+        environment,
+        release: {
+          directory: source,
+          configs: Object.fromEntries(
+            names.map((name) => [`${name}.json`, { name, main: "worker.mjs" }]),
+          ),
+        },
+        destination: join(root, "artifact"),
+      });
+      const inputs = {
+        ...artifact,
+        accountId: "a".repeat(32),
+        workers: names.map((name, i) => ({
+          name,
+          cloudId: String(i).padStart(32, "a"),
+        })),
+      };
+      const env = {
+        CLOUDFLARE_ACCOUNT_ID: inputs.accountId,
+        SAVIA_DEPLOY_ENVIRONMENT: environment,
+        SAVIA_FLOWS_PROVISIONED: "false",
+        SAVIA_CI_FLOWS_ENABLED: "false",
+        SAVIA_PREVIEW_BACKUP_ENABLED: "false",
+        SAVIA_PRODUCTION_BACKUP_ENABLED: "false",
+        SAVIA_DOMAIN_D1_ID: "domain-id",
+        SAVIA_BACKUP_KEY: "a".repeat(64),
+        BETTER_AUTH_SECRET: "SECRET_CANARY",
+        SAVIA_MCP_SHARED_SECRET: "SECRET_CANARY",
+        SAVIA_REQUEST_ENCRYPTION_KEY: "SECRET_CANARY",
+        EXTENSION_CONNECTIONS_ENCRYPTION_KEY: "SECRET_CANARY",
+        ASSISTANT_SETTINGS_ENCRYPTION_KEY: "SECRET_CANARY",
+        STUDIO_INTEGRATION_KEY: "SECRET_CANARY",
+        NANGO_API_KEY: "SECRET_CANARY",
+        ...(environment === "production"
+          ? {
+              SAVIA_BACKUP_CONTROL_SECRET: "x".repeat(32),
+              SAVIA_MCP_CLIENT_SECRET: "SECRET_CANARY",
+            }
+          : {}),
+      };
+      const nodeCalls = [];
+      const wranglerCalls = [];
+      const publisher = await createStandardPublisher(inputs, {
+        env,
+        root,
+        recoveryDirectory: join(root, "recovery"),
+        encrypt: async () => {},
+        run: async (_bin, args) => {
+          nodeCalls.push(args);
+          if (checkFails && args.includes("--check"))
+            throw new Error("pending migrations");
+        },
+        runWrangler: async (args) => {
+          wranglerCalls.push(args);
+        },
+      });
+      if (environment === "production") {
+        await assert.rejects(
+          publisher.publish(),
+          /Cloudflare API token is required/,
+        );
+        assert.equal(
+          nodeCalls.some((args) => args.includes("--check")),
+          false,
+        );
+        continue;
+      }
+      await publisher.publish();
+      const sawCheck = nodeCalls.some(
+        (args) =>
+          args[0]?.endsWith("scripts/apply-d1-migrations.mjs") &&
+          args.includes("--check"),
+      );
+      const sawQuiesce = wranglerCalls.some((args) =>
+        args.includes("SAVIA_MAINTENANCE:true"),
+      );
+      const sawApplyMigrate = nodeCalls.some(
+        (args) =>
+          args[0]?.endsWith("scripts/apply-d1-migrations.mjs") &&
+          !args.includes("--check"),
+      );
+      assert.equal(sawCheck, true);
+      assert.equal(sawQuiesce, expectedQuiesce);
+      assert.equal(sawApplyMigrate, expectedQuiesce);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});

@@ -412,6 +412,7 @@ export function createEnvironmentDependencies({
   const data = () =>
     (dataPromise ??= (async () => {
       assertBackendConfigured(env);
+      const capturedAt = new Date().toISOString();
       const rows = await measureRuntimeOperation(
         env.SAVIA_RUNTIME_OPERATION_DIRECTORY,
         "environment:inventory",
@@ -441,7 +442,7 @@ export function createEnvironmentDependencies({
         run,
         cwd: join(root, "infra/pulumi"),
       });
-      return { rows, checkpoints };
+      return { rows, checkpoints, capturedAt };
     })());
   const inventory = async (environment) => {
     const { rows, checkpoints } = await data(),
@@ -1440,6 +1441,55 @@ export function createEnvironmentDependencies({
     },
     readManifest: async (path) => JSON.parse(await readFile(path, "utf8")),
     readSavedPlan: async (path) => JSON.parse(await readFile(path, "utf8")),
+    writeSnapshot: async ({
+      path,
+      accountId: expectedAccount,
+      environment,
+      manifestHash,
+    }) => {
+      if (environment !== "preview") return;
+      const current = await data();
+      await writePrivateJson(resolve(path), {
+        version: 1,
+        accountId: expectedAccount,
+        environment,
+        manifestHash,
+        createdAt: current.capturedAt ?? new Date().toISOString(),
+        rows: current.rows,
+        checkpoints: current.checkpoints,
+      });
+    },
+    hydrateSnapshot: async ({
+      path,
+      accountId: expectedAccount,
+      environment,
+      manifestHash,
+    }) => {
+      if (environment !== "preview") return false;
+      try {
+        const snapshot = JSON.parse(await readFile(resolve(path), "utf8"));
+        const ageMs = Date.now() - Date.parse(snapshot?.createdAt ?? "");
+        if (
+          snapshot?.version !== 1 ||
+          snapshot.accountId !== expectedAccount ||
+          snapshot.environment !== "preview" ||
+          snapshot.manifestHash !== manifestHash ||
+          !Array.isArray(snapshot.rows) ||
+          !Array.isArray(snapshot.checkpoints) ||
+          !Number.isFinite(ageMs) ||
+          ageMs < 0 ||
+          ageMs > 120_000
+        )
+          return false;
+        dataPromise = Promise.resolve({
+          rows: snapshot.rows,
+          checkpoints: snapshot.checkpoints,
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
     alreadyAdopted: async ({ descriptor, context: ctx, manifest }) => {
       const adopted =
         !!ctx.checkpoint &&

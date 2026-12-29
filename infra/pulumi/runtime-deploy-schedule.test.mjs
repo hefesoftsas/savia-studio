@@ -35,14 +35,19 @@ test("Preview publishes independent Workers with at most four in flight and depe
   const completed = new Set();
   const dependencies = {
     "auth-init": ["auth"],
-    mcp: ["auth-init"],
-    hookExecutor: ["auth-init"],
-    pluginEditor: ["auth-init"],
     "editor-verify": ["pluginEditor"],
-    flows: ["hookExecutor"],
     request: ["hookExecutor"],
     connectors: ["request"],
-    api: ["auth-init", "mcp", "flows", "request", "connectors"],
+    flows: ["auth-init", "hookExecutor"],
+    api: [
+      "auth-init",
+      "mcp",
+      "hookExecutor",
+      "flows",
+      "request",
+      "connectors",
+      "editor-verify",
+    ],
     gateway: ["api", "editor-verify"],
   };
   await runStandardDeploy(
@@ -66,25 +71,29 @@ test("Preview publishes independent Workers with at most four in flight and depe
   assert.equal(completed.size, plan().length);
 });
 
-test("Flows deployment can progress while the independent editor is still publishing", async () => {
-  const editor = Promise.withResolvers();
+test("independent Workers overlap with auth initialization while barriers hold", async () => {
+  const auth = Promise.withResolvers();
   const started = [];
   const publication = runStandardDeploy(
     plan(),
     async (step) => {
       started.push(id(step));
-      if (step.worker === "pluginEditor") await editor.promise;
+      if (step.worker === "auth") await auth.promise;
     },
     "preview",
   );
   try {
     await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(started.includes("auth"));
+    assert.ok(started.includes("hookExecutor"));
     assert.ok(started.includes("pluginEditor"));
-    assert.ok(started.includes("flows"));
-    assert.ok(!started.includes("editor-verify"));
+    assert.ok(started.includes("mcp"));
+    assert.ok(!started.includes("auth-init"));
+    assert.ok(!started.includes("flows"));
+    assert.ok(!started.includes("api"));
     assert.ok(!started.includes("gateway"));
   } finally {
-    editor.resolve();
+    auth.resolve();
     await publication;
   }
 });
@@ -111,22 +120,10 @@ test("failure waits for in-flight publications before rejecting and starts no de
   const rejected = assert.rejects(publishing, (error) => error === failure);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(returned, false);
-  assert.deepEqual(started, [
-    "auth",
-    "auth-init",
-    "mcp",
-    "hookExecutor",
-    "pluginEditor",
-  ]);
+  assert.deepEqual(started, ["auth", "hookExecutor", "pluginEditor", "mcp"]);
   settleHook();
   await rejected;
-  assert.deepEqual(started, [
-    "auth",
-    "auth-init",
-    "mcp",
-    "hookExecutor",
-    "pluginEditor",
-  ]);
+  assert.deepEqual(started, ["auth", "hookExecutor", "pluginEditor", "mcp"]);
 });
 
 test("Preview batches up to five secret uploads in parallel while production stays serial", async () => {

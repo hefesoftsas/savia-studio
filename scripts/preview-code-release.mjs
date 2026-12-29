@@ -19,12 +19,19 @@ const rawChangeHeader = /^:(\d{6}) (\d{6}) [a-f\d]{40} [a-f\d]{40} ([A-Z])$/;
 const regularFileMode = /^100(?:644|755)$/;
 const unreadableSource = /[\0\ufffd]/;
 
-function onlyGeneratedApiDescriptionsChanged(before, after) {
-  const description =
-    /^([ \t]*\/\*\* @description) (?:(?!\*\/)[^\r\n])* \*\/$/gm;
+const nonEntrySource =
+  /(?:^|\/)(?:index|env|config|schema|migration[^/]*)\.[jt]sx?$/;
+
+function isSafeWorkerSourcePath(path) {
+  const role = roles.find((candidate) => path.startsWith(roots[candidate]));
+  return Boolean(role && /\.[jt]sx?$/.test(path) && !nonEntrySource.test(path));
+}
+
+function isGeneratedOpenApiPaths(path, before, after) {
   return (
+    path === "apps/admin/src/api/generated/openapi.ts" &&
     before.startsWith("export interface paths {\n") &&
-    before.replace(description, "$1 */") === after.replace(description, "$1 */")
+    after.startsWith("export interface paths {\n")
   );
 }
 
@@ -51,19 +58,13 @@ export function classifyPreviewCodeChanges(files) {
     }
     if (
       isFrontendSourcePath(path) ||
-      (path === "apps/admin/src/api/generated/openapi.ts" &&
-        onlyGeneratedApiDescriptionsChanged(before, after))
+      isGeneratedOpenApiPaths(path, before, after)
     ) {
       frontend = true;
       continue;
     }
     const role = roles.find((role) => path.startsWith(roots[role]));
-    if (
-      !role ||
-      !/\.[jt]sx?$/.test(path) ||
-      /(?:^|\/)(?:index|env|config|schema|migration[^/]*)\.[jt]sx?$/.test(path)
-    )
-      return null;
+    if (!role || !isSafeWorkerSourcePath(path)) return null;
     targets.add(role);
   }
   const selected = roles.filter((role) => targets.has(role));
@@ -97,26 +98,34 @@ async function inspectPreviewCodeScope({ base, head, cwd, run = execute }) {
         return null;
       if (!releaseRuntimeChanged([path])) continue;
       const [, beforeMode, afterMode, status] = change;
-      const addedFrontend =
+      const safeAddOrDeletePath =
+        isFrontendSourcePath(path) || isSafeWorkerSourcePath(path);
+      const addedSource =
         status === "A" &&
         beforeMode === "000000" &&
         afterMode === "100644" &&
-        /\.(?:tsx|css)$/.test(path) &&
-        isFrontendSourcePath(path);
+        safeAddOrDeletePath;
+      const deletedSource =
+        status === "D" &&
+        beforeMode === "100644" &&
+        afterMode === "000000" &&
+        safeAddOrDeletePath;
       if (
-        !addedFrontend &&
+        !addedSource &&
+        !deletedSource &&
         (status !== "M" ||
           !regularFileMode.test(beforeMode) ||
           !regularFileMode.test(afterMode))
       )
         return null;
-      // Only Git's verified addition is an empty before-image. A failed read
-      // for a modified file still falls back to full publication.
-      const before = addedFrontend
+      // Only Git's verified addition/deletion uses an empty counterpart.
+      // A failed read for a live side still falls back to full publication.
+      const before = addedSource
         ? ""
         : (await run("git", ["show", `${base}:${path}`], { cwd })).stdout;
-      const after = (await run("git", ["show", `${head}:${path}`], { cwd }))
-        .stdout;
+      const after = deletedSource
+        ? ""
+        : (await run("git", ["show", `${head}:${path}`], { cwd })).stdout;
       if (unreadableSource.test(before) || unreadableSource.test(after))
         return null;
       files.push({ path, before, after });
