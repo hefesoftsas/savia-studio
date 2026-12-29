@@ -426,12 +426,17 @@ continues to honor `Retry-After`. Network errors are returned without retry.
 
 Full releases stage secrets with `wrangler versions secret bulk` before publishing
 code, allowing retries after rollback leaves a newer inactive Worker version.
-If Wrangler exits before sending the Auth initialization request, the Auth
-helper starts a fresh session once. It can also wait two seconds and use that
-single retry when the bound Auth Worker returns a revision conflict before any
-database work. Publication requires a readiness response for the exact deployed
-revision. Transport, authorization and initialization failures after sending the
-request stop the release. Startup has a separate row in the CI timing summary.
+If the first Wrangler session exits before sending the Auth initialization
+request, the helper starts a fresh session once. A remote session can reach an
+older Worker while the new revision propagates. Only an explicit revision
+mismatch (HTTP 409 from Auth before database work) permits another attempt.
+Preview waits 2, 4, 8, 16 and 30 seconds between fresh sessions, with at most
+six sessions in total. Production retains a single two-second retry.
+
+Publication requires readiness for the exact deployed revision. Transport,
+authorization, initialization and readiness failures after the request stop
+the release immediately. The CI timing summary separates session startup from
+allowlisted failure categories and never includes response bodies.
 The private encrypted diagnostics artifact contains bounded subprocess output
 from failed attempts. Changes to the initialization helper take effect on the
 next Auth publication.

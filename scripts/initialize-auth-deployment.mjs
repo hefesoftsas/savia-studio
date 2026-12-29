@@ -23,7 +23,7 @@ const failureCategories = new Set([
 class AuthSessionExitedError extends Error {}
 class AuthRevisionNotReadyError extends Error {}
 
-async function reportInitializationFailure(response, report) {
+async function reportInitializationFailure(response, recordFailure) {
   let body;
   try {
     body = await response.json();
@@ -39,7 +39,7 @@ async function reportInitializationFailure(response, report) {
     body.upstreamStatus <= 599
       ? `, upstream HTTP ${body.upstreamStatus}`
       : "";
-  report(`Auth preparation: initialization failed (${category}${status}).`);
+  await recordFailure(category, status);
   return (
     response.status === 502 &&
     category === "REVISION_MISMATCH" &&
@@ -122,19 +122,31 @@ export async function initializeAuthDeployment(
     request,
     report,
   };
-  try {
-    return await initializeAuthSession(session);
-  } catch (error) {
-    if (error instanceof AuthRevisionNotReadyError) {
+  // A fresh remote session can still route to the previous Worker. Only the
+  // exact pre-write revision conflict can use the extended Preview window.
+  const delays =
+    environment === "preview" ? [2_000, 4_000, 8_000, 16_000, 30_000] : [2_000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await initializeAuthSession(session);
+    } catch (error) {
+      if (attempt === 0 && error instanceof AuthSessionExitedError) {
+        report(
+          "Auth preparation: starting a new session after Wrangler exited.",
+        );
+        continue;
+      }
+      if (
+        !(error instanceof AuthRevisionNotReadyError) ||
+        attempt >= delays.length
+      )
+        throw error;
       report(
         "Auth preparation: waiting for the deployed revision before retrying.",
       );
-      await wait(2_000);
-    } else if (error instanceof AuthSessionExitedError) {
-      report("Auth preparation: starting a new session after Wrangler exited.");
-    } else throw error;
+      await wait(delays[attempt]);
+    }
   }
-  return initializeAuthSession(session);
 }
 
 async function initializeAuthSession({
@@ -237,6 +249,17 @@ async function initializeAuthSession({
       throw new Error("Auth initialization session unavailable");
     }
     report("Auth preparation: initializing the bound source revision.");
+    const requestStarted = performance.now();
+    const recordFailure = async (category, status = "") => {
+      report(`Auth preparation: initialization failed (${category}${status}).`);
+      // Never forward response bodies, remote text or credentials to CI.
+      await recordRuntimeTiming(
+        env.SAVIA_RUNTIME_OPERATION_DIRECTORY,
+        `auth-init:${category.toLowerCase().replaceAll("_", "-")}`,
+        performance.now() - requestStarted,
+        "failure",
+      );
+    };
     let response;
     try {
       response = await request(`${base}/initialize`, {
@@ -249,12 +272,12 @@ async function initializeAuthSession({
         redirect: "error",
       });
     } catch {
-      report("Auth preparation: initialization failed (TRANSPORT_FAILED).");
+      await recordFailure("TRANSPORT_FAILED");
       throw new Error("Auth initialization transport failed");
     }
     if (!response.ok) {
       // This conflict comes from the revision check before any Auth writes.
-      if (await reportInitializationFailure(response, report))
+      if (await reportInitializationFailure(response, recordFailure))
         throw new AuthRevisionNotReadyError(
           "Auth deployment revision is not ready",
         );
@@ -264,13 +287,11 @@ async function initializeAuthSession({
     try {
       result = await response.json();
     } catch {
-      report(
-        "Auth preparation: initialization failed (INITIALIZATION_FAILED).",
-      );
+      await recordFailure("INITIALIZATION_FAILED");
       throw new Error("Auth initialization response was invalid");
     }
     if (result?.status !== "ready" || result?.revision !== revision) {
-      report("Auth preparation: initialization failed (READINESS_MISMATCH).");
+      await recordFailure("READINESS_MISMATCH");
       throw new Error("Auth deployment readiness mismatch");
     }
     report("Auth preparation: revision ready.");
