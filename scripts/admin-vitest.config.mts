@@ -1,9 +1,11 @@
 import { mergeConfig } from "vitest/config";
 import adminConfig from "../apps/admin/vite.config.ts";
-import AdminTestSequencer from "./admin-test-sequencer.mjs";
+import durations from "./admin-test-durations.json" with { type: "json" };
+import { weightedTestSequencer } from "./weighted-test-sequencer.mjs";
 
 export default mergeConfig(adminConfig, {
   test: {
-    sequence: { sequencer: AdminTestSequencer },
+    maxWorkers: 2,
+    sequence: { sequencer: weightedTestSequencer(durations) },
   },
 });

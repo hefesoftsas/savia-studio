@@ -1,0 +1,56 @@
+name: Set up unit tests
+description: Install the frozen workspace dependencies needed by a unit test shard.
+inputs:
+  project:
+    description: The project directory relative to the repository root.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Set up pnpm
+      uses: pnpm/action-setup@v5.0.0
+      with:
+        version: 11.24.0
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v6.5.0
+      with:
+        node-version: 22
+        cache: pnpm
+        # Do not let a partial store populate the full workspace cache.
+        cache-dependency-path: |
+          pnpm-lock.yaml
+          .github/actions/setup-unit-tests/action.yml
+          ${{ inputs.project }}/package.json
+
+    - name: Install dependencies
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+      run: |
+        set -euo pipefail
+        # Some tests exercise other apps through source imports that pnpm cannot infer.
+        case "$PROJECT" in
+          apps/admin)
+            # Live bookings and the Scalar transport import API routes.
+            packages=(admin api)
+            ;;
+          apps/api)
+            # Worker integration tests import the other service entry points.
+            packages=(api auth request mcp flows-api)
+            ;;
+          packages/studio-server)
+            # Local request workflows and the plugin ZIP round trip use app code.
+            packages=(studio-server request admin)
+            ;;
+          *)
+            echo "Unknown unit test project" >&2
+            exit 1
+            ;;
+        esac
+        # The root provides Vitest for the shared CI sequencer.
+        filters=(--filter savia...)
+        for package in "${packages[@]}"; do
+          filters+=(--filter "@savia/${package}...")
+        done
+        pnpm install --frozen-lockfile "${filters[@]}"

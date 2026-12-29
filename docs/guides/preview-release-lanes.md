@@ -392,8 +392,11 @@ The assistant API profile covers the API assistant source, MCP and the shared
 assistant API client. It requires all API shards, the MCP suite, the shared
 client and MCP type checks, API and Admin type checks, and assistant consumer
 tests. Focused API and assistant API profiles run six Vitest file shards and
-one native backup-gate check. Full CI uses the three standard API shards. Other
-shared code and unrelated mixed changes retain full validation.
+one native backup-gate check. Full CI uses three API shards. In both cases,
+shard 1 runs the native check as a separate required step. The mixed frontend
+and assistant profile covers the assistant client in the complete Admin suite.
+The assistant-only profile runs the client test explicitly. Other shared code
+and unrelated mixed changes retain full validation.
 
 A push to `main` may reuse CI from a merged same-repository pull request for
 changes to application source and tests, Pulumi scripts and tests, the Auth
@@ -649,20 +652,48 @@ integration/native tests, and app/runtime/geo/utils tests. Generated integration
 builds stay in their original job. The aggregate Flows gate requires both jobs,
 both API shards and readiness checks to succeed. All seven package suites remain.
 
-Admin keeps six jobs and one test worker per job. A custom Vitest sequencer
-distributes the complete discovered test list by advisory historical file costs
-in `scripts/admin-test-durations.json`. The estimates use the median of six
-successful CI runs on 2026-11-27. Take the time between successive file results
-from the serial worker, with Vitest's reported test time as a lower bound.
-For the first result in each shard, use the reported test time plus a one-second
-setup estimate. Round the median to the nearest 50 ms with a 50 ms minimum.
-Missing measurements get a default cost, and obsolete measurements do not add
-or remove tests. Assignment is deterministic and every discovered test belongs
-to exactly one shard. These estimates affect scheduling only.
+### Unit test scheduling
 
-The Admin sequencer is enabled only by CI command arguments; normal local test
-commands and application builds are unchanged. Changes to CI helpers do not
-publish Preview application components.
+Admin uses six shards and Studio Server uses two. Each shard runs up to two
+isolated Vitest workers. The CI configurations extend the regular package
+configurations, including the Admin DOM setup and Studio Server database
+fixtures. Ordinary local test commands and the coverage workflow are unchanged.
+
+The local action in `.github/actions/setup-unit-tests/action.yml` installs
+root tooling, each tested package and the workspaces its tests import directly.
+For example, the live bookings test in Admin imports API routes. When adding a
+cross-package fixture, include its workspace in the corresponding action filter.
+The pnpm cache key includes the frozen lockfile, the action and the project
+manifest. This keeps each partial cache separate from the full installation
+used by the Core workspace job. That job sets `SAVIA_CI_WORKSPACE_TESTS=true`
+so Studio Shared can run two isolated workers with its usual jsdom environment.
+Other commands retain the single-worker default.
+
+On full runs the required **Contract tests** check rejects missing, skipped,
+cancelled or failed results from any of the twelve unit jobs.
+
+Vitest discovers the files before the sequencer assigns them to shards.
+The sequencer places expensive files first in the lightest shard and starts
+them first inside that shard. Each discovered file runs once. New files get
+a one-second estimate. Stale entries cannot add tests or remove them.
+
+The weights in `scripts/admin-test-durations.json` and
+`scripts/studio-server-test-durations.json` are medians from six successful
+serial CI runs on 2026-12-29 UTC. To refresh them, use serial measurements
+with `--maxWorkers=1`. Measure the time between successive file results and
+use the Vitest test time as a lower bound. For the first file, add one second
+to its reported time. Round the median to the nearest 50 ms, with a 50 ms
+minimum. Parallel file completions overlap and cannot be used for that
+calculation.
+
+To reproduce a single job from the repository root with dependencies installed,
+use the same package directory, shard and configuration as CI.
+
+```sh
+pnpm --filter @savia/admin exec vitest run --shard 1/6 --config ../../scripts/admin-vitest.config.mts
+pnpm --filter @savia/studio-server exec vitest run --shard 1/2 --config ../../scripts/studio-server-vitest.config.mts
+node --test scripts/weighted-test-sequencer.test.mjs scripts/contract-check-gate.test.mjs scripts/github-workflows.test.mjs
+```
 
 The first full CI measurement on 2026-11-06 completed in 4m21s versus 5m07s for
 the preceding full run. Flows core's longest test step fell from 3m57s to 3m01s;

@@ -7,6 +7,6 @@ export default defineConfig({
     testTimeout: 15000,
     hookTimeout: 30000,
     pool: "forks",
-    maxWorkers: 1,
+    maxWorkers: process.env.SAVIA_CI_WORKSPACE_TESTS === "true" ? 2 : 1,
   },
 });

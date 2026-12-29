@@ -1,21 +1,16 @@
-import { readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { BaseSequencer } from "vitest/node";
 
-const ADMIN_ROOT = fileURLToPath(new URL("../apps/admin/", import.meta.url));
 const DEFAULT_DURATION_MS = 1000;
-const durationsPath = new URL("./admin-test-durations.json", import.meta.url);
-const durations = JSON.parse(readFileSync(durationsPath, "utf8"));
 
-function relativeAdminTestPath(moduleId, adminRoot) {
+function relativeTestPath(moduleId, root) {
   const absolutePath = isAbsolute(moduleId)
     ? resolve(moduleId)
-    : resolve(adminRoot, moduleId);
-  const path = relative(adminRoot, absolutePath).split("\\").join("/");
+    : resolve(root, moduleId);
+  const path = relative(root, absolutePath).split("\\").join("/");
   if (!path || path === ".." || path.startsWith("../") || isAbsolute(path)) {
-    throw new Error(`Test module is outside apps/admin: ${moduleId}`);
+    throw new Error(`Test module is outside the test root: ${moduleId}`);
   }
   return path;
 }
@@ -26,7 +21,7 @@ function relativeAdminTestPath(moduleId, adminRoot) {
  */
 export function assignWeightedShards(
   specifications,
-  { shardIndex = 1, shardCount, weights = {}, adminRoot = ADMIN_ROOT },
+  { shardIndex = 1, shardCount, weights = {}, root },
 ) {
   if (!Number.isInteger(shardCount) || shardCount < 1) {
     throw new RangeError("shardCount must be a positive integer");
@@ -41,9 +36,9 @@ export function assignWeightedShards(
 
   const paths = new Map();
   for (const specification of specifications) {
-    const path = relativeAdminTestPath(specification.moduleId, adminRoot);
+    const path = relativeTestPath(specification.moduleId, root);
     if (paths.has(path)) {
-      throw new Error(`Duplicate apps/admin test module: ${path}`);
+      throw new Error(`Duplicate test module: ${path}`);
     }
     const weight = weights[path] ?? DEFAULT_DURATION_MS;
     if (!Number.isFinite(weight) || weight <= 0) {
@@ -60,7 +55,7 @@ export function assignWeightedShards(
       (pathA < pathB ? -1 : pathA > pathB ? 1 : 0),
   );
 
-  for (const [path, { specification, weight }] of ordered) {
+  for (const [, { specification, weight }] of ordered) {
     let targetIndex = 0;
     for (let index = 1; index < shardCount; index++) {
       if (shardWeights[index] < shardWeights[targetIndex]) {
@@ -74,14 +69,25 @@ export function assignWeightedShards(
   return { shards, shardWeights };
 }
 
-export default class AdminTestSequencer extends BaseSequencer {
-  async shard(specifications) {
-    const { index, count } = this.ctx.config.shard;
-    const { shards } = assignWeightedShards(specifications, {
-      shardIndex: index,
-      shardCount: count,
-      weights: durations,
-    });
-    return shards[index - 1];
-  }
+export function weightedTestSequencer(weights) {
+  return class WeightedTestSequencer extends BaseSequencer {
+    async shard(specifications) {
+      const { root, shard } = this.ctx.config;
+      const { shards } = assignWeightedShards(specifications, {
+        root,
+        shardIndex: shard.index,
+        shardCount: shard.count,
+        weights,
+      });
+      return shards[shard.index - 1];
+    }
+
+    async sort(specifications) {
+      // Sharding already put the most expensive files first. Starting those
+      // early keeps the last worker from running a long file on its own.
+      return this.ctx.config.shard
+        ? specifications
+        : super.sort(specifications);
+    }
+  };
 }

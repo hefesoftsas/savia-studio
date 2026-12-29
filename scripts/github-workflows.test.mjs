@@ -424,8 +424,8 @@ test("CI validates main pushes and pull requests without deployment credentials"
     ci,
     /ci_kind=\(infrastructure\|plugin\|none\|auth\|api\|backup-gate\|assistant-api\|ci-config\|frontend\|frontend-assistant-api\|self-hosted\)/,
   );
-  assert.match(ci, /pnpm run test:unit:admin/);
-  assert.match(ci, /pnpm run test:unit:api/);
+  assert.match(ci, /pnpm --filter @savia\/admin exec vitest run --shard/);
+  assert.match(ci, /pnpm --filter @savia\/api exec vitest run --shard/);
   assert.match(ci, /pnpm run test:unit:workspace/);
   assert.match(ci, /pnpm run test:contracts/);
   assert.match(ci, /pnpm run typecheck/);
@@ -497,21 +497,138 @@ test("contract suite runs independently and the required gate includes all requi
   assert.match(contracts, /node scripts\/contract-check-gate\.mjs/);
 });
 
-test("Admin uses all six weighted shards and validates the distribution helper", async () => {
+const adminUnitJobs = [
+  "admin",
+  "admin-2",
+  "admin-3",
+  "admin-4",
+  "admin-5",
+  "admin-6",
+];
+const apiUnitJobs = ["api", "api-2", "api-3"];
+const studioUnitJobs = ["workspace-3", "workspace-4"];
+
+function unitJob(ci, id) {
+  const job = ci.split(`\n  ${id}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
+  assert.ok(job, id);
+  return job;
+}
+
+test("unit jobs select the right dependency graph and keep partial caches separate", async () => {
   const ci = await workflow("ci.yml");
-  const assignments = [
-    ...ci.matchAll(
-      /VITEST_SHARD_ARGS='--shard (\d)\/6 --config \.\.\/\.\.\/scripts\/admin-vitest\.config\.mts'/g,
-    ),
-  ];
-  assert.deepEqual(
-    assignments.map((match) => Number(match[1])).sort(),
-    [1, 2, 3, 4, 5, 6],
+  for (const [path, ids] of [
+    ["apps/admin", adminUnitJobs],
+    ["packages/studio-server", studioUnitJobs],
+    ["apps/api", [...apiUnitJobs, "api-extra-shards"]],
+  ]) {
+    for (const id of ids) {
+      const job = unitJob(ci, id);
+      const setup = job.indexOf("uses: ./.github/actions/setup-unit-tests");
+      const checkout = job.indexOf("uses: actions/checkout@");
+      assert.ok(checkout >= 0 && setup > checkout, id);
+      assert.ok(job.includes(`          project: ${path}\n`), id);
+      assert.ok(setup < job.indexOf("exec vitest run"), id);
+      assert.doesNotMatch(job, /pnpm install/);
+    }
+  }
+  const core = unitJob(ci, "workspace");
+  assert.match(core, /run: pnpm install --frozen-lockfile\n/);
+  assert.match(
+    core,
+    /SAVIA_CI_WORKSPACE_TESTS: "true"\s+run: pnpm run test:unit:workspace:core/,
+  );
+  assert.equal(ci.match(/SAVIA_CI_WORKSPACE_TESTS:/g)?.length, 1);
+  const action = await readFile(
+    new URL("../.github/actions/setup-unit-tests/action.yml", import.meta.url),
+    "utf8",
   );
   assert.match(
-    ci,
-    /node --test scripts\/admin-test-sequencer\.test\.mjs scripts\/contract-check-gate\.test\.mjs/,
+    action,
+    /pnpm\/action-setup@v5\.0\.0\s+with:\s+version: 11\.24\.0/,
   );
+  assert.match(
+    action,
+    /actions\/setup-node@v6\.5\.0\s+with:\s+node-version: 22\s+cache: pnpm/,
+  );
+  assert.match(
+    action,
+    /cache-dependency-path: \|\s+pnpm-lock\.yaml\s+\.github\/actions\/setup-unit-tests\/action\.yml\s+\$\{\{ inputs\.project \}\}\/package\.json/,
+  );
+  const script = action.split("      run: |\n")[1];
+  assert.ok(script);
+  for (const [project, packages] of [
+    ["apps/admin", ["admin", "api"]],
+    ["apps/api", ["api", "auth", "request", "mcp", "flows-api"]],
+    ["packages/studio-server", ["studio-server", "request", "admin"]],
+    ["apps/unknown", null],
+  ]) {
+    const result = spawnSync(
+      "bash",
+      ["-c", 'pnpm() { printf "%s\\n" "$@"; }\n' + script],
+      {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, PROJECT: project },
+      },
+    );
+    if (!packages) {
+      assert.notEqual(result.status, 0);
+      assert.equal(result.stdout, "");
+      continue;
+    }
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split("\n"), [
+      "install",
+      "--frozen-lockfile",
+      "--filter",
+      "savia...",
+      ...packages.flatMap((name) => ["--filter", `@savia/${name}...`]),
+    ]);
+  }
+});
+
+test("all Admin and Studio Server shards use their CI-only Vitest configurations", async () => {
+  const ci = await workflow("ci.yml");
+  for (const [pkg, ids] of [
+    ["admin", adminUnitJobs],
+    ["studio-server", studioUnitJobs],
+  ]) {
+    for (const [index, id] of ids.entries()) {
+      const job = unitJob(ci, id);
+      const command = `pnpm --filter @savia/${pkg} exec vitest run --shard ${index + 1}/${ids.length} --config ../../scripts/${pkg}-vitest.config.mts`;
+      assert.deepEqual(job.match(/pnpm .*vitest run.*/g), [command], id);
+    }
+  }
+  assert.match(
+    ci,
+    /node --test scripts\/weighted-test-sequencer\.test\.mjs scripts\/contract-check-gate\.test\.mjs/,
+  );
+});
+
+test("the mixed profile covers the assistant client in its complete Admin suite", async () => {
+  const ci = await workflow("ci.yml");
+  const profile = unitJob(ci, "runtime-profile")
+    .split("assistant-api|frontend-assistant-api)")[1]
+    .split(";;")[0];
+  for (const kind of ["assistant-api", "frontend-assistant-api"]) {
+    const result = spawnSync(
+      "bash",
+      ["-ec", 'pnpm() { echo "$*"; }\n' + profile],
+      {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, CI_KIND: kind },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split("\n"), [
+      "--filter @savia/api exec tsc --noEmit",
+      "--filter @savia/admin typecheck",
+      ...(kind === "assistant-api"
+        ? [
+            "--filter @savia/admin exec vitest run src/features/assistant/assistant-api.test.ts",
+          ]
+        : []),
+    ]);
+  }
 });
 
 test("focused runtime profile failures block the required Contract tests gate", async () => {
@@ -535,8 +652,43 @@ test("focused runtime profile failures block the required Contract tests gate", 
   assert.match(gate, /result !== "success"/);
 });
 
+const fullUnitJobs = [
+  ...adminUnitJobs,
+  ...apiUnitJobs,
+  "workspace",
+  ...studioUnitJobs,
+];
+const fullUnitResults = Object.fromEntries(
+  fullUnitJobs.map((job) => [job, { result: "success" }]),
+);
+
+test("full CI requires each unit job, including the one that runs the native backup gate", async () => {
+  const ci = await workflow("ci.yml");
+  const gate = ci.split("\n  contracts:\n")[1].split("\n  typecheck:\n")[0];
+  const complete = {
+    ...fullUnitResults,
+    changes: {
+      result: "success",
+      outputs: { kind: "platform", ci_kind: "full" },
+    },
+    "contract-suite": { result: "success" },
+    "api-extra-shards": { result: "skipped" },
+  };
+  assert.deepEqual(evaluateContractGate(complete), []);
+  for (const job of fullUnitJobs) {
+    assert.ok(gate.includes("      - " + job + "\n"), job);
+    for (const result of ["skipped", "cancelled", "failure", undefined]) {
+      const needs = { ...complete, [job]: result ? { result } : undefined };
+      assert.deepEqual(evaluateContractGate(needs), [
+        `${job} result was ${result ?? "missing"}`,
+      ]);
+    }
+  }
+});
+
 test("contract gate accepts successful mandatory and applicable lanes", () => {
   const baseline = {
+    ...fullUnitResults,
     changes: {
       result: "success",
       outputs: { kind: "platform", ci_kind: "full" },
@@ -562,6 +714,7 @@ test("contract gate accepts successful mandatory and applicable lanes", () => {
 
 test("contract gate requires classification and contract suite success", () => {
   const baseline = {
+    ...fullUnitResults,
     changes: {
       result: "success",
       outputs: { kind: "platform", ci_kind: "full" },
@@ -1246,7 +1399,7 @@ test("focused API validation regenerates and typechecks frontend consumers", asy
   assert.match(profile, /pnpm --filter @savia\/admin typecheck/);
 });
 
-test("focused API changes retain all three parallel API test shards", async () => {
+test("full and focused profiles run every API shard and exactly one native backup gate", async () => {
   const ci = await workflow("ci.yml");
   const shards = ci.slice(
     ci.indexOf("  api:\n"),
@@ -1260,15 +1413,45 @@ test("focused API changes retain all three parallel API test shards", async () =
     ).length,
     3,
   );
-  assert.equal(
-    (shards.match(/VITEST_SHARD_ARGS='--shard \d\/3'/g) ?? []).length,
-    3,
+  const gate =
+    "pnpm --filter @savia/api exec vitest run --config vitest.backup-gate.config.ts";
+  assert.equal(shards.split(gate).length - 1, 1);
+  assert.match(
+    shards,
+    /- name: Run native API backup gate\n\s+run: pnpm --filter @savia\/api exec vitest run --config vitest\.backup-gate\.config\.ts/,
   );
-  assert.equal((shards.match(/API_SHARD: "[1-3]"/g) ?? []).length, 3);
-  assert.equal(
-    (shards.match(/vitest run --shard "\$API_SHARD\/6"/g) ?? []).length,
-    3,
-  );
+  assert.ok(shards.indexOf(gate) < shards.indexOf("\n  api-2:"));
+  assert.doesNotMatch(shards, /pnpm run test:unit:api/);
+  for (const [index, id] of apiUnitJobs.entries()) {
+    const job = unitJob(ci, id);
+    const shard = job.match(/API_SHARD: "(\d+)"/)?.[1];
+    assert.equal(shard, String(index + 1));
+    const script = job
+      .split("- name: Run API unit tests\n        run: |\n")[1]
+      .split(/\n      - name:/)[0];
+    for (const kind of [
+      "full",
+      "api",
+      "assistant-api",
+      "frontend-assistant-api",
+      "",
+    ]) {
+      const result = spawnSync(
+        "bash",
+        ["-c", 'pnpm() { echo "$*"; }\n' + script],
+        {
+          encoding: "utf8",
+          env: { PATH: process.env.PATH, CI_KIND: kind, API_SHARD: shard },
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const count = !kind || kind === "full" ? 3 : 6;
+      assert.equal(
+        result.stdout.trim(),
+        "--filter @savia/api exec vitest run --shard " + shard + "/" + count,
+      );
+    }
+  }
   const extras = ci.slice(
     ci.indexOf("  api-extra-shards:"),
     ci.indexOf("  assistant-mcp:"),
