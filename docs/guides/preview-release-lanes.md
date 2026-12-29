@@ -69,6 +69,12 @@ Preview builds the Admin and plugin-editor assets concurrently. During that
 build it freezes one independent Worker at a time. Workers with assets wait
 for the frontend builds. Once the assets are ready, up to four Worker bundles
 can freeze at a time. Every build must succeed before the artifact is published.
+The release builder uses Wrangler's minifier for the frozen Worker code and
+source maps. Declared Durable Object and Workflow exports are checked before
+freezing, and Preview starts the emitted Workers in local Workerd. Publication
+uploads the frozen modules without rebundling. Static assets, migrations and
+module bindings remain in the release artifact. Recovery continues to use the
+original retained artifact bytes, including artifacts built before minification.
 When `SAVIA_PREVIEW_PLUGIN_EDITOR_ORIGIN` is set, a read-only main-push workflow
 can compile both frontends while CI runs. After CI succeeds, Preview accepts
 the completed same-repository artifact only for its exact revision, Git tree,

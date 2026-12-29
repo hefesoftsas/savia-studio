@@ -151,6 +151,7 @@ test("artifact preparation bundles once and freezes code, assets and both migrat
     const manifest = await verifyRuntimeArtifact(artifact);
     assert.equal(calls.length, 2);
     assert.ok(calls[0].includes("--dry-run"));
+    assert.ok(calls[0].includes("--minify"));
     const config = JSON.parse(
       await readFile(
         join(artifact.artifactDirectory, manifest.configs[0]),
