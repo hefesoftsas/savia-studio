@@ -53,15 +53,18 @@ export async function publicCoreTools(
   for (const form of forms.results) {
     const id = "public:form:" + form.id + ":read";
     const quote = form.kind === "quote";
-    const title = sanitizeAssistantCopy(form.title, 120) || "Published form";
+    const title =
+      sanitizeAssistantCopy(form.title, 120) || "Formulario publicado";
     tools.push({
       id,
       name: toolName(quote ? "open_quote_form" : "open_public_form", id),
       description:
-        (quote ? "Start a quote" : "Open the published form") +
-        " — " +
+        (quote
+          ? "Abre la cotización de seguro"
+          : "Abre el formulario publicado") +
+        " «" +
         title +
-        ". Send this link to the visitor to complete privately. Do not collect answers in chat.",
+        "». Comparte el enlace para que la persona complete el formulario en privado. No pidas respuestas ni datos personales en el chat.",
       group: "Published forms",
       public: true,
       write: false,
@@ -105,9 +108,9 @@ export async function publicCoreTools(
         id: compare,
         name: toolName("compare_quote_prices", compare),
         description:
-          "Compare premiums returned by " +
+          "Compara las primas de «" +
           title +
-          ". Ask the visitor to generate a temporary comparison code on their completed quote. Use only a code they explicitly choose to share. Never collect application details.",
+          "». Pide el código temporal que la persona puede generar al completar la cotización. Úsalo solo con su autorización expresa. No solicites datos personales ni del vehículo.",
         group: "Published quotes",
         public: true,
         write: false,
@@ -122,13 +125,13 @@ export async function publicCoreTools(
               type: "string",
               pattern: "^[a-f0-9]{64}$",
               description:
-                "Short-lived price comparison code from the quote receipt.",
+                "Código temporal del comprobante de cotización para comparar precios.",
             },
             consent: {
               type: "boolean",
               enum: [true],
               description:
-                "The user agreed to share prices with this assistant.",
+                "La persona autorizó compartir estos precios con el asistente.",
             },
           },
         },
@@ -143,7 +146,7 @@ export async function publicCoreTools(
       id,
       name: toolName("compare_published_quotes", id),
       description:
-        "Compare verified premiums in a published report supplied by the user. Only use an active Savia share URL they explicitly agree to share. Never request personal information.",
+        "Compara las primas verificadas de un informe publicado en Savia. Usa únicamente un enlace vigente que la persona haya autorizado compartir. No solicites datos personales.",
       group: "Published quotes",
       public: true,
       write: false,
@@ -157,13 +160,13 @@ export async function publicCoreTools(
             type: "string",
             maxLength: 2048,
             description:
-              "The complete public report link supplied by its owner.",
+              "Enlace completo del informe compartido por su titular.",
           },
           consent: {
             type: "boolean",
             enum: [true],
             description:
-              "The user explicitly agreed to share this report with the client.",
+              "La persona autorizó compartir este informe con el asistente.",
           },
         },
         additionalProperties: false,

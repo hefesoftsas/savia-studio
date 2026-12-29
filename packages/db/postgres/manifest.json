@@ -449,6 +449,10 @@
     {
       "filename": "0142_notification_web_push.sql",
       "sha256": "81d7f23c7b99770b2c52d2a86138e5e5861c854a9c89341292832e71e1999b3b"
+    },
+    {
+      "filename": "0143_tenant_mcp_tool_aliases.sql",
+      "sha256": "5a17689fc45ec7e5a2d6f6311ced57940c2f0cf8d1287a46636ff667bbbe5c51"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -20308,6 +20312,14 @@
           "type": "INTEGER",
           "notnull": 1,
           "dflt_value": "1",
+          "pk": 0
+        },
+        {
+          "cid": 9,
+          "name": "tool_aliases",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": "'{}'",
           "pk": 0
         }
       ],

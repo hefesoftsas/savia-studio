@@ -1,18 +1,37 @@
 import type { Tool } from "./catalog";
+import {
+  mcpToolAliasName,
+  validMcpToolAlias,
+} from "@savia/studio-shared/mcp-tool-alias";
+import { solutionToolDescription } from "./solution-copy";
+import { pluginRecordCopy } from "./plugin-record-copy";
 import { toolCallName } from "./tool-title";
 
 // Build this index only from the caller's authorized subset on this request.
 // A cached call may use its old name, never an operation ID, translated title,
 // unselected action or another account's catalog.
-export function indexTenantTools(available: readonly Tool[]) {
+export function indexTenantTools(
+  available: readonly Tool[],
+  aliases: Readonly<Record<string, string>> = {},
+) {
   const byName = new Map<string, Tool | null>();
   const entries = available.map((tool) => {
-    const name = toolCallName(tool);
-    for (const key of new Set([name, tool.name])) {
+    // Look up labels by the full versioned grant. A plugin upgrade or a
+    // change of scope must never transfer an old label to a new operation.
+    const label = Object.hasOwn(aliases, tool.id)
+      ? aliases[tool.id]
+      : undefined;
+    const alias =
+      typeof label === "string" && validMcpToolAlias(label)
+        ? label.trim().normalize("NFC")
+        : undefined;
+    const canonical = toolCallName(tool);
+    const name = alias ? mcpToolAliasName(alias) : canonical;
+    for (const key of new Set([name, canonical, tool.name])) {
       // Ambiguity must not depend on catalog iteration order.
       byName.set(key, byName.has(key) ? null : tool);
     }
-    return { name, tool };
+    return { name, alias, tool };
   });
   return {
     list: entries.filter(({ name, tool }) => byName.get(name) === tool),
@@ -53,7 +72,7 @@ const descriptions = new Map<string, string>([
   ],
   [
     "guardar_mi_dia",
-    "Reemplaza la configuración de Mi día con la revisión de ver_mi_dia. Conserva los elementos que no pedí quitar. Usa solo colecciones de este espacio. Ante un conflicto, vuelve a consultar la revisión.",
+    "Reemplaza la configuración de Mi día con la revisión obtenida al consultar los widgets. Conserva los elementos que no pedí quitar. Usa solo colecciones de este espacio. Ante un conflicto, vuelve a consultar la revisión.",
   ],
   [
     "consultar_formularios_publicos",
@@ -65,6 +84,12 @@ const descriptions = new Map<string, string>([
   ],
 ]);
 
-export function toolDescription(name: string, tool: Tool) {
-  return descriptions.get(name) ?? tool.description;
+export function toolDescription(tool: Tool) {
+  // User labels must never select another tool's instructions.
+  return (
+    pluginRecordCopy(tool)?.description ??
+    solutionToolDescription(tool) ??
+    descriptions.get(toolCallName(tool)) ??
+    tool.description
+  );
 }

@@ -1,6 +1,8 @@
 import { storeMcpTitleSchema } from "@savia/studio-shared/plugin-mcp";
 import { sanitizeAssistantCopy } from "@savia/studio-shared/plugin-store";
 import type { Tool } from "./catalog";
+import { solutionToolCopy } from "./solution-copy";
+import { pluginRecordCopy } from "./plugin-record-copy";
 
 type TitleInput = Pick<Tool, "id" | "name" | "plugin" | "write" | "label">;
 
@@ -434,65 +436,6 @@ const core: Record<string, ToolIdentity> = {
   "my-day:bookings:read": ["ver_mis_citas", "Ver mis citas"],
 };
 
-const solution: Record<string, ToolIdentity> = {
-  "search-lawyers": ["buscar_abogados", "Buscar abogados"],
-  "appointment-slots": [
-    "consultar_horarios_de_citas",
-    "Consultar horarios disponibles para una cita",
-  ],
-  "book-appointment": ["reservar_cita_con_abogado", "Reservar una cita"],
-  "reschedule-appointment": [
-    "reprogramar_cita_con_abogado",
-    "Reprogramar una cita",
-  ],
-  "cancel-appointment": ["cancelar_cita_con_abogado", "Cancelar una cita"],
-  "draft-tutela": ["preparar_tutela", "Preparar un borrador de tutela"],
-  "draft-denuncia": ["preparar_denuncia", "Preparar un borrador de denuncia"],
-  "draft-demanda": ["preparar_demanda", "Preparar un borrador de demanda"],
-  "calculate-estimate": [
-    "estimar_valor_del_caso",
-    "Calcular una estimación del caso",
-  ],
-  "generate-petition": ["preparar_peticion", "Preparar una petición"],
-  "generate-claim": ["preparar_reclamacion", "Preparar una reclamación"],
-  "generate-guide": ["preparar_guia_del_caso", "Preparar una guía del caso"],
-  "list-projects": [
-    "listar_proyectos_de_licitacion",
-    "Listar proyectos de licitación",
-  ],
-  "create-project": [
-    "crear_proyecto_de_licitacion",
-    "Crear un proyecto de licitación",
-  ],
-  "get-bid-context": [
-    "consultar_contexto_de_licitacion",
-    "Consultar el contexto de una licitación",
-  ],
-  "create-requirement": [
-    "crear_requisito_de_licitacion",
-    "Crear un requisito de licitación",
-  ],
-  "read-proposal": ["consultar_propuesta", "Consultar una propuesta"],
-  "review-proposal": ["revisar_propuesta", "Revisar una propuesta"],
-  "save-proposal": ["guardar_propuesta", "Guardar una propuesta"],
-  "compare-autos-quotes": [
-    "comparar_cotizaciones_de_autos",
-    "Comparar cotizaciones de autos",
-  ],
-  "compare-soat-quotes": [
-    "comparar_cotizaciones_de_soat",
-    "Comparar cotizaciones de SOAT",
-  ],
-  "compare-vida-quotes": [
-    "comparar_cotizaciones_de_vida",
-    "Comparar cotizaciones de vida",
-  ],
-  "compare-published-quotes": [
-    "comparar_cotizaciones_publicadas",
-    "Comparar cotizaciones publicadas",
-  ],
-};
-
 function normalizeCore(id: string) {
   return id
     .replace(
@@ -513,20 +456,9 @@ function normalizeCore(id: string) {
     );
 }
 
-function isShippedPlugin(tool: TitleInput) {
-  return (
-    tool.plugin === "custom.laborapp-contact" ||
-    tool.plugin === "custom.laborapp-cases" ||
-    tool.plugin === "procurement.licitaciones" ||
-    tool.plugin === "procurement.licitaciones-mcp" ||
-    tool.plugin === "insurance.quotes" ||
-    tool.plugin === "insurance.quote-autos" ||
-    tool.plugin === "insurance.quote-soat" ||
-    tool.plugin === "insurance.quote-vida"
-  );
-}
-
 export function toolDisplayTitle(tool: TitleInput): string {
+  const recordCopy = pluginRecordCopy(tool);
+  if (recordCopy) return recordCopy.title;
   // Personal aliases and plugin record wrappers retain the underlying core ID.
   const underlying = tool.id.replace(/^personal:[^:]+:[^:]+:/, "");
   const coreId =
@@ -605,13 +537,8 @@ export function toolDisplayTitle(tool: TitleInput): string {
       return label.data;
   }
 
-  const operation =
-    tool.id.match(
-      /^(?:solution|public):[^:]+:[^:]+:([^:]+):(read|write)$/,
-    )?.[1] ?? tool.id.match(/^(?:plugin|template):[^:]+:[^:]+:([^:]+):/)?.[1];
-  const key = operation?.replaceAll("_", "-");
-  if (isShippedPlugin(tool) && key && Object.hasOwn(solution, key))
-    return solution[key][1];
+  const solution = solutionToolCopy(tool);
+  if (solution) return solution[1];
   if (tool.write)
     return tool.plugin
       ? "Modificar información del complemento"
@@ -630,6 +557,8 @@ export function toolDisplayTitle(tool: TitleInput): string {
 export function toolCallName(
   tool: TitleInput & Pick<Tool, "coreOperationId">,
 ): string {
+  const recordCopy = pluginRecordCopy(tool);
+  if (recordCopy) return recordCopy.name;
   const personal = /^personal:([^:]+):[^:]+:(.+)$/.exec(tool.id);
   if (personal && personal[1] !== tool.plugin) return tool.name;
   const key = normalizeCore(personal?.[2] ?? tool.id);
@@ -659,33 +588,7 @@ export function toolCallName(
   }
   if (tool.id === "public:quotes:compare-shared-report:read")
     return "comparar_cotizaciones_publicadas";
-  const match = /^(solution|public):([^:]+):[^:]+:([^:]+):(read|write)$/.exec(
-    tool.id,
-  );
-  if (
-    match &&
-    match[2] === tool.plugin &&
-    isShippedPlugin(tool) &&
-    match[4] === (tool.write ? "write" : "read")
-  ) {
-    const operation = match[3].replaceAll("_", "-");
-    if (Object.hasOwn(solution, operation)) {
-      const [name] = solution[operation];
-      // A server can publish a public template and a signed-in action
-      // together. The latter can persist a draft and needs a distinct name.
-      if (
-        tool.plugin === "custom.laborapp-contact" &&
-        match[1] === "solution" &&
-        (operation === "draft-tutela" || operation === "search-lawyers")
-      )
-        return name + "_en_laborapp";
-      if (tool.plugin === "procurement.licitaciones-mcp")
-        return name + "_en_propuestas";
-      // The cross-product plugin can coexist with a product-specific
-      // comparison and the Core shared-report reader.
-      if (tool.plugin === "insurance.quotes") return name + "_en_seguros";
-      return name;
-    }
-  }
+  const solution = solutionToolCopy(tool);
+  if (solution) return solution[0];
   return tool.name;
 }

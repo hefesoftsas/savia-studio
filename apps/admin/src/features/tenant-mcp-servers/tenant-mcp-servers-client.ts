@@ -5,6 +5,7 @@ export type TenantMcpServer = {
   name: string;
   enabled: boolean;
   operations: string[];
+  toolAliases?: Record<string, string>;
   url: string;
   access: "public" | "oauth";
   handle: string;
@@ -40,7 +41,9 @@ export type TenantMcpServerInput = Pick<
   TenantMcpServer,
   "name" | "enabled" | "operations"
 > &
-  Partial<Pick<TenantMcpServer, "access" | "handle" | "revision">>;
+  Partial<
+    Pick<TenantMcpServer, "access" | "handle" | "revision" | "toolAliases">
+  >;
 
 export class TenantMcpServersClient {
   constructor(

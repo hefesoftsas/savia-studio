@@ -46,8 +46,11 @@ const activity = new Map<string, [string, string]>([
   ],
 ]);
 
-function activityMetadata(title: string) {
-  const [invoking, invoked] = activity.get(title) ?? [title + "…", title];
+function activityMetadata(title: string, alias?: string) {
+  const [invoking, invoked] = (!alias && activity.get(title)) || [
+    title.length === 64 ? title : title + "…",
+    title,
+  ];
   if (invoking.length > 64 || invoked.length > 64) return {};
   return {
     "openai/toolInvocation/invoking": invoking,
@@ -77,6 +80,7 @@ export function serveTenantMcp(
   tenantId: number,
   title: string,
   tools: Tool[],
+  aliases: Readonly<Record<string, string>>,
   dispatch?: Dispatch,
   workspaceMember = false,
 ) {
@@ -84,7 +88,7 @@ export function serveTenantMcp(
   const available = anonymous
     ? tools.filter((tool) => tool.public && !tool.write && tool.execute)
     : tools;
-  const directory = indexTenantTools(available);
+  const directory = indexTenantTools(available, aliases);
   // The gateway builds the resource URL from the configured public origin.
   const websiteUrl = new URL(request.url).origin;
   const handler = createMcpHandler(() => {
@@ -106,9 +110,9 @@ export function serveTenantMcp(
       { capabilities: { tools: {} } },
     );
     server.setRequestHandler("tools/list", async () => ({
-      tools: directory.list.map(({ name, tool }) => {
+      tools: directory.list.map(({ name, alias, tool }) => {
         const { inputSchema, write } = tool;
-        const title = toolDisplayTitle(tool);
+        const title = alias || toolDisplayTitle(tool);
         const securitySchemes = anonymous
           ? [{ type: "noauth" }]
           : [
@@ -123,10 +127,10 @@ export function serveTenantMcp(
         return {
           name,
           title,
-          description: toolDescription(name, tool),
+          description: toolDescription(tool),
           inputSchema: inputSchema as McpTool["inputSchema"],
           securitySchemes,
-          _meta: { securitySchemes, ...activityMetadata(title) },
+          _meta: { securitySchemes, ...activityMetadata(title, alias) },
           annotations: {
             title,
             readOnlyHint: !write,

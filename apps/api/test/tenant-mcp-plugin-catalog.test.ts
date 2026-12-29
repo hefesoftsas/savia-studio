@@ -112,6 +112,82 @@ async function call(
   );
 }
 
+it("uses private insurance records with OAuth even when no public form exists", async () => {
+  const client = fixture("admin", true);
+  const id = "insurance.quotes";
+  await env.DB.prepare(
+    "INSERT INTO studio_objects(tenant_id,name,label,description,config) VALUES ('tenant:9471','cotizaciones','Quotes','Quotes',?)",
+  )
+    .bind(
+      JSON.stringify(
+        makeConfig({ title: { type: "Textbox", label: "Title" } }),
+      ),
+    )
+    .run();
+  await install(id, "2.6.2", {
+    format: "savia.store",
+    formatVersion: 1,
+    screens: [
+      { id: "quotes", path: "quotes", label: "Quotes", object: "cotizaciones" },
+    ],
+  });
+  const { operations } = await catalog(client);
+  const actions = operations.filter((op) => op.plugin === id);
+  expect(actions.map((op) => op.name).sort()).toEqual([
+    "actualizar_cotizacion_de_seguro",
+    "consultar_cotizacion_de_seguro",
+    "eliminar_cotizacion_de_seguro",
+    "listar_cotizaciones_de_seguros",
+    "registrar_cotizacion_de_seguro",
+  ]);
+  expect(actions.every((op) => !op.public)).toBe(true);
+  const list = actions.find(
+    (op) => op.name === "listar_cotizaciones_de_seguros",
+  )!;
+  expect(list.title).toBe("Listar cotizaciones de seguros");
+  expect(list.legacyName).toMatch(/^savia_plugin_record_/);
+  const response = await client.admin("POST", {
+    name: "Seguros",
+    handle: "private-quotes",
+    access: "oauth",
+    enabled: true,
+    operations: [list.id],
+    toolAliases: { [list.id]: "Ver mis cotizaciones" },
+  });
+  expect(response.status).toBe(200);
+  const { data } = (await response.json()) as { data: { id: string } };
+  const url = base + "/mcp/private-quotes/" + data.id;
+  const readonly = fixture("admin", false);
+  const advertised = rpc(
+    (await readonly.mcp(url, "tools/list", {}, true)).text,
+  ).tools;
+  expect(advertised).toHaveLength(1);
+  expect(advertised[0]).toMatchObject({
+    name: "ver_mis_cotizaciones",
+    title: "Ver mis cotizaciones",
+    annotations: { readOnlyHint: true },
+    securitySchemes: [{ type: "oauth2", scopes: ["savia.api.read"] }],
+  });
+  for (const name of [advertised[0].name, list.name, list.legacyName!]) {
+    const result = await call(readonly, url, name);
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    expect(JSON.parse(result.content[0].text).data).toEqual([]);
+  }
+  expect(
+    (await call(readonly, url, "registrar_cotizacion_de_seguro")).isError,
+  ).toBe(true);
+  expect(
+    (
+      await client.admin("POST", {
+        name: "No visitor access",
+        access: "public",
+        enabled: true,
+        operations: [list.id],
+      })
+    ).status,
+  ).toBe(400);
+});
+
 it("binds only visible tenant collections to selected versioned OAuth operations and rechecks grants", async () => {
   const admin = fixture("admin", true);
   const viewer = fixture("viewer", true);

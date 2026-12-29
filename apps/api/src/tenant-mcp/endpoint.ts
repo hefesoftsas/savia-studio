@@ -5,11 +5,16 @@ export type TenantMcpRow = {
   name: string;
   enabled: number;
   operations: string;
+  tool_aliases: string;
   handle: string;
   access_mode: "oauth" | "public";
   write_access: number;
   revision: number;
 };
+
+export function serverToolAliases(row: Pick<TenantMcpRow, "tool_aliases">) {
+  return JSON.parse(row.tool_aliases) as Record<string, string>;
+}
 
 export async function activeMcpServer(db: D1Database, address: string) {
   const endpoint = parseMcpAddress(address);

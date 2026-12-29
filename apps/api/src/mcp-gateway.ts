@@ -2,7 +2,7 @@ import { TENANT_SLUG_HEADER } from "@savia/tenant-host/tenant-host";
 import { parseMcpAddress } from "@savia/tenant-host/mcp-address";
 import { streamingRequest } from "./lib/streaming-request";
 import type { AuthService } from "./auth/better-auth";
-import { activeMcpServer } from "./tenant-mcp/endpoint";
+import { activeMcpServer, serverToolAliases } from "./tenant-mcp/endpoint";
 import { publicCatalog } from "./tenant-mcp/public";
 import { serveTenantMcp } from "./tenant-mcp/server";
 
@@ -292,6 +292,7 @@ export async function remoteMcpResponse(
         row.tenant_id,
         row.name,
         tools.filter((tool) => allowed.has(tool.id)),
+        serverToolAliases(current),
       );
     } else if (address) {
       delegatedMcpServers.set(upstream, address);

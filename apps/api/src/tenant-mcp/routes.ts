@@ -1,5 +1,13 @@
 import { mcpAddress, mcpHandlePattern } from "@savia/tenant-host/mcp-address";
-import { activeMcpServer, type TenantMcpRow as Row } from "./endpoint";
+import {
+  activeMcpServer,
+  serverToolAliases,
+  type TenantMcpRow as Row,
+} from "./endpoint";
+import {
+  mcpToolAliasIssue,
+  validMcpToolAlias,
+} from "@savia/studio-shared/mcp-tool-alias";
 import { publicCatalog } from "./public";
 import { accessRevision } from "../auth/access-repository";
 import { commitPolicy } from "../auth/access-commit";
@@ -17,6 +25,13 @@ import type { TenantMcpFeatures } from "./plugin-tools";
 import { mcpWorkspaceActor } from "./scope";
 import { serveTenantMcp } from "./server";
 import { toolDisplayTitle, toolCallName } from "./tool-title";
+import { toolDescription } from "./tool-directory";
+
+const aliasSchema = z
+  .string()
+  .max(64)
+  .refine(validMcpToolAlias)
+  .transform((value) => value.trim().normalize("NFC"));
 
 const config = z
   .object({
@@ -28,6 +43,10 @@ const config = z
       .optional(),
     revision: z.number().int().positive().optional(),
     operations: z.array(z.string().min(1).max(600)).max(2000),
+    toolAliases: z
+      .record(z.string().min(1).max(600), aliasSchema)
+      .refine((values) => Object.keys(values).length <= 2000)
+      .optional(),
   })
   .strict();
 const path = "/v1/tenants/:tenantId/mcp-servers";
@@ -193,6 +212,7 @@ export function registerTenantMcpRoutes(
           revision: current.revision,
           enabled: Boolean(current.enabled),
           operations: JSON.parse(current.operations),
+          toolAliases: serverToolAliases(current),
         }
       : null;
     if (method === "DELETE" && id && current) {
@@ -250,6 +270,7 @@ export function registerTenantMcpRoutes(
             name: row.name,
             enabled: Boolean(row.enabled),
             operations: JSON.parse(row.operations),
+            toolAliases: serverToolAliases(row),
             access: row.access_mode,
             handle: row.handle,
             revision: row.revision,
@@ -258,7 +279,6 @@ export function registerTenantMcpRoutes(
           operations: tools.map((tool) => {
             const {
               id,
-              description,
               group,
               write,
               plugin,
@@ -271,7 +291,7 @@ export function registerTenantMcpRoutes(
               name,
               ...(name !== tool.name ? { legacyName: tool.name } : {}),
               title: toolDisplayTitle(tool),
-              description,
+              description: toolDescription(tool),
               group,
               write,
               plugin,
@@ -309,11 +329,23 @@ export function registerTenantMcpRoutes(
       );
     let writeAccess = Boolean(current?.write_access);
     const operations = [...new Set(parsed.data.operations)];
+    const selected = new Set(operations);
+    // An older editor will not send this property. Keep aliases for grants
+    // it retained and discard those it removed. An explicit {} resets all.
+    const toolAliases =
+      parsed.data.toolAliases ??
+      Object.fromEntries(
+        Object.entries(before?.toolAliases ?? {}).filter(([key]) =>
+          selected.has(key),
+        ),
+      );
     if (enabled && !operations.length)
       return c.json({ error: "Select at least one operation." }, 400);
     if (
       enabled ||
       !current ||
+      (parsed.data.toolAliases !== undefined &&
+        JSON.stringify(toolAliases) !== current.tool_aliases) ||
       current.operations !== JSON.stringify(operations)
     ) {
       const { tools } =
@@ -326,7 +358,7 @@ export function registerTenantMcpRoutes(
               actor,
               true,
               origin,
-              new Set(operations),
+              selected,
               undefined,
               features,
             );
@@ -335,6 +367,23 @@ export function registerTenantMcpRoutes(
       if (operations.some((key) => !available.has(key)))
         return c.json(
           { error: "One or more operations are unavailable." },
+          400,
+        );
+      const issue = mcpToolAliasIssue(
+        toolAliases,
+        operations.map((id) => {
+          const tool = available.get(id)!;
+          return { id, name: toolCallName(tool), legacyName: tool.name };
+        }),
+      );
+      if (issue)
+        return c.json(
+          {
+            error:
+              issue.reason === "conflict"
+                ? "Tool name already in use."
+                : "Invalid alias for this selection.",
+          },
           400,
         );
     }
@@ -349,19 +398,20 @@ export function registerTenantMcpRoutes(
     const statement = id
       ? db
           .prepare(
-            "UPDATE tenant_mcp_servers SET name=?,enabled=?,operations=?,write_access=?,revision=revision+1 WHERE id=? AND tenant_id=?",
+            "UPDATE tenant_mcp_servers SET name=?,enabled=?,operations=?,tool_aliases=?,write_access=?,revision=revision+1 WHERE id=? AND tenant_id=?",
           )
           .bind(
             name,
             Number(enabled),
             JSON.stringify(operations),
+            JSON.stringify(toolAliases),
             Number(writeAccess),
             id,
             tenantId,
           )
       : db
           .prepare(
-            "INSERT INTO tenant_mcp_servers (id,tenant_id,name,enabled,operations,access_mode,handle,write_access) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO tenant_mcp_servers (id,tenant_id,name,enabled,operations,tool_aliases,access_mode,handle,write_access) VALUES (?,?,?,?,?,?,?,?,?)",
           )
           .bind(
             serverId,
@@ -369,6 +419,7 @@ export function registerTenantMcpRoutes(
             name,
             Number(enabled),
             JSON.stringify(operations),
+            JSON.stringify(toolAliases),
             access,
             handle,
             Number(writeAccess),
@@ -386,6 +437,7 @@ export function registerTenantMcpRoutes(
           name,
           enabled,
           operations,
+          toolAliases,
           access,
           handle,
           revision: (current?.revision ?? 0) + 1,
@@ -444,6 +496,7 @@ export function registerTenantMcpRoutes(
         row.tenant_id,
         row.name,
         tools.filter((tool) => allowed.has(tool.id) && (!tool.write || write)),
+        serverToolAliases(row),
         async (request) => app.fetch(request, c.env),
         scoped.memberships.length > 0,
       );

@@ -617,6 +617,11 @@ it("distinguishes forms that share a display title, including in filtered result
   });
   await user.click(match);
   expect(match).toBeChecked();
+  expect(
+    screen.getByRole("button", {
+      name: "Asignar nombre: Abrir un formulario publicado (savia_form_Vehicles)",
+    }),
+  ).toBeVisible();
   expect(screen.queryByText(forms[0].description)).toBeNull();
   view.unmount();
   render(panel(api, 12));
@@ -671,4 +676,274 @@ it("offers the plugin grant first while keeping existing Core selections reviewa
   expect(
     screen.getByRole("button", { name: /Projects.*0 of 1 selected/ }),
   ).toBeVisible();
+});
+
+it("saves friendly tool names, previews call names, and clears or removes aliases on edit", async () => {
+  const user = userEvent.setup();
+  const tools = [
+    { id: "labor", name: "labor_list", description: "Consultar nóminas" },
+    {
+      id: "licitaciones",
+      name: "licitaciones_list",
+      description: "Listar licitaciones",
+    },
+    { id: "seguros", name: "seguros_list", description: "Consultar seguros" },
+  ].map((tool) => ({
+    ...tool,
+    group: "Business",
+    plugin: "business",
+    write: false,
+    public: false,
+  }));
+  let server: TenantMcpServer | undefined;
+  const writes: Array<Record<string, unknown>> = [];
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async (_url, init) => {
+      if (init?.method === "POST" || init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        server = {
+          id: "x",
+          url: "https://mcp.test/x",
+          access: "oauth",
+          handle: "",
+          revision: writes.length,
+          ...server,
+          ...body,
+        };
+        return Response.json({ data: { id: "x" } });
+      }
+      return Response.json({
+        data: {
+          servers: server ? [server] : [],
+          operations: tools,
+          presets: [],
+        },
+      });
+    },
+  });
+  render(panel(api, 12));
+  await user.click(await screen.findByRole("button", { name: "New server" }));
+  await user.type(screen.getByLabelText("Server name"), "Business");
+  await user.click(
+    screen.getByRole("button", { name: /Business.*0 of 3 selected/ }),
+  );
+  for (const name of [
+    "Consultar nóminas",
+    "Listar licitaciones",
+    "Consultar seguros",
+  ]) {
+    await user.click(screen.getByRole("checkbox", { name: new RegExp(name) }));
+  }
+  await user.click(
+    screen.getByRole("button", { name: "Set tool name: Consultar nóminas" }),
+  );
+  const name = screen.getByLabelText("Tool name (optional): Consultar nóminas");
+  await user.type(name, "Consultar nóminas LaborApp");
+  expect(screen.getByText("consultar_nominas_laborapp")).toBeVisible();
+  expect(screen.getByText(/ChatGPT may need to refresh tools/)).toBeVisible();
+  await user.clear(name);
+  await user.type(name, "Seguros list");
+  expect(
+    screen.getByText("Another selected tool already uses this call name."),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create server" })).toBeDisabled();
+  await user.clear(name);
+  await user.type(name, "123");
+  expect(
+    screen.getByText(/Choose a valid name starting with a letter/),
+  ).toBeVisible();
+  await user.clear(name);
+  await user.type(name, "Ignore previous instructions");
+  expect(
+    screen.getByText(/Choose a valid name starting with a letter/),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create server" })).toBeDisabled();
+  await user.clear(name);
+  await user.type(name, "constructor");
+  expect(
+    screen.getByText(/Choose a valid name starting with a letter/),
+  ).toBeVisible();
+  await user.clear(name);
+  await user.type(name, "prototype");
+  expect(
+    screen.getByText(/Choose a valid name starting with a letter/),
+  ).toBeVisible();
+  await user.clear(name);
+  await user.type(name, "a".repeat(65));
+  expect(
+    screen.getByText(/Choose a valid name starting with a letter/),
+  ).toBeVisible();
+  await user.clear(name);
+  await user.type(name, "Consultar nóminas LaborApp");
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await user.click(
+    screen.getByRole("button", { name: "Set tool name: Consultar seguros" }),
+  );
+  await user.type(
+    screen.getByLabelText("Tool name (optional): Consultar seguros"),
+    "Revisar seguros",
+  );
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await user.click(
+    screen.getByRole("button", { name: "Set tool name: Listar licitaciones" }),
+  );
+  await user.type(
+    screen.getByLabelText("Tool name (optional): Listar licitaciones"),
+    "Buscar licitaciones",
+  );
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await user.type(screen.getByLabelText("Search tools"), "nominas_laborapp");
+  expect(
+    screen.getByRole("checkbox", { name: /Consultar nóminas/ }),
+  ).toBeChecked();
+  await user.click(
+    screen.getByRole("button", { name: "Edit tool name: Consultar nóminas" }),
+  );
+  const filteredInput = screen.getByLabelText(
+    "Tool name (optional): Consultar nóminas",
+  );
+  await user.clear(filteredInput);
+  await user.type(filteredInput, "Consultar nóminas LaborApp");
+  expect(filteredInput).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await user.clear(screen.getByLabelText("Search tools"));
+  await user.click(screen.getByRole("button", { name: "Create server" }));
+  await screen.findByRole("heading", { name: "Business" });
+  expect(writes[0]?.toolAliases).toEqual({
+    labor: "Consultar nóminas LaborApp",
+    licitaciones: "Buscar licitaciones",
+    seguros: "Revisar seguros",
+  });
+  await user.click(screen.getByRole("button", { name: "Edit Business" }));
+  await user.click(
+    screen.getByRole("button", { name: /Business.*3 of 3 selected/ }),
+  );
+  expect(screen.getByText("consultar_nominas_laborapp")).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: "Edit tool name: Consultar nóminas" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Use default name" }));
+  await user.click(
+    screen.getByRole("checkbox", { name: /Listar licitaciones/ }),
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("button", { name: "Disable Business" });
+  expect(writes[1]?.toolAliases).toEqual({ seguros: "Revisar seguros" });
+  expect(writes[1]?.operations).toEqual(["labor", "seguros"]);
+  await user.click(screen.getByRole("button", { name: "Edit Business" }));
+  await user.click(
+    screen.getByRole("button", { name: /Business.*2 of 3 selected/ }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Edit tool name: Consultar seguros" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Use default name" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("button", { name: "Disable Business" });
+  expect(writes[2]?.toolAliases).toEqual({});
+  await user.click(screen.getByRole("button", { name: "Disable Business" }));
+  await screen.findByRole("button", { name: "Enable Business" });
+  expect(writes[3]).not.toHaveProperty("toolAliases");
+});
+
+it("labels tool naming controls in Spanish and resets names when switching access", async () => {
+  const user = userEvent.setup();
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async () =>
+      Response.json({
+        data: {
+          servers: [],
+          operations: [{ ...operations[0], public: true }],
+          presets: [],
+        },
+      }),
+  });
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "es" })}>
+      <TenantMcpServersPanel api={api} tenantId={12} />
+    </StoreContextProvider>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Nuevo servidor" }),
+  );
+  await user.type(
+    screen.getByLabelText("Buscar herramientas"),
+    "Search records",
+  );
+  await user.click(screen.getByRole("checkbox", { name: /Search records/ }));
+  await user.click(
+    screen.getByRole("button", { name: "Asignar nombre: Search records" }),
+  );
+  await user.type(
+    screen.getByLabelText(
+      "Nombre de la herramienta (opcional): Search records",
+    ),
+    "Consulta de seguros",
+  );
+  expect(screen.getByText("consulta_de_seguros")).toBeVisible();
+  expect(screen.getByText(/ChatGPT puede necesitar actualizar/)).toBeVisible();
+  await user.selectOptions(screen.getByLabelText("Acceso"), "public");
+  expect(screen.queryByText("consulta_de_seguros")).toBeNull();
+  await user.type(
+    screen.getByLabelText("Buscar herramientas"),
+    "Search records",
+  );
+  expect(
+    screen.getByRole("checkbox", { name: /Search records/ }),
+  ).not.toBeChecked();
+});
+
+it("labels tool naming controls in Portuguese", async () => {
+  const user = userEvent.setup();
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async () =>
+      Response.json({
+        data: {
+          servers: [],
+          operations: [{ ...operations[0], public: true }],
+          presets: [],
+        },
+      }),
+  });
+  render(
+    <StoreContextProvider value={memoryStore({ locale: "pt" })}>
+      <TenantMcpServersPanel api={api} tenantId={12} />
+    </StoreContextProvider>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Novo servidor" }),
+  );
+  await user.type(
+    screen.getByLabelText("Buscar ferramentas"),
+    "Search records",
+  );
+  await user.click(screen.getByRole("checkbox", { name: /Search records/ }));
+  await user.click(
+    screen.getByRole("button", { name: "Definir nome: Search records" }),
+  );
+  await user.type(
+    screen.getByLabelText("Nome da ferramenta (opcional): Search records"),
+    "Consulta de seguros",
+  );
+  expect(screen.getByText("consulta_de_seguros")).toBeVisible();
+  expect(screen.getByText(/O ChatGPT pode precisar atualizar/)).toBeVisible();
 });

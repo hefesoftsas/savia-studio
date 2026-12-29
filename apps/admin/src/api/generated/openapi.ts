@@ -401,6 +401,9 @@ export interface paths {
                   handle?: "" | string;
                   revision?: number;
                   operations: string[];
+                  toolAliases?: {
+                    [key: string]: string;
+                  };
                   /** Format: uuid */
                   id: string;
                   /** Format: uri */
@@ -450,6 +453,9 @@ export interface paths {
             handle?: "" | string;
             revision?: number;
             operations: string[];
+            toolAliases?: {
+              [key: string]: string;
+            };
           };
         };
       };
@@ -505,6 +511,9 @@ export interface paths {
             handle?: "" | string;
             revision?: number;
             operations: string[];
+            toolAliases?: {
+              [key: string]: string;
+            };
           };
         };
       };

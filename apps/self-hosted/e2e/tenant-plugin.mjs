@@ -744,6 +744,18 @@ async function verifyAdminPublication({
   await editor
     .getByLabel(/^(Nombre del servidor|Server name|Nome do servidor)$/)
     .fill("Visitor portal");
+  await editor.getByRole("searchbox").fill(visitor.name);
+  await button(editor, /^(Asignar nombre|Set tool name|Definir nome)/).click();
+  const alias = editor.getByRole("textbox", {
+    name: /^(Nombre de la herramienta|Tool name|Nome da ferramenta)/,
+  });
+  await expect(alias).toBeFocused();
+  const aliasLabel = "Organizar mi próxima tarea";
+  const callName = "organizar_mi_proxima_tarea";
+  await alias.fill(aliasLabel);
+  await expect(editor.getByText(callName, { exact: true })).toBeVisible();
+  await button(editor, /^(Listo|Done|Concluído)$/).click();
+  await expect(editor.getByText(aliasLabel, { exact: true })).toBeVisible();
   const publish = button(
     editor,
     /^(Crear servidor|Create server|Criar servidor)$/,
@@ -768,9 +780,24 @@ async function verifyAdminPublication({
   ]);
   const list = () =>
     rpc(request, undefined, "tools/list", {}, address.pathname);
-  expect((await rpcBody(await list())).tools.map((t) => t.name)).toEqual([
-    visitor.name,
+  expect((await rpcBody(await list())).tools).toEqual([
+    expect.objectContaining({ name: callName, title: aliasLabel }),
   ]);
+  for (const name of [callName, visitor.name]) {
+    const result = await rpcBody(
+      await rpc(
+        request,
+        undefined,
+        "tools/call",
+        { name, arguments: { priority: "normal" } },
+        address.pathname,
+      ),
+    );
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      priority: "normal",
+      saved: false,
+    });
+  }
   const disable = button(
     item,
     /^(Deshabilitar|Disable|Desabilitar) Visitor portal$/,
@@ -781,7 +808,9 @@ async function verifyAdminPublication({
   expect((await list()).status()).toBe(404);
   await enable.click();
   await expect(disable).toBeEnabled();
-  expect((await list()).status()).toBe(200);
+  expect((await rpcBody(await list())).tools.map((t) => t.name)).toEqual([
+    callName,
+  ]);
   member.once("dialog", (dialog) => dialog.accept());
   await button(item, /^(Eliminar|Delete|Excluir) Visitor portal$/).click();
   await expect(item).toHaveCount(0);
