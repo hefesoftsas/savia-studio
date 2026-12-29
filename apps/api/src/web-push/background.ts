@@ -24,14 +24,15 @@ export async function wakeWebPush(
   db: D1Database,
   namespace: DurableObjectNamespace,
 ) {
-  // Includes record writes that create notices in a database trigger. No
-  // alarm or provider request is needed for an empty queue or no devices.
+  // Record writes can create notices in a database trigger. Use installation
+  // time as the inbox cutoff so opting out on the last device never stops
+  // in-app delivery. Device-specific consent is enforced by the outbox.
   const pending = await db
     .prepare(
       `SELECT 1 AS ready WHERE EXISTS (SELECT 1 FROM web_push_outbox)
-      OR (EXISTS (SELECT 1 FROM web_push_devices) AND EXISTS (
+      OR EXISTS (
         SELECT 1 FROM notification_events WHERE status IN ('pending','processing')
-        AND created_at >= (SELECT MIN(created_at) FROM web_push_devices)))`,
+        AND created_at >= (SELECT created_at FROM web_push_identity WHERE id='installation'))`,
     )
     .first();
   if (!pending) return;
@@ -66,7 +67,9 @@ export async function runWebPushAlarm(
   )
     return;
   const since = await db
-    .prepare("SELECT MIN(created_at) AS since FROM web_push_devices")
+    .prepare(
+      "SELECT created_at AS since FROM web_push_identity WHERE id='installation'",
+    )
     .first<number>("since");
   if (since === null) return;
   await dispatchInbox(db, createRealtimeHubClient(namespace), since);

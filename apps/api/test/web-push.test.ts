@@ -257,7 +257,7 @@ describe("background device delivery", () => {
     const [url, init] = fetcher.mock.calls[0];
     expect(url).toBe(endpoint);
     expect(init.method).toBe("POST");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     const headers = new Headers(init.headers);
     expect(headers.get("content-encoding")).toBe("aes128gcm");
     expect(headers.get("topic")).toBe(event.id.slice(4));
@@ -319,6 +319,58 @@ describe("background device delivery", () => {
       .bind(target.id)
       .run();
     expect(await lookup(target.id)).toEqual([]);
+  });
+
+  it("never forwards a request to a provider redirect", async () => {
+    await subscribe();
+    await notice();
+    await dispatchInbox(env.DB);
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+      const request = new Request(url, init);
+      expect(request.redirect).toBe("manual");
+      return new Response(null, {
+        status: 307,
+        headers: { Location: "https://other.example.test" },
+      });
+    });
+    await deliverWebPush(env.DB, {
+      ...config,
+      fetcher: fetcher as typeof fetch,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toBe(endpoint);
+    expect(await pending()).toBe(0);
+  });
+
+  it("keeps the inbox running after the last device opts out", async () => {
+    await subscribe();
+    await post("unsubscribe", { endpoint });
+    const event = await notice();
+    const storage = {
+      getAlarm: vi.fn().mockResolvedValue(null),
+      setAlarm: vi.fn(),
+    };
+    const fetcher = vi.fn();
+    const target = {
+      fetch: vi.fn().mockResolvedValue(new Response(null, { status: 204 })),
+    };
+    const namespace = { idFromName: vi.fn(), get: vi.fn(() => target) };
+    await wakeWebPush(env.DB, namespace as unknown as DurableObjectNamespace);
+    expect(target.fetch).toHaveBeenCalledOnce();
+    await runWebPushAlarm(env.DB, env.REALTIME_HUB, storage, {
+      ...config,
+      fetcher,
+    });
+    expect(
+      await env.DB.prepare(
+        "SELECT recipient_id FROM notification_deliveries WHERE event_id=?",
+      )
+        .bind(event.id)
+        .first("recipient_id"),
+    ).toBe(principal);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await pending()).toBe(0);
+    expect(storage.setAlarm).not.toHaveBeenCalled();
   });
 
   it("honors provider backoff, leases and removal after expiration", async () => {

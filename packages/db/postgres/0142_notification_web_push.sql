@@ -17,7 +17,6 @@ CREATE TABLE savia_core.web_push_devices (
 );
 CREATE INDEX web_push_devices_recipient ON savia_core.web_push_devices(principal_id,tenant);
 CREATE INDEX web_push_devices_origin ON savia_core.web_push_devices(principal_id,origin);
-CREATE INDEX web_push_devices_created ON savia_core.web_push_devices(created_at);
 CREATE TABLE savia_core.web_push_outbox (
   delivery_id TEXT NOT NULL REFERENCES savia_core.notification_deliveries(id) ON DELETE CASCADE,
   device_id TEXT NOT NULL REFERENCES savia_core.web_push_devices(id) ON DELETE CASCADE,

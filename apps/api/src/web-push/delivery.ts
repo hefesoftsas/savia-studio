@@ -95,6 +95,13 @@ export async function deliverWebPush(
   const deviceSecret = secret;
   const site = new URL(publicOrigin);
   if (site.protocol !== "https:") return;
+  const pending = await db
+    .prepare(
+      "SELECT 1 FROM web_push_outbox WHERE next_retry<=? AND lease_until<=? LIMIT 1",
+    )
+    .bind(Date.now(), Date.now())
+    .first();
+  if (!pending) return;
   const store = new WebPushStore(db);
   const identity = await store.getIdentity();
   if (!identity) return;
@@ -165,7 +172,9 @@ export async function deliverWebPush(
           urgency: "normal",
         },
         signal: AbortSignal.timeout(4500),
-        redirect: "error",
+        // Workers supports manual redirects. Never forward the authorization
+        // or encrypted payload to a location supplied by a push service.
+        redirect: "manual",
       });
       await response.body?.cancel().catch(() => undefined);
       if (response.status === 404 || response.status === 410)

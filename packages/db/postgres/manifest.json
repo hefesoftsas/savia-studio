@@ -448,7 +448,7 @@
     },
     {
       "filename": "0142_notification_web_push.sql",
-      "sha256": "199cd3215fb84ba98de7a0fe76639719710a20617c9f775ab07150b7324b609e"
+      "sha256": "81d7f23c7b99770b2c52d2a86138e5e5861c854a9c89341292832e71e1999b3b"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -2572,11 +2572,6 @@
     {
       "type": "index",
       "name": "web_push_devices_origin",
-      "table": "web_push_devices"
-    },
-    {
-      "type": "index",
-      "name": "web_push_devices_created",
       "table": "web_push_devices"
     },
     {

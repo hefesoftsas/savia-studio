@@ -21,8 +21,6 @@ CREATE INDEX web_push_devices_recipient ON web_push_devices(principal_id,tenant)
 --> statement-breakpoint
 CREATE INDEX web_push_devices_origin ON web_push_devices(principal_id,origin);
 --> statement-breakpoint
-CREATE INDEX web_push_devices_created ON web_push_devices(created_at);
---> statement-breakpoint
 CREATE TABLE web_push_outbox (
   delivery_id TEXT NOT NULL REFERENCES notification_deliveries(id) ON DELETE CASCADE,
   device_id TEXT NOT NULL REFERENCES web_push_devices(id) ON DELETE CASCADE,
