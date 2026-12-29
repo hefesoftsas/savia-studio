@@ -5,6 +5,7 @@ import type {
   SendPersonalMailInput,
 } from "@savia/studio-shared/mail-contracts";
 import type { ApiClient } from "./api-client";
+import { isReadAccessDenied } from "@/queries/read-state";
 import type {
   CalendarSource,
   CalendarSourceEvents,
@@ -137,8 +138,8 @@ function announcePersonalIntegrationsChanged(): void {
 export class PersonalIntegrationsClient {
   constructor(private readonly api: ApiClient) {
     if (typeof window !== "undefined") {
-      window.addEventListener("savia:session-cleared", this.clearCache);
-      window.addEventListener("savia:principal-changed", this.clearCache);
+      window.addEventListener("savia:session-cleared", this.clearSession);
+      window.addEventListener("savia:principal-changed", this.clearSession);
     }
   }
   private connectionsPromise: Promise<PersonalIntegrationConnection[]> | null =
@@ -148,10 +149,15 @@ export class PersonalIntegrationsClient {
     timestamp: number;
   } | null = null;
   private eventsInflight = new Map<string, Promise<PersonalCalendarEvent[]>>();
-  private cacheGeneration = 0;
+  private session = new AbortController();
+
+  private clearSession = () => {
+    this.session.abort();
+    this.session = new AbortController();
+    this.clearCache();
+  };
 
   clearCache = () => {
-    this.cacheGeneration += 1;
     this.connectionsPromise = null;
     this.connectionsCache = null;
     this.eventsInflight.clear();
@@ -239,80 +245,103 @@ export class PersonalIntegrationsClient {
   }
 
   async listProviders(): Promise<PersonalIntegrationProvider[]> {
-    const response = await this.api.get<{ data: ProviderDocument[] }>(
-      "/v1/personal-integrations/providers",
-    );
-    return response.data.map(providerFromDocument);
+    const { signal } = this.session;
+    try {
+      const response = await this.api.get<{ data: ProviderDocument[] }>(
+        "/v1/personal-integrations/providers",
+        { signal },
+      );
+      signal.throwIfAborted();
+      return response.data.map(providerFromDocument);
+    } catch (error) {
+      if (!signal.aborted && isReadAccessDenied(error)) this.clearCache();
+      throw error;
+    }
   }
 
   async listConnections(
     refresh = false,
   ): Promise<PersonalIntegrationConnection[]> {
-    // Mi día monta dos useMyDayAgenda a la vez (página + sección): comparte
-    // el vuelo y cachea 15s para no duplicar /connections ni /events x2.
+    // My Day and Connections share an inventory read. A refresh already in
+    // progress takes precedence over a cached account that may have changed.
+    if (this.connectionsPromise) return this.connectionsPromise;
     if (
       !refresh &&
       this.connectionsCache &&
       Date.now() - this.connectionsCache.timestamp < 15_000
-    ) {
+    )
       return this.connectionsCache.data;
-    }
-    if (this.connectionsPromise) {
-      return this.connectionsPromise;
-    }
-    const generation = this.cacheGeneration;
-    const request = this.api
+    const { signal } = this.session;
+    const request: Promise<PersonalIntegrationConnection[]> = this.api
       .get<{ data: ConnectionDocument[] }>(
         "/v1/personal-integrations/connections",
+        { signal },
       )
       .then((response) => {
-        const data = response.data.map(connectionFromDocument);
-        if (generation === this.cacheGeneration) {
-          this.connectionsCache = { data, timestamp: Date.now() };
-          this.connectionsPromise = null;
+        signal.throwIfAborted();
+        if (this.connectionsPromise !== request) {
+          // A same-session change superseded this snapshot. Join its new read
+          // if available, without starting another request or returning old data.
+          if (this.connectionsPromise) return this.connectionsPromise;
+          if (this.connectionsCache) return this.connectionsCache.data;
+          throw new DOMException("Connection inventory changed", "AbortError");
         }
+        const data = response.data.map(connectionFromDocument);
+        this.connectionsCache = { data, timestamp: Date.now() };
         return data;
       })
-      .catch((err) => {
-        if (generation === this.cacheGeneration) this.connectionsPromise = null;
-        throw err;
+      .catch((error) => {
+        if (this.connectionsPromise === request && isReadAccessDenied(error))
+          this.connectionsCache = null;
+        throw error;
+      })
+      .finally(() => {
+        if (this.connectionsPromise === request) this.connectionsPromise = null;
       });
     this.connectionsPromise = request;
-    return this.connectionsPromise;
+    return request;
   }
 
   async createConnectSession(
     provider: PersonalIntegrationProviderId,
     reconnect: boolean,
   ): Promise<PersonalIntegrationConnectSession> {
-    return (
-      await this.api.post<{ data: PersonalIntegrationConnectSession }>(
-        `/v1/personal-integrations/connections/${providerPath(provider)}/${reconnect ? "reconnect-session" : "connect-session"}`,
-      )
-    ).data;
+    const { signal } = this.session;
+    const result = await this.api.post<{
+      data: PersonalIntegrationConnectSession;
+    }>(
+      `/v1/personal-integrations/connections/${providerPath(provider)}/${reconnect ? "reconnect-session" : "connect-session"}`,
+      undefined,
+      { signal },
+    );
+    signal.throwIfAborted();
+    return result.data;
   }
 
   async complete(
     provider: PersonalIntegrationProviderId,
     connectionId: string,
   ): Promise<PersonalIntegrationConnection> {
-    const connection = connectionFromDocument(
-      (
-        await this.api.post<{ data: ConnectionDocument }>(
-          `/v1/personal-integrations/connections/${providerPath(provider)}/complete`,
-          { connectionId },
-        )
-      ).data,
+    const { signal } = this.session;
+    const result = await this.api.post<{ data: ConnectionDocument }>(
+      `/v1/personal-integrations/connections/${providerPath(provider)}/complete`,
+      { connectionId },
+      { signal },
     );
+    signal.throwIfAborted();
+    const connection = connectionFromDocument(result.data);
     this.clearCache();
     announcePersonalIntegrationsChanged();
     return connection;
   }
 
   async disconnect(provider: PersonalIntegrationProviderId): Promise<void> {
+    const { signal } = this.session;
     await this.api.delete(
       `/v1/personal-integrations/connections/${providerPath(provider)}`,
+      { signal },
     );
+    signal.throwIfAborted();
     this.clearCache();
     announcePersonalIntegrationsChanged();
   }

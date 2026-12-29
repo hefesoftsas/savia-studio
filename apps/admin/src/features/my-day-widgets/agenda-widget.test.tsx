@@ -8,6 +8,26 @@ import {
   type PersonalIntegrationsLike,
 } from "./agenda-widget";
 
+const handleRefresh = vi.hoisted(() => ({
+  current: undefined as undefined | (() => Promise<void>),
+}));
+vi.mock("@/realtime/use-realtime-refresh", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/realtime/use-realtime-refresh")>()),
+  useRealtimeRefresh: ({
+    topics,
+    enabled,
+    refresh,
+  }: {
+    topics: string[];
+    enabled?: boolean;
+    refresh: () => Promise<void>;
+  }) => {
+    if (topics.includes("personal-integrations") && enabled)
+      handleRefresh.current = refresh;
+    return { changed: false, reload: refresh };
+  },
+}));
+
 function event(id: string, title: string): PersonalCalendarEvent {
   return {
     id,
@@ -45,6 +65,7 @@ function integrations(overrides: Partial<PersonalIntegrationsLike> = {}) {
 
 afterEach(() => {
   cleanup();
+  handleRefresh.current = undefined;
   window.dispatchEvent(new Event("savia:session-cleared"));
   vi.restoreAllMocks();
 });
@@ -102,6 +123,57 @@ describe("calendar event groups", () => {
 });
 
 describe("useMyDayAgenda", () => {
+  it("starts a fresh inventory on a remote account hint before an older request can publish", async () => {
+    const pending = deferred<Array<{ provider: string; status: string }>>();
+    let stale = true;
+    const client = integrations({
+      listConnections: vi.fn(() =>
+        stale ? pending.promise : Promise.resolve([]),
+      ),
+      clearCache: vi.fn(() => {
+        stale = false;
+      }),
+    });
+    const { result } = renderHook(() => useMyDayAgenda(client));
+    expect(client.listConnections).toHaveBeenCalledOnce();
+    await act(async () => {
+      await handleRefresh.current!();
+    });
+    expect(client.clearCache).toHaveBeenCalledOnce();
+    expect(client.listConnections).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      pending.resolve([{ provider: "google_calendar", status: "connected" }]),
+    );
+    expect(result.current.calendarProviders).toEqual([]);
+    expect(client.listEvents).not.toHaveBeenCalled();
+  });
+
+  it("refreshes mounted agendas on a local connection change and ignores an older inventory", async () => {
+    const client = integrations();
+    const { result } = renderHook(() => useMyDayAgenda(client));
+    await waitFor(() => expect(result.current.events).toHaveLength(1));
+
+    const oldConnections = deferred<{ status: string; provider: string }[]>();
+    vi.mocked(client.listConnections).mockReturnValueOnce(
+      oldConnections.promise,
+    );
+    vi.mocked(client.listConnections).mockResolvedValue([]);
+    let oldRefresh!: Promise<void>;
+    act(() => {
+      oldRefresh = result.current.refresh();
+      window.dispatchEvent(new Event("savia:personal-integrations-changed"));
+    });
+    await waitFor(() => expect(result.current.events).toEqual([]));
+    await act(async () => {
+      oldConnections.resolve([
+        { status: "connected", provider: "google_calendar" },
+      ]);
+      await oldRefresh;
+    });
+    expect(result.current.calendarProviders).toEqual([]);
+    expect(result.current.events).toEqual([]);
+  });
+
   it("never publishes a late task from a cleared session", async () => {
     const client = integrations({ listEvents: vi.fn(async () => []) });
     const displayed: string[] = [];

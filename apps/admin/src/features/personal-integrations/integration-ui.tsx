@@ -1,7 +1,17 @@
-import type { ElementType, ReactNode } from "react";
+import { useId, type ElementType, type ReactNode } from "react";
 import { CheckCircle2, LoaderCircle, Plug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
 import {
   Tooltip,
@@ -148,6 +158,7 @@ export function IntegrationProviderRow({
   disabled = false,
   muted = false,
   onAction,
+  confirmation,
   secondaryAction,
   icon,
 }: {
@@ -163,8 +174,34 @@ export function IntegrationProviderRow({
   muted?: boolean;
   secondaryAction?: ReactNode;
   onAction?: () => void;
+  confirmation?: {
+    accountKey: string;
+    title: string;
+    description: string;
+    cancel: string;
+  };
   icon: ReactNode;
 }) {
+  const nameId = useId();
+  const action = (
+    <Button
+      type="button"
+      className="integrations-row__action shrink-0"
+      title={actionLabel}
+      aria-describedby={nameId}
+      size="sm"
+      variant={actionVariant}
+      disabled={busy || disabled}
+      onClick={confirmation ? undefined : onAction}
+    >
+      {busy ? (
+        <LoaderCircle className="animate-spin" aria-hidden="true" />
+      ) : (
+        <Plug className="size-4 sm:hidden" aria-hidden="true" />
+      )}
+      <span>{actionLabel}</span>
+    </Button>
+  );
   return (
     <li
       className={[
@@ -178,50 +215,63 @@ export function IntegrationProviderRow({
       <div className="integrations-row__identity flex min-w-0 flex-1 items-center gap-2.5">
         {icon}
         <div className="min-w-0">
-          <p className="integrations-row__name truncate text-sm font-medium leading-5">
+          <p
+            id={nameId}
+            className="integrations-row__name truncate text-sm font-medium leading-5"
+          >
             {name}
           </p>
           {hint ? (
-            <p className="integrations-row__hint whitespace-normal text-xs leading-5 text-muted-foreground">
+            <p className="integrations-row__hint wrap-anywhere whitespace-normal text-xs leading-5 text-muted-foreground">
               {hint}
             </p>
           ) : null}
         </div>
       </div>
       <div className="integrations-row__actions flex items-center gap-2 shrink-0">
-        {showStatus && statusLabel ? (
+        {showStatus && statusLabel && statusTone === "success" ? (
+          <span className="integrations-row__status inline-flex items-center gap-1.5 text-xs font-medium text-primary">
+            <CheckCircle2 className="size-3.5" aria-hidden="true" />
+            {statusLabel}
+          </span>
+        ) : showStatus && statusLabel ? (
           <Badge
             className={cn(
               "integrations-row__status shrink-0 font-medium",
-              statusTone === "success" &&
-                "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300",
               statusTone === "warning" &&
                 "border-amber-500/30 bg-amber-500/15 text-amber-700 hover:bg-amber-500/20 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-300",
             )}
-            variant={statusTone === "success" ? "outline" : "secondary"}
+            variant="secondary"
           >
-            {statusTone === "success" ? (
-              <CheckCircle2 className="mr-1 size-3.5 text-emerald-600 dark:text-emerald-400" />
-            ) : null}
             {statusLabel}
           </Badge>
         ) : null}
         {secondaryAction}
-        <Button
-          className="integrations-row__action shrink-0"
-          title={actionLabel}
-          size="sm"
-          variant={actionVariant}
-          disabled={busy || disabled}
-          onClick={onAction}
-        >
-          {busy ? (
-            <LoaderCircle className="animate-spin" aria-hidden="true" />
-          ) : (
-            <Plug className="size-4 sm:hidden" aria-hidden="true" />
-          )}
-          <span>{actionLabel}</span>
-        </Button>
+        {confirmation && !disabled && !busy ? (
+          <Dialog key={confirmation.accountKey}>
+            <DialogTrigger asChild>{action}</DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{confirmation.title}</DialogTitle>
+                <DialogDescription className="wrap-anywhere">
+                  {confirmation.description}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button variant="outline">{confirmation.cancel}</Button>
+                </DialogClose>
+                <DialogClose asChild>
+                  <Button variant="destructive" onClick={onAction}>
+                    {actionLabel}
+                  </Button>
+                </DialogClose>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : (
+          action
+        )}
       </div>
     </li>
   );

@@ -155,10 +155,6 @@ export function PluginCalendarPage({
   });
 
   useRealtimeRefresh({
-    topics: ["personal-integrations"],
-    refresh: () => agenda.refresh(),
-  });
-  useRealtimeRefresh({
     topics: ["records"],
     tenantId,
     enabled,

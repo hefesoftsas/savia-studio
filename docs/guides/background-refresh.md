@@ -36,11 +36,36 @@ accounts stay visible. If the account list fails, enabled services show an
 unverified status until the read succeeds. Retry repeats only the failed reads.
 A successful empty account list lets the user start connecting services.
 
+The **Connected** filter shows the number of connected services and hides
+unlinked and expired accounts. **All** restores the catalog. If the last
+connected account goes away, the list returns to **All**. **Refresh connections**
+rechecks both lists without opening an authorization window. A service omitted
+from the catalog or awaiting setup can still have a saved account. Its account
+status stays visible, with management actions disabled until the service is
+available. Opening another integration tab does not start these reads.
+
+Disconnecting requires confirmation for the specific account shown. Replacing
+an account closes the prompt even if the connection ID stays the same. Leaving
+the tab or changing users closes the prompt and cancels any pending provider
+window. A completed authorization is accepted once, even when the provider
+sends duplicate notifications. After a successful change, the confirmed result
+replaces the previous account state immediately. A failed verification read
+keeps that result visible until the user retries. If a change is rejected with
+a 401 or 403, the page clears cached data and rechecks read access without
+repeating the change.
+
 During deployment maintenance, the page shows a maintenance notice and pauses
 connection actions. It retries each affected read once after the server's
 `Retry-After` delay, or after one minute if the header is missing. If maintenance
 continues, the user can retry manually. The retry never opens an authorization
 window or repeats a disconnect. A 401 or 403 clears both lists for the session.
+
+**My Day** shares the connection inventory across the calendar and inbox.
+Local connection changes refresh mounted calendars immediately. A realtime
+change arriving during an inventory read triggers a fresh check, so a late
+response cannot restore a removed account. Logout and account replacement
+cancel pending personal connection requests and discard the prior session's
+cached inventory.
 
 When disabling MFA in **My account** succeeds, the account page cancels
 any earlier account read before showing the saved MFA status.

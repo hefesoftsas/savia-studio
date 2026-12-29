@@ -149,7 +149,55 @@ export const personalIntegrationsMessages = {
     "We couldn't check which services are available.",
     "Não foi possível verificar quais serviços estão disponíveis.",
   ],
+  "La autorización caducó. Vuelve a intentarlo.": [
+    "La autorización caducó. Vuelve a intentarlo.",
+    "Authorization expired. Try again.",
+    "A autorização expirou. Tente novamente.",
+  ],
   "Sin verificar": ["Sin verificar", "Not verified", "Não verificado"],
+  Todas: ["Todas", "All", "Todas"],
+  "Conectadas (%{count})": [
+    "Conectadas (%{count})",
+    "Connected (%{count})",
+    "Conectadas (%{count})",
+  ],
+  "Filtrar cuentas": ["Filtrar cuentas", "Filter accounts", "Filtrar contas"],
+  "Actualizar conexiones": [
+    "Actualizar conexiones",
+    "Refresh connections",
+    "Atualizar conexões",
+  ],
+  "¿Desconectar %{service}?": [
+    "¿Desconectar %{service}?",
+    "Disconnect %{service}?",
+    "Desconectar %{service}?",
+  ],
+  "Savia dejará de tener acceso a %{account}. Podrás volver a conectar la cuenta.":
+    [
+      "Savia dejará de tener acceso a %{account}. Podrás volver a conectar la cuenta.",
+      "Savia will lose access to %{account}. You can reconnect the account later.",
+      "O Savia perderá o acesso a %{account}. Você poderá reconectar a conta depois.",
+    ],
+  "Savia dejará de tener acceso a esta cuenta. Podrás volver a conectarla.": [
+    "Savia dejará de tener acceso a esta cuenta. Podrás volver a conectarla.",
+    "Savia will lose access to this account. You can reconnect it later.",
+    "O Savia perderá o acesso a esta conta. Você poderá reconectá-la depois.",
+  ],
+  "Vuelve a iniciar sesión para ver tus conexiones.": [
+    "Vuelve a iniciar sesión para ver tus conexiones.",
+    "Sign in again to view your connections.",
+    "Entre novamente para ver suas conexões.",
+  ],
+  "No tienes permiso para ver estas conexiones.": [
+    "No tienes permiso para ver estas conexiones.",
+    "You don't have permission to view these connections.",
+    "Você não tem permissão para ver estas conexões.",
+  ],
+  "No tienes permiso para gestionar esta conexión.": [
+    "No tienes permiso para gestionar esta conexión.",
+    "You don't have permission to manage this connection.",
+    "Você não tem permissão para gerenciar esta conexão.",
+  ],
   "Aún no hay cuentas conectadas. Elige un servicio para empezar.": [
     "Aún no hay cuentas conectadas. Elige un servicio para empezar.",
     "No accounts connected yet. Choose a service to get started.",

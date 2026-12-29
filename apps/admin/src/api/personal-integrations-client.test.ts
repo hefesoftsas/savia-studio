@@ -103,11 +103,155 @@ it("does not reuse connection requests across authenticated identities", async (
       },
     ],
   });
-  await first;
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
 
   await expect(client.listConnections()).resolves.toEqual([]);
   expect(get).toHaveBeenCalledTimes(2);
 });
+
+it("does not serve cached personal data during a refresh or after an access denial", async () => {
+  const denied = Object.assign(new Error("Denied"), { status: 403 });
+  let rejectRead!: (error: unknown) => void;
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce({
+      data: [
+        { id: "a", attributes: { provider: "gmail", status: "connected" } },
+      ],
+    })
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRead = reject;
+        }),
+    )
+    .mockResolvedValue({ data: [] });
+  const client = new PersonalIntegrationsClient({ get } as never);
+  expect(await client.listConnections()).toHaveLength(1);
+  const refresh = client.listConnections(true);
+  const regular = client.listConnections();
+  rejectRead(denied);
+  await expect(refresh).rejects.toBe(denied);
+  await expect(regular).rejects.toBe(denied);
+  await expect(client.listConnections()).resolves.toEqual([]);
+  expect(get).toHaveBeenCalledTimes(3);
+});
+
+it("prevents an older read from restoring accounts after the catalog denies access", async () => {
+  const denied = Object.assign(new Error("Denied"), { status: 401 });
+  let finish!: (response: unknown) => void;
+  const get = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(denied)
+    .mockResolvedValue({ data: [] });
+  const client = new PersonalIntegrationsClient({ get } as never);
+  const old = client.listConnections();
+  await expect(client.listProviders()).rejects.toBe(denied);
+  finish({ data: [{ id: "old", attributes: { provider: "gmail" } }] });
+  await expect(old).rejects.toMatchObject({ name: "AbortError" });
+  await expect(client.listConnections()).resolves.toEqual([]);
+});
+
+it("uses the replacement inventory when a pre-disconnect read finishes last", async () => {
+  let finish!: (response: unknown) => void;
+  const get = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue({ data: [] });
+  const client = new PersonalIntegrationsClient({
+    get,
+    delete: vi.fn().mockResolvedValue(undefined),
+  } as never);
+  const old = client.listConnections();
+  await client.disconnect("gmail");
+  const current = client.listConnections(true);
+  finish({
+    data: [
+      { id: "old", attributes: { provider: "gmail", status: "connected" } },
+    ],
+  });
+  await expect(old).resolves.toEqual([]);
+  await expect(current).resolves.toEqual([]);
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it("aborts outstanding inventory requests on logout, including transports that ignore the signal", async () => {
+  let finish!: (response: unknown) => void;
+  const get = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue({ data: [] });
+  const client = new PersonalIntegrationsClient({ get } as never);
+  const old = client.listConnections();
+  const signal = get.mock.calls[0][1].signal;
+  window.dispatchEvent(new Event("savia:session-cleared"));
+  expect(signal.aborted).toBe(true);
+  finish({ data: [{ id: "old", attributes: { provider: "gmail" } }] });
+  await expect(old).rejects.toMatchObject({ name: "AbortError" });
+  await expect(client.listConnections()).resolves.toEqual([]);
+  expect(get.mock.calls[1][1].signal.aborted).toBe(false);
+});
+
+it.each(["complete", "disconnect"] as const)(
+  "does not publish a late %s into a new user's session",
+  async (action) => {
+    let finish!: (result: unknown) => void;
+    const send = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const get = vi.fn().mockResolvedValue({ data: [] });
+    const client = new PersonalIntegrationsClient({
+      get,
+      post: send,
+      delete: send,
+    } as never);
+    const changed = vi.fn();
+    window.addEventListener("savia:personal-integrations-changed", changed);
+    try {
+      const request =
+        action === "complete"
+          ? client.complete("gmail", "opaque")
+          : client.disconnect("gmail");
+      window.dispatchEvent(new Event("savia:principal-changed"));
+      await client.listConnections();
+      finish({
+        data: {
+          id: "old",
+          attributes: { provider: "gmail", status: "connected" },
+        },
+      });
+      await expect(request).rejects.toMatchObject({ name: "AbortError" });
+      await client.listConnections();
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledOnce();
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(
+        "savia:personal-integrations-changed",
+        changed,
+      );
+    }
+  },
+);
 
 it("requests an issue preview without retaining the returned metadata", async () => {
   const preview = {
