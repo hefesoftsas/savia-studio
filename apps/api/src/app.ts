@@ -147,6 +147,7 @@ import { tenantMcpRequests } from "./tenant-mcp/scope";
 import { registerAgentToolRoutes } from "./tenant-mcp/agent-tools";
 import { registerNotifications } from "@savia/studio-server/notifications/routes";
 import { createNotificationPolicy } from "./notifications";
+import { registerWebPush } from "./web-push/routes";
 import { publishWorkflowInboxHint } from "./workflows";
 import { actorFromContext, authenticationMiddleware } from "./auth/middleware";
 import { AuthenticationError } from "./auth/types";
@@ -556,6 +557,13 @@ export function createApp(
     app.use(path, notificationHostGuard);
     app.use(path, notificationSession);
   }
+  registerWebPush(
+    app,
+    db,
+    new URL(oauthUrls.authorizationUrl).protocol === "https:"
+      ? studioIntegrationKey
+      : undefined,
+  );
   registerNotifications(app as never, {
     policy: createNotificationPolicy(db),
     workspaceOnly: (request) => tenantMcpRequests.has(request),

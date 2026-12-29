@@ -445,6 +445,10 @@
     {
       "filename": "0141_savia_flows_recovery.sql",
       "sha256": "14ed83f61947b6334cd5fe2dca8bb01818dd048e59014541cd9d3880c92b252e"
+    },
+    {
+      "filename": "0142_notification_web_push.sql",
+      "sha256": "199cd3215fb84ba98de7a0fe76639719710a20617c9f775ab07150b7324b609e"
     }
   ],
   "sqliteOnlyDerivedTables": [
@@ -2549,6 +2553,71 @@
       "type": "table",
       "name": "savia_request_provider_contract_state",
       "table": "savia_request_provider_contract_state"
+    },
+    {
+      "type": "table",
+      "name": "web_push_identity",
+      "table": "web_push_identity"
+    },
+    {
+      "type": "table",
+      "name": "web_push_devices",
+      "table": "web_push_devices"
+    },
+    {
+      "type": "index",
+      "name": "web_push_devices_recipient",
+      "table": "web_push_devices"
+    },
+    {
+      "type": "index",
+      "name": "web_push_devices_origin",
+      "table": "web_push_devices"
+    },
+    {
+      "type": "index",
+      "name": "web_push_devices_created",
+      "table": "web_push_devices"
+    },
+    {
+      "type": "table",
+      "name": "web_push_outbox",
+      "table": "web_push_outbox"
+    },
+    {
+      "type": "index",
+      "name": "web_push_outbox_due",
+      "table": "web_push_outbox"
+    },
+    {
+      "type": "index",
+      "name": "web_push_outbox_device",
+      "table": "web_push_outbox"
+    },
+    {
+      "type": "index",
+      "name": "web_push_outbox_lease",
+      "table": "web_push_outbox"
+    },
+    {
+      "type": "trigger",
+      "name": "web_push_enqueue",
+      "table": "notification_deliveries"
+    },
+    {
+      "type": "trigger",
+      "name": "web_push_device_rebind",
+      "table": "web_push_devices"
+    },
+    {
+      "type": "trigger",
+      "name": "web_push_tenant_cleanup",
+      "table": "tenants"
+    },
+    {
+      "type": "trigger",
+      "name": "web_push_device_refresh",
+      "table": "web_push_devices"
     }
   ],
   "tables": [
@@ -16231,6 +16300,241 @@
         }
       ],
       "checkCount": 3
+    },
+    {
+      "name": "web_push_devices",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "principal_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "tenant",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "origin",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "locale",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "endpoint_hash",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "sealed_subscription",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 7,
+          "name": "created_at",
+          "type": "BIGINT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 8,
+          "name": "updated_at",
+          "type": "BIGINT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "table": "identity_principal",
+          "from": "principal_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": ["endpoint_hash"],
+          "origin": "u"
+        },
+        {
+          "columns": ["id"],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 1
+    },
+    {
+      "name": "web_push_identity",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "public_key",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 2,
+          "name": "sealed_private_key",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "created_at",
+          "type": "BIGINT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": ["id"],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 1
+    },
+    {
+      "name": "web_push_outbox",
+      "columns": [
+        {
+          "cid": 0,
+          "name": "delivery_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 1
+        },
+        {
+          "cid": 1,
+          "name": "device_id",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 2
+        },
+        {
+          "cid": 2,
+          "name": "tenant",
+          "type": "TEXT",
+          "notnull": 1,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 3,
+          "name": "next_retry",
+          "type": "BIGINT",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 4,
+          "name": "lease_token",
+          "type": "TEXT",
+          "notnull": 0,
+          "dflt_value": null,
+          "pk": 0
+        },
+        {
+          "cid": 5,
+          "name": "lease_until",
+          "type": "BIGINT",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        },
+        {
+          "cid": 6,
+          "name": "attempts",
+          "type": "INTEGER",
+          "notnull": 1,
+          "dflt_value": "0",
+          "pk": 0
+        }
+      ],
+      "foreignKeys": [
+        {
+          "id": 0,
+          "table": "web_push_devices",
+          "from": "device_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "table": "notification_deliveries",
+          "from": "delivery_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "seedRows": 0,
+      "uniqueKeys": [
+        {
+          "columns": ["delivery_id", "device_id"],
+          "origin": "pk"
+        }
+      ],
+      "checkCount": 0
     },
     {
       "name": "whatsapp_inbox",

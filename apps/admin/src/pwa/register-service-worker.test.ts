@@ -227,6 +227,27 @@ it("unregisters an existing admin worker and reloads public visitor routes", asy
   expect(reload).toHaveBeenCalledOnce();
 });
 
+it("preserves an enrolled device when opening a public link", async () => {
+  const controller = { scriptURL: `${window.location.origin}/sw.js` };
+  const unregister = vi.fn();
+  const reload = vi.fn();
+  const getRegistration = vi.fn().mockResolvedValue({
+    scope: `${window.location.origin}/`,
+    active: controller,
+    pushManager: { getSubscription: vi.fn().mockResolvedValue({}) },
+    unregister,
+  });
+  await expect(
+    retireAdministrativeWorkerForPublicRoute(
+      "/public/forms/form",
+      { controller, getRegistration } as unknown as ServiceWorkerContainer,
+      reload,
+    ),
+  ).resolves.toBe(false);
+  expect(unregister).not.toHaveBeenCalled();
+  expect(reload).not.toHaveBeenCalled();
+});
+
 it("leaves first-time public visitors and unrelated service workers alone", async () => {
   const reload = vi.fn();
   const getRegistration = vi.fn();

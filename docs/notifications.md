@@ -3,6 +3,76 @@
 Durable, permission-aware personal inbox for collection activity, assigned work,
 administrator messages, and supported authentication events.
 
+## Device notifications
+
+In **Notifications**, select **Device notifications → Enable** and allow
+notifications in the browser. On iPhone or iPad, add Savia to the Home Screen
+first and open it from there. Opening the inbox never prompts for permission.
+If notifications are blocked, allow them in the site's browser settings.
+Select **Disable** to stop delivery on this device. Other devices keep their
+own preferences. **Reset** removes a stale browser subscription so that the
+current account can opt in again.
+
+A push shows Savia's icon and a short, localized message. The lock screen
+does not display the notice title, body, actor or record. Tapping the alert
+opens the signed-in inbox, focuses the matching notice and leaves it unread.
+If the item has moved beyond the first page, Savia looks it up within the same
+account and workspace permissions. An archived or inaccessible notice falls
+back to the inbox. The notification never supplies a destination URL.
+
+A subscription belongs to one principal and site origin, with the workspace
+selected by the inbox. It covers new account notices and new notices in that
+workspace. Savia does not replay earlier notices. Explicit sign-out attempts
+to revoke the device and close Savia notifications before ending the session.
+If the device is offline, browser notification settings remain available.
+
+### Delivery and operations
+
+- Apply `0142_notification_web_push.sql` to the domain database before
+  releasing the API. Both D1 and PostgreSQL enqueue deliveries in the same
+  transaction as the inbox insert. Removing a device also clears its queue.
+- Configure an HTTPS `SAVIA_PUBLIC_ORIGIN` and the installation's existing
+  `STUDIO_INTEGRATION_KEY` (at least 32 characters). Keep the key with
+  database backups using the existing secret management process. The first
+  settings request creates one VAPID key pair per installation. The private
+  key and device subscriptions are encrypted at rest. Restore the matching
+  integration key if the installation cannot open its signing key.
+- Web Push requires outbound HTTPS to the browser's push service. Savia
+  accepts known Google, Mozilla, Apple and Windows push endpoints, rejects
+  redirects and encrypts the event reference and language before sending.
+  A provider's acceptance does not guarantee display on a particular device.
+- Managed Workers wake a reserved realtime Durable Object after writes with
+  pending notices. It dispatches bounded batches and schedules another alarm
+  only for outstanding work. The scheduled inbox worker also drains the
+  device queue on deployments with scheduled processing. Sources such as
+  authentication imports still depend on their existing producer schedules.
+- Delivery checks the active account, current permissions, binding, unread
+  state and expiry again. A provider response of 404 or 410 retires the
+  registration. Timeouts, rate limits and server errors use bounded retries
+  with at most five attempts. Push failure leaves the inbox delivery intact.
+- For a smoke test, opt in on a test device, lock the screen, then create a
+  notice for the same test account. Check the generic text, icon and inbox
+  navigation. After disabling, a new notice should appear only in the inbox.
+
+## Chrome's URL card on Android
+
+When the installed app is open, Chrome can show a card with **Share** and
+**Open in Chrome**. Tapping the card copies the current URL.
+[Chrome creates the card](https://github.com/chromium/chromium/blob/main/chrome/android/java/src/org/chromium/chrome/browser/webapps/WebappActionsNotificationManager.java)
+and chooses its icon and text. It disappears when Savia moves to the background.
+
+To hide it while keeping Savia's standalone window, [press and hold the card
+and open Settings](https://support.google.com/android/answer/9079661?hl=en).
+Under **Chrome → Notification categories**, turn off only **Full screen site controls**.
+This affects other installed web apps that use the same Chrome category.
+Leave **Sites** and the main notification switch enabled.
+Savia's inbox and unread counts are independent of this setting.
+
+On [Samsung devices](https://www.samsung.com/us/support/answer/ANS10002521/)
+that hide the category list, first enable **Settings → Notifications →
+Advanced settings → Manage notification categories for each app**.
+Go back to **App notifications → Chrome → Notification categories**.
+
 ## Sources
 
 - **Collection activity** (`created`/`updated`/`deleted`, restore, purge): native
@@ -167,6 +237,6 @@ is active. Apply `0081_notification_audience_progress.sql` before upgrading
 the dispatcher and administrator retry API. Rollback preserves new tables
 and source events until compatible consumers resume.
 
-Latency is roughly one scheduler interval plus up to 30s of UI polling.
+For scheduled delivery, latency is roughly one scheduler interval plus up to 30s of UI polling.
 Database capacity: recipient fan-out is bounded per tick; large audiences drain
 over successive ticks (see dispatch report backlog).

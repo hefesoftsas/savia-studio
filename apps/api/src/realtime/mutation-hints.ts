@@ -133,6 +133,7 @@ function classify(
     };
 
   if (path.startsWith("/api/notifications/")) {
+    if (path.startsWith("/api/notifications/push/")) return undefined;
     if (path === "/api/notifications/settings")
       return { room: "tenant", topic: "settings", collection: "configuration" };
     if (path.startsWith("/api/notifications/admin/")) return undefined;

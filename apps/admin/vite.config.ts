@@ -133,6 +133,7 @@ export default defineConfig({
       injectRegister: false,
       manifest: false,
       workbox: {
+        importScripts: ["/savia-notifications-v1.js"],
         // Manual registration disables the plugin's autoUpdate defaults.
         // Activate the replacement shell even while existing tabs are open;
         // DeploymentUpdateNotice lets the user choose when to reload the page.
