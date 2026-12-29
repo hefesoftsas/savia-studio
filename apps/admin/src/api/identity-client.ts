@@ -31,6 +31,9 @@ export type UserProvisionInput = Omit<
 export type UserUpdateInput =
   paths["/v1/identity/users/{principalId}"]["patch"]["requestBody"]["content"]["application/json"];
 
+// A single removal can include multiple remote connection revocations.
+const USER_DELETION_TIMEOUT_MS = 60_000;
+
 export class IdentityClient {
   private listPromise: Promise<ManagedIdentityUser[]> | null = null;
   private listCache: { data: ManagedIdentityUser[]; timestamp: number } | null =
@@ -240,8 +243,11 @@ export class IdentityClient {
 
   remove(principalId: string): Promise<void> {
     return this.writeUser(() =>
-      this.client.delete(
+      this.client.request<void>(
         `/v1/identity/users/${encodeURIComponent(principalId)}`,
+        { method: "DELETE" },
+        USER_DELETION_TIMEOUT_MS,
+        { expectedSuccessStatus: 204 },
       ),
     );
   }

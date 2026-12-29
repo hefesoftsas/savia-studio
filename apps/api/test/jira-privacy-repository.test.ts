@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { disconnectUserIntegrations } from "../src/auth/identity-deletion";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createJiraPrivacyRepository } from "../src/personal-integrations/jira-privacy-repository";
 import type { JiraIdentity } from "../src/personal-integrations/jira-privacy-contracts";
@@ -67,6 +68,45 @@ describe("Jira privacy repository", () => {
       DELETE FROM jira_privacy_accounts;
       DELETE FROM personal_integration_connections;
       DELETE FROM identity_principal WHERE id LIKE 'jira-privacy-%';`);
+  });
+
+  it("releases only the deleted user's Jira connection and keeps other users' reporting state", async () => {
+    const repository = createJiraPrivacyRepository(env.DB);
+    for (const id of ["one", "two"]) {
+      await seedPrincipal("jira-privacy-" + id);
+      await repository.saveVerifiedConnection(
+        completion("jira-privacy-" + id, "grant-" + id),
+        identity("shared-account", "2026-01-01T00:00:00.000Z"),
+      );
+    }
+    const removed: string[] = [];
+    const nango = {
+      async deleteConnection(id: string) {
+        removed.push(id);
+      },
+    };
+    await disconnectUserIntegrations(env.DB, "jira-privacy-one", nango);
+    await disconnectUserIntegrations(env.DB, "jira-privacy-one", nango);
+    expect(removed).toEqual(["grant-one"]);
+    expect(
+      (
+        await env.DB.prepare(
+          "SELECT principal_id FROM jira_privacy_connections",
+        ).all()
+      ).results,
+    ).toEqual([{ principal_id: "jira-privacy-two" }]);
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) AS n FROM jira_privacy_accounts",
+      ).first("n"),
+    ).toBe(1);
+    await disconnectUserIntegrations(env.DB, "jira-privacy-two", nango);
+    expect(removed).toEqual(["grant-one", "grant-two"]);
+    expect(
+      await env.DB.prepare(
+        "SELECT count(*) AS n FROM jira_privacy_accounts",
+      ).first("n"),
+    ).toBe(0);
   });
 
   it("deduplicates shared accounts and keeps the oldest retained-data time", async () => {

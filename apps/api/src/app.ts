@@ -319,6 +319,7 @@ export function createApp(
       betterAuthOAuthClientAdministrator(resolvedAuthService),
     realtime,
     canonicalHost,
+    personalIntegrations?.nango,
   );
   registerRealtimeRoutes(app, db, realtime, realtimeOutboxRecoveryEnabled);
   registerSaviaRequestRoutes(app, db, saviaRequestService);
