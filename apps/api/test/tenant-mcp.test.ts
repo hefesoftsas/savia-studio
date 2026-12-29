@@ -3,6 +3,60 @@ import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { fixture, base, chat } from "./tenant-mcp-fixture";
 
+it("advertises the workspace and portable schemas for both public form tools", async () => {
+  const { admin, mcp } = fixture("admin", true);
+  const response = await admin("POST", {
+    name: "Workspace forms",
+    handle: "workspace-forms",
+    enabled: true,
+    operations: ["POST /v1/public-forms", "GET /v1/public-forms"],
+  });
+  expect(response.status).toBe(200);
+  const { data } = (await response.json()) as { data: { id: string } };
+  const url = base + "/mcp/workspace-forms/" + data.id;
+  const readResult = async (method: string) => {
+    const { status, text } = await mcp(url, method, {}, true);
+    expect(status).toBe(200);
+    const message = JSON.parse(text.match(/^data: (.+)$/m)?.[1] ?? text);
+    expect(message.error).toBeUndefined();
+    return message.result;
+  };
+  const { tools } = await readResult("tools/list");
+  expect(tools).toHaveLength(2);
+  const publish = tools.find((tool: { name: string }) =>
+    tool.name.startsWith("savia_post_public_forms_"),
+  );
+  const body = publish.inputSchema.properties.body;
+  expect(body.properties.publicTitle).toMatchObject({
+    type: "string",
+    minLength: 1,
+    maxLength: 80,
+    pattern: "^[^<>]+$",
+  });
+  expect(body.properties).not.toHaveProperty("tenantId");
+  expect(body.required).toEqual(["objectName", "kind"]);
+  expect(publish.annotations.readOnlyHint).toBe(false);
+  expect(tools).toContainEqual(
+    expect.objectContaining({
+      name: expect.stringMatching(/^savia_get_public_forms_/),
+      annotations: expect.objectContaining({ readOnlyHint: true }),
+    }),
+  );
+  const discovery = await readResult("server/discover");
+  expect(discovery._meta["io.modelcontextprotocol/serverInfo"]).toMatchObject({
+    title: "Workspace forms",
+    description: expect.stringContaining("Savia"),
+    websiteUrl: base,
+    icons: [
+      {
+        src: base + "/savia-icon-192-v6.png",
+        mimeType: "image/png",
+        sizes: ["192x192"],
+      },
+    ],
+  });
+});
+
 it("checks tenant administration, restricts discovery and execution, and revokes existing URLs", async () => {
   const { admin, mcp } = fixture("admin", true);
   expect((await fixture("viewer").admin()).status).toBe(403);

@@ -224,6 +224,7 @@ export function registerPublicFormRoutes(
     createRoute({
       method: "post",
       path: "/v1/public-forms",
+      summary: "Publish a public form for a collection in this workspace",
       tags: ["Public forms"],
       request: {
         body: {
@@ -249,6 +250,7 @@ export function registerPublicFormRoutes(
     createRoute({
       method: "get",
       path: "/v1/public-forms",
+      summary: "List public forms for a collection in this workspace",
       tags: ["Public forms"],
       request: {
         query: z.object({

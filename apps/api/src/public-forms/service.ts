@@ -203,7 +203,12 @@ export const publishSchema = z
     logoImage: publicFormLogoSchema.optional(),
     publicTitle: z
       .string()
-      .regex(/^[^\p{Cc}\p{Cf}<>]+$/u)
+      // OpenAPI also feeds MCP discovery. Keep Unicode property checks on
+      // the server so clients never receive a JavaScript-only pattern.
+      .regex(/^[^<>]+$/)
+      .refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value), {
+        message: "Use a title without control or formatting characters.",
+      })
       .trim()
       .min(1)
       .max(80)

@@ -223,6 +223,8 @@ it("requires administrator opt-in, price results and a deliberate listing title"
     { publicTitle: "   " },
     { publicTitle: "<script>" },
     { publicTitle: "\tHidden prefix" },
+    { publicTitle: "Hidden\u200bformatting" },
+    { publicTitle: "Hidden\u0085control" },
   ])
     expect([400, 422]).toContain(
       (await send("/v1/public-forms", { ...plain, ...patch })).status,

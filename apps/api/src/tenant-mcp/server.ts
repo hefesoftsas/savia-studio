@@ -23,9 +23,24 @@ export function serveTenantMcp(
   const available = anonymous
     ? tools.filter((tool) => tool.public && !tool.write && tool.execute)
     : tools;
+  // The gateway builds the resource URL from the configured public origin.
+  const websiteUrl = new URL(request.url).origin;
   const handler = createMcpHandler(() => {
     const server = new Server(
-      { name: "savia-tenant", title, version: "1.0.0" },
+      {
+        name: "savia-tenant",
+        title,
+        version: "1.0.0",
+        description: "Use the tools shared by this Savia workspace.",
+        websiteUrl,
+        icons: [
+          {
+            src: websiteUrl + "/savia-icon-192-v6.png",
+            mimeType: "image/png",
+            sizes: ["192x192"],
+          },
+        ],
+      },
       { capabilities: { tools: {} } },
     );
     server.setRequestHandler("tools/list", async () => ({
