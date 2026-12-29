@@ -111,6 +111,23 @@ const pageSize = 20;
 const pageNumber = (value?: string) =>
   Math.max(1, Math.floor(Number(value) || 1));
 const versionSchema = z.object({ version: z.number().int().positive() });
+const importSchema = z.object({
+  csv: z.string().max(CSV_IMPORT_MAX_LENGTH),
+  mapping: z.record(z.string(), z.string()),
+  duplicateField: z.string().default(""),
+  duplicatePolicy: z.enum(["skip", "error"]).default("skip"),
+  importId: z.string().uuid().optional(),
+});
+const taskSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  owner: z.string().max(100).default(""),
+  due_at: z.string().refine(isCivilDate, "Fecha inválida"),
+  status: z.enum(["pending", "done"]).default("pending"),
+});
+const createTaskSchema = taskSchema.extend({
+  object_name: identifier,
+  record_id: z.string().min(1),
+});
 const now = () => new Date().toISOString();
 const taskTimeZone = z.string().refine(isTimeZone, "Zona horaria inválida");
 const parseObject = (r: any): StudioObject => ({
@@ -360,24 +377,6 @@ export async function runAutomations(
   }
   return { delivered };
 }
-
-const importSchema = z.object({
-  csv: z.string().max(CSV_IMPORT_MAX_LENGTH),
-  mapping: z.record(z.string(), z.string()),
-  duplicateField: z.string().default(""),
-  duplicatePolicy: z.enum(["skip", "error"]).default("skip"),
-  importId: z.string().uuid().optional(),
-});
-const taskSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  owner: z.string().max(100).default(""),
-  due_at: z.string().refine(isCivilDate, "Fecha inválida"),
-  status: z.enum(["pending", "done"]).default("pending"),
-});
-const createTaskSchema = taskSchema.extend({
-  object_name: identifier,
-  record_id: z.string().min(1),
-});
 
 export function registerOperations(app: Hono<Env>) {
   app.get("/api/record-detail/:object/:id", async (c) => {
