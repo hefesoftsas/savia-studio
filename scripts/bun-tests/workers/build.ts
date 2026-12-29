@@ -88,17 +88,12 @@ async function bundleWorker(
             {
               name: "flows-unused-test-dependencies",
               setup(build: any) {
-                build.onResolve({ filter: /.*/ }, (args: any) =>
-                  unused.has(args.path)
-                    ? { path: args.path, namespace: "unused-test-dependency" }
-                    : undefined,
+                const stub = resolve(
+                  root,
+                  "scripts/bun-tests/workers/unavailable-dependency.cjs",
                 );
-                build.onLoad(
-                  { filter: /.*/, namespace: "unused-test-dependency" },
-                  (args: any) => ({
-                    contents: `module.exports = new Proxy({}, { get: (_, name) => function () { throw new Error(${JSON.stringify(args.path)} + "." + String(name) + " is unavailable in unit tests"); } });`,
-                    loader: "js",
-                  }),
+                build.onResolve({ filter: /.*/ }, (args: any) =>
+                  unused.has(args.path) ? { path: stub } : undefined,
                 );
               },
             },
