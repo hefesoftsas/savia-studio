@@ -738,10 +738,16 @@ function EnrollmentContent({ branding }: { branding?: TenantBranding }) {
 function AccountChoice({ account }: { account: McpConsentAccount }) {
   if (account.status === "unavailable")
     return (
-      <p role="alert">
-        No pudimos comprobar el espacio de trabajo. Vuelve a abrir la conexión
-        desde la aplicación para intentarlo de nuevo.
-      </p>
+      <div className="oauth-account">
+        <p role="alert">
+          No pudimos comprobar el espacio de trabajo. Si el problema continúa,
+          vuelve a abrir la conexión desde la aplicación.
+        </p>
+        <Button asChild>
+          {/* Repeat only the GET for this signed page. Approval stays explicit. */}
+          <a href="">Volver a comprobar</a>
+        </Button>
+      </div>
     );
   const choose = account.status !== "ready";
   return (

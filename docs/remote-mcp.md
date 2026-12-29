@@ -76,6 +76,13 @@ Sign in to Savia, check the workspace and server names, then authorize
 the client. Use the original server URL. You can leave its operation
 selection unchanged.
 
+Savia verifies the current membership before showing the workspace and
+again when the user approves access. The identity check stays on the
+internal service binding. If that service is unavailable or responds with a
+redirect, authorization stops. Use **Volver a comprobar** to check the same
+signed request again without approving it. If the request has expired,
+reopen the connection in the client.
+
 Personal plugin tools in a commercial workspace require an active membership
 there. A platform administrator without that membership can still authorize
 the other permitted tools on a mixed server. A personal tool call from that

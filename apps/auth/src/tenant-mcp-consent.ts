@@ -45,6 +45,15 @@ type CurrentSession = {
   user: { id: string; email: string };
 };
 
+function unavailable(
+  reason: "binding" | "http" | "payload" | "request",
+  status?: number,
+): McpConsentAccount {
+  // Never log the signed query, account, response body or bridge credentials.
+  console.warn("MCP workspace verification failed", { reason, status });
+  return { status: "unavailable" };
+}
+
 export async function mcpConsentAccount(
   request: Request,
   runtime: OAuthRuntime,
@@ -86,11 +95,13 @@ export async function mcpConsentAccount(
     // Execution always checks the current membership in the API.
     if (!key?.trim() && !environment.SAVIA_AUTH_DEPLOYMENT_REVISION)
       return { status: "ready", email };
-    if (!identity || !key?.trim()) return { status: "unavailable" };
+    if (!identity || !key?.trim()) return unavailable("binding");
     const response = await identity.fetch(
       new Request("https://savia-api.internal/_internal/oauth/mcp-account", {
         method: "POST",
-        redirect: "error",
+        // workerd supports manual and follow. Keep the bridge key on this
+        // binding and let the non-2xx check below reject any redirect.
+        redirect: "manual",
         headers: {
           "x-savia-bridge-key": key,
           "content-type": "application/json",
@@ -98,7 +109,7 @@ export async function mcpConsentAccount(
         body: JSON.stringify({ address, subject }),
       }),
     );
-    if (!response.ok) return { status: "unavailable" };
+    if (!response.ok) return unavailable("http", response.status);
     const data = await response.json<McpConsentAccount>();
     if (data.status === "switch") return { status: "switch", email };
     if (
@@ -107,7 +118,7 @@ export async function mcpConsentAccount(
       typeof data.workspace !== "string" ||
       typeof data.personal !== "boolean"
     )
-      return { status: "unavailable" };
+      return unavailable("payload");
     return {
       status: data.status,
       email,
@@ -116,6 +127,6 @@ export async function mcpConsentAccount(
       personal: data.personal,
     };
   } catch {
-    return { status: "unavailable" };
+    return unavailable("request");
   }
 }

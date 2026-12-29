@@ -83,6 +83,7 @@ it("only forwards the authenticated subject and canonical address to the interna
   );
   expect(account).toEqual({ ...ready, email: "member@example.test" });
   const call = environment.SAVIA_IDENTITY.fetch.mock.calls[0][0];
+  expect(call.redirect).toBe("manual");
   expect(call.url).toBe(
     "https://savia-api.internal/_internal/oauth/mcp-account",
   );
@@ -185,5 +186,6 @@ it("fails closed on missing managed identity bindings, service failure and malfo
     })!.text();
     expect(html).not.toContain('data-oauth-form="consent"');
     expect(html).not.toContain("member@example.test");
+    expect(html).toMatch(/<a [^>]*href=""[^>]*>Volver a comprobar<\/a>/);
   }
 });
