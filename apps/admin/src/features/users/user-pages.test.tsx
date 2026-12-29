@@ -86,6 +86,33 @@ async function renderApp(appServices: AppServices) {
   });
 }
 
+async function notifyMembership(id: string) {
+  const subscription = vi
+    .mocked(useRealtimeTopics)
+    .mock.calls.map(([options]) => options)
+    .filter(
+      (options) => options.enabled && options.topics.includes("access-control"),
+    )
+    .at(-1);
+  expect(subscription).toMatchObject({ tenantId: 101 });
+
+  // Flush the realtime debounce before inspecting the form or resolving a read.
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      subscription?.onEvent?.({
+        topic: "access-control",
+        type: "updated",
+        collection: "memberships",
+        id,
+      });
+      await vi.advanceTimersByTimeAsync(250);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 function open(path: string) {
   window.history.replaceState({}, "", "/");
   window.location.hash = `#${path}`;
@@ -150,24 +177,8 @@ describe("tenant-admin user pages", () => {
             finishOlderRead = resolve;
           }),
       );
-      const subscription = vi
-        .mocked(useRealtimeTopics)
-        .mock.calls.map(([options]) => options)
-        .filter(
-          (options) =>
-            options.enabled && options.topics.includes("access-control"),
-        )
-        .at(-1);
-      expect(subscription).toBeDefined();
-      await act(async () => {
-        subscription?.onEvent?.({
-          topic: "access-control",
-          type: "updated",
-          collection: "memberships",
-          id: member.id,
-        });
-      });
-      await waitFor(() => expect(finishOlderRead).toBeTypeOf("function"));
+      await notifyMembership(member.id);
+      expect(finishOlderRead).toBeTypeOf("function");
 
       const newer = {
         ...member,
@@ -252,49 +263,19 @@ describe("tenant-admin user pages", () => {
     await renderApp(appServices);
     const firstName = await screen.findByDisplayValue("Ari");
     fireEvent.change(firstName, { target: { value: "Draft" } });
-    const subscription = vi
-      .mocked(useRealtimeTopics)
-      .mock.calls.map(([options]) => options)
-      .filter(
-        (options) =>
-          options.enabled && options.topics.includes("access-control"),
-      )
-      .at(-1);
-    expect(subscription).toMatchObject({ tenantId: 101 });
-    vi.useFakeTimers();
-    try {
-      await act(async () => {
-        subscription?.onEvent?.({
-          topic: "access-control",
-          type: "updated",
-          collection: "memberships",
-          id: "another-user",
-        });
-        await vi.advanceTimersByTimeAsync(250);
-      });
-      expect(
-        screen.queryByRole("button", { name: /descartar/i }),
-      ).not.toBeInTheDocument();
-      expect(firstName).toHaveValue("Draft");
-    } finally {
-      vi.useRealTimers();
-    }
+    await notifyMembership("another-user");
+    expect(
+      screen.queryByRole("button", { name: /descartar/i }),
+    ).not.toBeInTheDocument();
+    expect(firstName).toHaveValue("Draft");
+
     vi.mocked(appServices.dataProvider.getOne)
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValue({
         data: { ...record, firstName: "Updated", displayName: "Updated Rios" },
       });
-    await act(async () => {
-      subscription?.onEvent?.({
-        topic: "access-control",
-        type: "updated",
-        collection: "memberships",
-        id: record.id,
-      });
-    });
-    expect(
-      await screen.findByRole("button", { name: /descartar/i }),
-    ).toBeVisible();
+    await notifyMembership(record.id);
+    expect(screen.getByRole("button", { name: /descartar/i })).toBeVisible();
     expect(firstName).toHaveValue("Draft");
     let rejectSave!: (error: Error) => void;
     vi.mocked(appServices.dataProvider.update).mockImplementationOnce(
@@ -342,17 +323,12 @@ describe("tenant-admin user pages", () => {
     expect(firstName).toHaveValue("Edited while reloading");
     expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(reads);
 
-    await act(async () => {
-      subscription?.onEvent?.({
-        topic: "access-control",
-        type: "updated",
-        collection: "memberships",
-        id: record.id,
-      });
-    });
-    await screen.findByRole("button", { name: /descartar/i });
+    await notifyMembership(record.id);
+    expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(reads);
+    expect(firstName).toHaveValue("Edited while reloading");
     fireEvent.click(screen.getByRole("button", { name: /descartar/i }));
     expect(await screen.findByDisplayValue("Updated")).toBeVisible();
+    expect(appServices.dataProvider.getOne).toHaveBeenCalledTimes(reads + 1);
   });
 
   it("creates users in the administrator's tenant without platform or tenant-transfer controls", async () => {
