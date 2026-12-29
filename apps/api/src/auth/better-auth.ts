@@ -200,6 +200,51 @@ function forwardedHeaders(request: Request): Headers {
   return headers;
 }
 
+// An embedded Store screen opens with a browser cookie. A transient error on
+// this private GET otherwise strands the frame until the user reloads it.
+// Retry only the identity read, never the outer request or an OAuth exchange.
+async function readCookieSession(service: AuthService, request: Request) {
+  const deadline = AbortSignal.timeout(5_000);
+  const signal = AbortSignal.any([request.signal, deadline]);
+  const lookup = () => {
+    signal.throwIfAborted();
+    return service.fetch(
+      new Request("https://savia-auth.internal/_internal/session", {
+        headers: forwardedHeaders(request),
+        redirect: "manual",
+        signal,
+      }),
+    );
+  };
+  let response: Response | undefined;
+  try {
+    response = await lookup();
+  } catch (error) {
+    if (
+      error instanceof AuthenticationError ||
+      signal.aborted ||
+      (error instanceof Error && error.name === "AbortError")
+    )
+      throw error;
+  }
+  if (
+    !response ||
+    ([500, 502, 503, 504].includes(response.status) &&
+      !response.headers.has("retry-after"))
+  ) {
+    await response?.body?.cancel().catch(() => undefined);
+    response = await lookup();
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new AuthenticationError(
+      "AUTHENTICATION_UNAVAILABLE",
+      "Authentication service is unavailable",
+    );
+  }
+  return response.json<AuthServiceSession>();
+}
+
 async function serviceJson<T>(
   service: AuthService,
   path: string,
@@ -484,11 +529,7 @@ export function betterAuthAuthenticator(
       }
       let session: AuthServiceSession;
       try {
-        ({ body: session } = await serviceJson<AuthServiceSession>(
-          service,
-          "/_internal/session",
-          { headers: forwardedHeaders(request) },
-        ));
+        session = await readCookieSession(service, request);
       } catch (exception) {
         if (exception instanceof AuthenticationError) throw exception;
         throw new AuthenticationError(

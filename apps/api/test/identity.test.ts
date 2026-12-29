@@ -5,7 +5,10 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./combined-app";
 import { createApiShell } from "../src/api-shell";
-import { betterAuthUserAdministrator } from "../src/auth/better-auth";
+import {
+  betterAuthAuthenticator,
+  betterAuthUserAdministrator,
+} from "../src/auth/better-auth";
 import { authenticationMiddleware } from "../src/auth/middleware";
 import { registerIdentityRoutes } from "../src/routes/identity";
 import {
@@ -830,6 +833,105 @@ describe("Identity and access", () => {
         attributes: expect.objectContaining({ email: "admin@savia.test" }),
       }),
     });
+  });
+
+  it("recovers an embedded plugin session after one transient private GET failure", async () => {
+    const cookie = "savia.session_token=fixture";
+    for (const failure of ["network", 500, 502, 503, 504]) {
+      const calls: Request[] = [];
+      const auth = betterAuthAuthenticator({
+        async fetch(request) {
+          calls.push(request);
+          if (calls.length === 1) {
+            if (failure === "network") throw new TypeError("connection lost");
+            return new Response("temporary", { status: Number(failure) });
+          }
+          return Response.json({
+            user: {
+              id: "plugin-reader",
+              email: "reader@example.test",
+              name: "Store reader",
+              role: "user",
+              twoFactorEnabled: false,
+            },
+          });
+        },
+      });
+      const actor = await auth.authenticate(
+        new Request(
+          "https://savia.test/v1/studio/1/api/plugin-store/test/shell",
+          {
+            headers: { cookie, "x-custom-header": "private" },
+          },
+        ),
+        env.DB,
+      );
+      expect(actor.principal.subject).toBe("plugin-reader");
+      expect(calls).toHaveLength(2);
+      for (const call of calls) {
+        expect(call.url).toBe("https://savia-auth.internal/_internal/session");
+        expect(call.method).toBe("GET");
+        expect(call.redirect).toBe("manual");
+        expect(call.headers.get("cookie")).toBe(cookie);
+        expect(call.headers.has("x-custom-header")).toBe(false);
+      }
+    }
+  });
+
+  it("keeps the session read bounded and respects logout, backoff, redirects and cancellation", async () => {
+    const check = async (
+      response: () => Response,
+      count: number,
+      code = "AUTHENTICATION_UNAVAILABLE",
+    ) => {
+      const fetch = vi.fn(async () => response());
+      const auth = betterAuthAuthenticator({ fetch });
+      await expect(
+        auth.authenticate(
+          new Request("https://savia.test/v1/identity/me", {
+            headers: { cookie: "savia.session_token=fixture" },
+          }),
+          env.DB,
+        ),
+      ).rejects.toMatchObject({ code });
+      expect(fetch).toHaveBeenCalledTimes(count);
+    };
+    await check(() => new Response(null, { status: 503 }), 2);
+    await check(() => {
+      throw new TypeError("network");
+    }, 2);
+    await check(
+      () => Response.json({ user: null }),
+      1,
+      "AUTHENTICATION_REQUIRED",
+    );
+    await check(() => new Response("not JSON"), 1);
+    for (const status of [401, 403, 429])
+      await check(() => new Response(null, { status }), 1);
+    await check(() => Response.redirect("https://other.example/"), 1);
+    await check(
+      () =>
+        new Response(null, { status: 503, headers: { "retry-after": "15" } }),
+      1,
+    );
+    await check(() => {
+      throw new DOMException("cancelled", "AbortError");
+    }, 1);
+    const controller = new AbortController();
+    const fetch = vi.fn(async () => {
+      controller.abort();
+      return new Response(null, { status: 502 });
+    });
+    await expect(
+      betterAuthAuthenticator({ fetch }).authenticate(
+        new Request("https://savia.test/v1/identity/me", {
+          headers: { cookie: "savia.session_token=fixture" },
+          signal: controller.signal,
+        }),
+        env.DB,
+      ),
+    ).rejects.toMatchObject({ code: "AUTHENTICATION_UNAVAILABLE" });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("rejects requests without cookies before calling the session service", async () => {
