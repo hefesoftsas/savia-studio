@@ -1,4 +1,14 @@
 export const pluginStoreMessages = {
+  "Actualizar %{label} a %{version}": [
+    "Actualizar %{label} a %{version}",
+    "Update %{label} to %{version}",
+    "Atualizar %{label} para %{version}",
+  ],
+  "Incluido en una aplicación": [
+    "Incluido en una aplicación",
+    "Included in an application",
+    "Incluído em um aplicativo",
+  ],
   Actualizaciones: ["Actualizaciones", "Updates", "Atualizações"],
   "No hay actualizaciones pendientes.": [
     "No hay actualizaciones pendientes.",
