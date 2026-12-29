@@ -38,6 +38,13 @@ using Savia's existing employee settings. That operation cannot delegate
 tools. A tenant tool that relies on the connecting model can instead accept
 draft text through a trusted solution operation.
 
+Tenant discovery includes the server title, a description, the Savia website
+and an icon on the configured resource origin. A client may maintain separate
+listing details for a connected app. The two public form management tools list
+and publish forms for a collection. Their input schemas use portable patterns.
+Savia also rejects control and formatting characters in public titles before
+trimming them, including when the client does not validate those characters.
+
 For OAuth the full URL is the resource, including the alias and ID. The
 protected-resource document lives at
 `/.well-known/oauth-protected-resource/mcp/<alias>/<uuid>` for a named URL.
@@ -486,8 +493,11 @@ or the supported [Secure MCP Tunnel](https://developers.openai.com/plugins/deplo
 
 ### Connected account but no actions in ChatGPT
 
-OAuth consent alone does not verify MCP tool discovery. After connecting, use
-**Refresh** in the Savia app settings and verify that concrete actions appear.
+After connecting or correcting a schema, open the existing plugin's
+**Settings → Refresh tools** and verify that concrete actions appear. The
+connection and its grants can stay in place. If ChatGPT reports `mcp_validation`
+for a tool, check its complete input schema even when `tools/list` returned HTTP 200. A rejected schema can prevent the entire tool list from loading.
+
 The public gateway must preserve `Mcp-Method` and `Mcp-Name` alongside
 `MCP-Protocol-Version`. Modern MCP (2026-07-28) validates these headers against
 the request body: stripping them produces HTTP 400 before tools are listed or

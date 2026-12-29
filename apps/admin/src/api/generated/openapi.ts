@@ -15628,6 +15628,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
+    /** List public forms for a collection in this workspace */
     get: {
       parameters: {
         query: {
@@ -15654,6 +15655,7 @@ export interface paths {
       };
     };
     put?: never;
+    /** Publish a public form for a collection in this workspace */
     post: {
       parameters: {
         query?: never;
