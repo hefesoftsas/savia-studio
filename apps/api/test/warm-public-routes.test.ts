@@ -18,7 +18,12 @@ const users = {
   bob: { id: "warm-bob", email: "warm-bob@example.test", name: "Bob" },
 };
 const secret = "warm-test-plugin-secret";
+const workspaceOrigins = {
+  alice: "https://warm-0.warm.example",
+  bob: "https://warm-1.warm.example",
+};
 const environment = {
+  SAVIA_PUBLIC_ORIGIN: "https://warm.example",
   DB: env.DB,
   DOCUMENTS: env.DOCUMENTS,
   STUDIO_INTEGRATION_KEY: secret,
@@ -56,8 +61,11 @@ async function request(
   if (options.etag) headers.set("if-none-match", options.etag);
   if (options.body !== undefined)
     headers.set("content-type", "application/json");
+  const origin =
+    options.origin ??
+    (options.user ? workspaceOrigins[options.user] : "https://warm.example");
   return worker.fetch(
-    new Request(`${options.origin ?? "https://warm.example"}${path}`, {
+    new Request(`${origin}${path}`, {
       method: options.method ?? "GET",
       headers,
       body:
@@ -497,6 +505,14 @@ it("isolates concurrent sessions and honors maintenance and authentication chang
   const path = "/v1/identity/me";
   const read = (user?: keyof typeof users) => request(path, { user, bindings });
   expect((await read("alice")).status).toBe(200);
+  for (const origin of ["https://warm.example", workspaceOrigins.bob]) {
+    const response = await request(path, { user: "alice", bindings, origin });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: { code: "TENANT_HOST_MISMATCH" },
+      expectedHost: "warm-0.warm.example",
+    });
+  }
   await Promise.all(
     (["bob", "alice", undefined, "alice", "bob", undefined] as const).map(
       async (user) => {
