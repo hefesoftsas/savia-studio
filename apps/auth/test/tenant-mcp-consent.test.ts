@@ -15,6 +15,7 @@ const query = new URLSearchParams({
   client_id: "client",
   resource: target,
   state: "same-state",
+  scope: "openid email profile offline_access savia.api.read",
   code_challenge: "same-challenge",
   code_challenge_method: "S256",
 });
@@ -37,7 +38,9 @@ const bridge = (value: unknown) => ({
   ...env,
   SAVIA_INTERNAL_BRIDGE_KEY: "fixture-bridge",
   SAVIA_IDENTITY: {
-    fetch: vi.fn(async (_request: Request) => Response.json(value)),
+    fetch: vi.fn(async (_request: Request) =>
+      Response.json({ writeAccess: false, ...(value as object) }),
+    ),
   },
 });
 
@@ -188,4 +191,106 @@ it("fails closed on missing managed identity bindings, service failure and malfo
     expect(html).not.toContain("member@example.test");
     expect(html).toMatch(/<a [^>]*href=""[^>]*>Volver a comprobar<\/a>/);
   }
+});
+
+function consentRequests(params: URLSearchParams) {
+  return [
+    new Request(runtime.issuer + "/consent?" + params),
+    new Request(runtime.issuer + "/oauth2/consent", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ accept: true, oauth_query: params.toString() }),
+    }),
+  ];
+}
+
+it("blocks stale write consent when the live server no longer permits writes", async () => {
+  const params = new URLSearchParams(signed);
+  params.set("scope", "openid savia.api.read savia.api.write");
+  const environment = bridge({ ...ready, writeAccess: true });
+  for (const request of consentRequests(params)) {
+    expect(
+      await mcpConsentAccount(request, runtime, environment, session),
+    ).toMatchObject(ready);
+  }
+  // The same signed consent is now stale after an administrator narrows access.
+  environment.SAVIA_IDENTITY.fetch.mockImplementation(async () =>
+    Response.json({ ...ready, writeAccess: false }),
+  );
+  for (const request of consentRequests(params)) {
+    const account = await mcpConsentAccount(
+      request,
+      runtime,
+      environment,
+      session,
+    );
+    expect(account).toEqual({ status: "scope" });
+    if (request.method === "GET") {
+      const html = await oauthPageResponse(request, {
+        mcpAccount: account,
+      })!.text();
+      expect(html).toContain("Los permisos solicitados ya no coinciden");
+      expect(html).not.toContain('data-oauth-form="consent"');
+      expect(html).not.toContain("member@example.test");
+    }
+  }
+  for (const writeAccess of [undefined, null, 1, "true"]) {
+    const missing = bridge({ ...ready, writeAccess });
+    expect(
+      await mcpConsentAccount(
+        consentRequests(params)[1],
+        runtime,
+        missing,
+        session,
+      ),
+    ).toEqual({ status: "scope" });
+  }
+});
+
+it("rejects recording scopes and ambiguous signed requests on display and approval", async () => {
+  const variants: URLSearchParams[] = [];
+  for (const scope of [
+    "savia.api.read recordings:read",
+    "savia.api.read recordings:upload",
+    "savia.api.read recordings:process",
+    "savia.api.read unknown.scope",
+    "savia.api.read savia.api.read",
+    "openid",
+  ]) {
+    const params = new URLSearchParams(signed);
+    params.set("scope", scope);
+    variants.push(params);
+  }
+  for (const [key, value] of [
+    ["scope", "savia.api.read"],
+    ["resource", target],
+    ["resource", runtime.apiResource],
+    ["resource", runtime.apiResource + "/mcp/" + crypto.randomUUID()],
+    ["sig", "duplicate"],
+  ]) {
+    const params = new URLSearchParams(signed);
+    params.append(key, value);
+    variants.push(params);
+  }
+  const environment = bridge(ready);
+  for (const params of variants) {
+    for (const request of consentRequests(params)) {
+      expect(
+        await mcpConsentAccount(request, runtime, environment, session),
+      ).toEqual({ status: "scope" });
+    }
+  }
+  expect(environment.SAVIA_IDENTITY.fetch).not.toHaveBeenCalled();
+});
+
+it("leaves non MCP consent to the general OAuth provider", async () => {
+  const params = new URLSearchParams(signed);
+  params.set("resource", runtime.apiResource);
+  params.set("scope", "recordings:read recordings:upload");
+  const environment = bridge(ready);
+  for (const request of consentRequests(params))
+    expect(
+      await mcpConsentAccount(request, runtime, environment, session),
+    ).toBeUndefined();
+  expect(environment.SAVIA_IDENTITY.fetch).not.toHaveBeenCalled();
 });

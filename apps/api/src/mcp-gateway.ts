@@ -212,6 +212,11 @@ export async function remoteMcpResponse(
             headers: {
               authorization,
               ...(address ? { "x-savia-mcp-server": address } : {}),
+              // This hint comes only from the current server row. Never copy
+              // a client-supplied delegation header into the exchange.
+              ...(address && !row?.write_access
+                ? { "x-savia-mcp-read-only": "1" }
+                : {}),
             },
           },
         ),

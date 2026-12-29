@@ -28,13 +28,18 @@ async function token(overrides: Record<string, unknown> = {}) {
     })
   ).token;
 }
-async function exchange(accessToken?: string, serverId?: string) {
+async function exchange(
+  accessToken?: string,
+  serverId?: string,
+  readOnly = false,
+) {
   return worker.fetch(
     new Request("https://savia-auth.internal/_internal/oauth/mcp-exchange", {
       method: "POST",
       headers: accessToken
         ? {
             ...(serverId ? { "x-savia-mcp-server": serverId } : {}),
+            ...(readOnly ? { "x-savia-mcp-read-only": "1" } : {}),
             authorization: `Bearer ${accessToken}`,
           }
         : {},
@@ -50,6 +55,26 @@ beforeAll(async () => {
 });
 
 describe("MCP token exchange", () => {
+  it("narrows an earlier write grant when the tenant server becomes read-only", async () => {
+    const id = "cases/" + crypto.randomUUID();
+    const bearer = await token({
+      aud: resource + "/" + id,
+      scope: "savia.api.read savia.api.write offline_access",
+    });
+    const keys = createLocalJWKSet(await createBetterAuth(env).api.getJwks());
+    for (const readOnly of [false, true]) {
+      const response = await exchange(bearer, id, readOnly);
+      expect(response.status).toBe(200);
+      const result = await response.json<{ access_token: string }>();
+      const { payload } = await jwtVerify(result.access_token, keys, {
+        issuer: runtime.issuer,
+        audience: runtime.apiResource,
+      });
+      expect(payload.scope).toBe(
+        readOnly ? "savia.api.read" : "savia.api.read savia.api.write",
+      );
+    }
+  });
   it("issues a different short-lived API token without increasing privileges", async () => {
     const external = await token();
     const response = await exchange(external);
@@ -171,6 +196,8 @@ it.each([
   ["general", "https://client.example/callback"],
   ["uuid", "https://client.example/callback"],
   ["custom-handle", "https://chatgpt.com/connector_platform_oauth_redirect"],
+  ["default-scope", "https://chatgpt.com/connector/oauth/example-callback-id"],
+  ["broad-scope", "https://chatgpt.com/connector/oauth/example-callback-id"],
   ["custom-handle", "https://chatgpt.com/connector/oauth/example-callback-id"],
   ["custom-handle", "https://claude.ai/api/mcp/auth_callback"],
   ["custom-handle", "https://antigravity.google/oauth-callback"],
@@ -258,6 +285,29 @@ it.each([
       code_challenge: challenge,
       code_challenge_method: "S256",
     });
+    // A DCR client can omit scope or send all the authorization server's
+    // capabilities. Both must yield a read-only grant for this tenant URL.
+    const readOnly = variant === "default-scope" || variant === "broad-scope";
+    if (variant === "default-scope") query.delete("scope");
+    if (variant === "broad-scope")
+      query.set(
+        "scope",
+        "savia.api.read savia.api.write recordings:read recordings:upload recordings:process offline_access",
+      );
+    const verifyReadOnly = async (accessToken: string) => {
+      const { payload } = await jwtVerify(
+        accessToken,
+        createLocalJWKSet(await auth.api.getJwks()),
+        { issuer: runtime.issuer, audience: resource },
+      );
+      const scopes = String(payload.scope).split(" ");
+      expect(scopes).toContain("savia.api.read");
+      expect(
+        scopes.filter(
+          (scope) => scope !== "savia.api.read" && scope !== "offline_access",
+        ),
+      ).toEqual([]);
+    };
     const authorize = await worker.fetch(
       new Request(`${runtime.issuer}/oauth2/authorize?${query}`, {
         headers: { cookie },
@@ -270,6 +320,11 @@ it.each([
       runtime.apiResource,
     );
     expect(consentUrl.pathname).toBe("/api/auth/consent");
+    if (readOnly)
+      expect(consentUrl.searchParams.get("scope")!.split(" ").sort()).toEqual([
+        "offline_access",
+        "savia.api.read",
+      ]);
     const submitConsent = (authorization: URL, session?: string) =>
       worker.fetch(
         new Request(`${runtime.issuer}/oauth2/consent`, {
@@ -298,6 +353,10 @@ it.each([
     expect(recoveredConsent.pathname).toBe("/api/auth/consent");
     expect(recoveredConsent.searchParams.get("client_id")).toBe(client_id);
     expect(recoveredConsent.searchParams.get("state")).toBe("test-state");
+    if (readOnly)
+      expect(recoveredConsent.searchParams.get("scope")).toEqual(
+        consentUrl.searchParams.get("scope"),
+      );
     if (id) {
       const accountPage = await worker.fetch(
         new Request(recoveredConsent, { headers: { cookie: recoveredCookie } }),
@@ -344,6 +403,7 @@ it.each([
       refresh_token: string;
     };
     expect(credentials.refresh_token).toBeTruthy();
+    if (readOnly) await verifyReadOnly(credentials.access_token);
     expect((await exchange(credentials.access_token, id)).status).toBe(200);
     if (id) {
       // A remembered grant must still let the user change accounts.
@@ -390,6 +450,7 @@ it.each([
     );
     expect(refreshed.status).toBe(200);
     const renewed = (await refreshed.json()) as { access_token: string };
+    if (readOnly) await verifyReadOnly(renewed.access_token);
     expect((await exchange(renewed.access_token, id)).status).toBe(200);
   },
 );

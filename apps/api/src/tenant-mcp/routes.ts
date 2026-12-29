@@ -479,7 +479,10 @@ export function registerTenantMcpRoutes(
         `tenant:${row.tenant_id}`,
       );
       const allowed = new Set<string>(JSON.parse(row.operations));
-      const write = actor.credential.scopes.includes("savia.api.write");
+      // The current server policy also limits previously issued wider tokens.
+      const write =
+        Boolean(row.write_access) &&
+        actor.credential.scopes.includes("savia.api.write");
       const { tools } = await operationCatalog(
         app,
         db,

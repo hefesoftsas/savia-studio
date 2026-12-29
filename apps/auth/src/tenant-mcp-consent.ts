@@ -3,19 +3,39 @@ import type { AuthWorkerEnvironment } from "./index";
 import type { OAuthRuntime } from "./oauth";
 
 export type McpConsentAccount = {
-  status: "ready" | "limited" | "switch" | "signed-out" | "unavailable";
+  status:
+    "ready" | "limited" | "switch" | "signed-out" | "unavailable" | "scope";
   email?: string;
   workspace?: string;
   server?: string;
   personal?: boolean;
 };
 
+const tenantScopes = new Set([
+  "openid",
+  "email",
+  "profile",
+  "offline_access",
+  "savia.api.read",
+  "savia.api.write",
+]);
+
+export function isTenantMcpScope(scope: string) {
+  return tenantScopes.has(scope);
+}
+
+export function tenantMcpAddress(resource: string, runtime: OAuthRuntime) {
+  const prefix = runtime.apiResource + "/mcp/";
+  if (!resource.startsWith(prefix)) return;
+  const address = resource.slice(prefix.length);
+  return parseMcpAddress(address) ? address : undefined;
+}
+
 function tenantAddress(params: URLSearchParams, runtime: OAuthRuntime) {
   const resources = params.getAll("resource");
-  const prefix = runtime.apiResource + "/mcp/";
-  if (resources.length !== 1 || !resources[0].startsWith(prefix)) return;
-  const address = resources[0].slice(prefix.length);
-  return parseMcpAddress(address) ? address : undefined;
+  return resources.length === 1
+    ? tenantMcpAddress(resources[0], runtime)
+    : undefined;
 }
 
 // A reconnect must give the user a chance to change the account even when
@@ -75,13 +95,29 @@ export async function mcpConsentAccount(
     if (body?.accept !== true || typeof body.oauth_query !== "string") return;
     params = new URLSearchParams(body.oauth_query);
   } else return;
-  const address = tenantAddress(params, runtime);
+  const resources = params.getAll("resource");
+  const tenantAddresses = resources.flatMap((resource) => {
+    const address = tenantMcpAddress(resource, runtime);
+    return address ? [address] : [];
+  });
+  if (!tenantAddresses.length || !params.has("sig")) return;
+  // A signed request cannot be rewritten. Reject ambiguous requests and scopes
+  // outside the MCP audience before the provider can approve them.
+  const scopeValues = params.getAll("scope");
+  const scopes = (scopeValues[0] ?? "").split(/\s+/).filter(Boolean);
   if (
-    !address ||
-    !params.has("sig") ||
-    !params.getAll("ba_param").includes("resource")
+    resources.length !== 1 ||
+    scopeValues.length !== 1 ||
+    params.getAll("sig").length !== 1 ||
+    !params.getAll("ba_param").includes("resource") ||
+    !params.getAll("ba_param").includes("scope") ||
+    !scopes.includes("savia.api.read") ||
+    new Set(scopes).size !== scopes.length ||
+    !scopes.every(isTenantMcpScope)
   )
-    return;
+    return { status: "scope" };
+  const address = tenantAddresses[0];
+  const wantsWrite = scopes.includes("savia.api.write");
   try {
     const signedIn = await currentSession();
     // Better Auth binds the post-login consent page to the current session.
@@ -94,7 +130,7 @@ export async function mcpConsentAccount(
     // Standalone Auth without a configured bridge can show the account only.
     // Execution always checks the current membership in the API.
     if (!key?.trim() && !environment.SAVIA_AUTH_DEPLOYMENT_REVISION)
-      return { status: "ready", email };
+      return wantsWrite ? { status: "scope" } : { status: "ready", email };
     if (!identity || !key?.trim()) return unavailable("binding");
     const response = await identity.fetch(
       new Request("https://savia-api.internal/_internal/oauth/mcp-account", {
@@ -110,7 +146,9 @@ export async function mcpConsentAccount(
       }),
     );
     if (!response.ok) return unavailable("http", response.status);
-    const data = await response.json<McpConsentAccount>();
+    const data = await response.json<
+      McpConsentAccount & { writeAccess?: unknown }
+    >();
     if (data.status === "switch") return { status: "switch", email };
     if (
       (data.status !== "ready" && data.status !== "limited") ||
@@ -119,6 +157,7 @@ export async function mcpConsentAccount(
       typeof data.personal !== "boolean"
     )
       return unavailable("payload");
+    if (wantsWrite && data.writeAccess !== true) return { status: "scope" };
     return {
       status: data.status,
       email,

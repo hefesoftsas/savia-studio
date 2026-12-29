@@ -48,6 +48,7 @@ describe("public MCP boundary", () => {
           authorization: "Bearer external-token",
           cookie: "admin=forged",
           "x-savia-mcp-secret": "forged",
+          "x-savia-mcp-read-only": "1",
           "x-savia-user-authorization": "Bearer forged",
           "x-savia-mcp-tenant-id": "14",
           "mcp-session-id": "someone-else",
@@ -66,6 +67,7 @@ describe("public MCP boundary", () => {
     expect(authRequest.headers.get("authorization")).toBe(
       "Bearer external-token",
     );
+    expect(authRequest.headers.get("x-savia-mcp-read-only")).toBeNull();
     expect(mcpRequest.headers.get("authorization")).toBeNull();
     expect(mcpRequest.headers.get("cookie")).toBeNull();
     expect(mcpRequest.headers.get("mcp-session-id")).toBeNull();
@@ -114,10 +116,16 @@ describe("public MCP boundary", () => {
 
 it("uses the exact server resource and ignores forged server selection", async () => {
   const id = crypto.randomUUID();
+  let writeAccess = 0;
   const DB = {
     prepare: () => ({
       bind: () => ({
-        first: async () => ({ id, tenant_id: 13, access_mode: "oauth" }),
+        first: async () => ({
+          id,
+          tenant_id: 13,
+          access_mode: "oauth",
+          write_access: writeAccess,
+        }),
       }),
     }),
   } as unknown as D1Database;
@@ -140,6 +148,7 @@ it("uses the exact server resource and ignores forged server selection", async (
       headers: {
         authorization: "Bearer user",
         "x-savia-mcp-server": crypto.randomUUID(),
+        "x-savia-mcp-read-only": "0",
         cookie: "bad=1",
       },
     }),
@@ -150,6 +159,24 @@ it("uses the exact server resource and ignores forged server selection", async (
   expect(
     env.AUTH.fetch.mock.calls[0][0].headers.get("x-savia-mcp-server"),
   ).toBe(id);
+  expect(
+    env.AUTH.fetch.mock.calls[0][0].headers.get("x-savia-mcp-read-only"),
+  ).toBe("1");
+  writeAccess = 1;
+  await remoteMcpResponse(
+    new Request(endpoint, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer user",
+        "x-savia-mcp-read-only": "1",
+      },
+    }),
+    env,
+    custom,
+  );
+  expect(
+    env.AUTH.fetch.mock.calls[1][0].headers.get("x-savia-mcp-read-only"),
+  ).toBeNull();
   expect(custom.mock.calls[0][0].headers.get("cookie")).toBeNull();
   expect(env.MCP.fetch).not.toHaveBeenCalled();
 });

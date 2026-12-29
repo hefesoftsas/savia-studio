@@ -49,11 +49,13 @@ export function registerMcpAccountRoute(
         : personal.length < operations.length
           ? "limited"
           : "switch";
+    if (status === "switch") return c.json({ status });
     return c.json({
       status,
       workspace: account.workspace,
       server: row.name,
       personal: personal.length > 0,
+      writeAccess: Boolean(row.write_access),
     });
   });
 }

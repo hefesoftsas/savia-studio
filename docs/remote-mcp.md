@@ -146,6 +146,22 @@ disabled feature or lost permission can make selected operations unavailable.
 Review the new plugin version in the editor before enabling its replacement
 operations.
 
+### Checking the requested permissions
+
+An OAuth grant for a tenant MCP URL covers one server. A client that omits
+`scope` gets the intersection of its registered API permissions with that
+server's current capabilities. A read-only connection requests
+`savia.api.read` and, if registered, `offline_access` to renew the session.
+An explicit, narrower request stays narrow. Clients can request OpenID
+identity scopes explicitly. Direct recording upload and processing scopes
+are outside tenant MCP grants, even on a server with Recordings tools.
+
+Only a server with at least one write operation can request
+`savia.api.write`. Removing write access also restricts the use of older
+tokens. If a permissions change invalidates an open consent page, start
+the connection again from the client. After adding a write operation to
+a read-only connection, authorize it again to grant write access.
+
 ### Choosing the account for a personal tool
 
 When connecting or reconnecting a tenant URL, check the callback host and

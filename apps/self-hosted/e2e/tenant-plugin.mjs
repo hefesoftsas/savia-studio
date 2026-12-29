@@ -176,7 +176,7 @@ export async function verifyTenantPlugin({
         client_id: clientId,
         response_type: "code",
         redirect_uri: callback,
-        scope,
+        ...(scope ? { scope } : {}),
         resource,
         state,
         code_challenge: createHash("sha256")
@@ -186,11 +186,16 @@ export async function verifyTenantPlugin({
       });
       await flow.goto(discovery.authorization_endpoint + "?" + query);
       if (signIn) await signIn();
-      await expect(flow.locator("[data-oauth-scopes]")).toContainText(
-        scope.includes("savia.api.write")
+      const permissions = flow.locator("[data-oauth-scopes]");
+      await expect(permissions).toContainText(
+        scope?.includes("savia.api.write")
           ? "savia.api.write"
           : "savia.api.read",
       );
+      if (!scope) {
+        await expect(permissions.locator("li")).toHaveCount(2);
+        await expect(permissions).toContainText("offline_access");
+      }
       await flow.getByRole("button", { name: approve, exact: true }).click();
       await flow.waitForURL(
         (url) => url.pathname === "/docs" && url.searchParams.has("code"),
@@ -252,6 +257,14 @@ export async function verifyTenantPlugin({
       await rpc(request, token, "tools/list", {}, endpoint),
     );
     expect(privateTools.tools.map((tool) => tool.name)).toEqual([task.name]);
+    // Some dynamic clients omit scope. Do not show every permission a
+    // registered client could request against the general Savia API.
+    const defaultToken = await authorize(clientId, origin + endpoint);
+    const defaultTools = await rpcBody(
+      await rpc(request, defaultToken, "tools/list", {}, endpoint),
+    );
+    expect(defaultTools.tools.map((tool) => tool.name)).toEqual([task.name]);
+    console.log("Verified read-only consent for a client that omitted scope.");
     const call = await rpcBody(
       await rpc(
         request,

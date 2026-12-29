@@ -310,3 +310,44 @@ it("requires the exact tenant on a dedicated host and a matching delete revision
   expect((await drop('"2"')).status).toBe(412);
   expect((await drop('"1"')).status).toBe(200);
 });
+
+it("blocks writes on a read-only server even with an older wider token", async () => {
+  const { admin, mcp } = fixture("admin", true);
+  const created = await admin("POST", {
+    name: "Read-only downgrade",
+    enabled: true,
+    operations: ["GET /v1/public-forms", "POST /v1/public-forms"],
+  });
+  expect(created.status, await created.clone().text()).toBe(200);
+  const {
+    data: { id },
+  } = (await created.json()) as { data: { id: string } };
+  const url = base + "/mcp/" + id;
+  expect((await mcp(url, "tools/list", {}, true)).text).toContain(
+    "publicar_formulario",
+  );
+  await env.DB.prepare(
+    "UPDATE tenant_mcp_servers SET write_access=0 WHERE id=?",
+  )
+    .bind(id)
+    .run();
+  const list = await mcp(url, "tools/list", {}, true);
+  expect(list.text).toContain("consultar_formularios_publicos");
+  expect(list.text).not.toContain("publicar_formulario");
+  expect(
+    (
+      await mcp(url, "tools/call", {
+        name: "publicar_formulario",
+        arguments: {},
+      })
+    ).text,
+  ).toContain("Tool unavailable");
+  await env.DB.prepare(
+    "UPDATE tenant_mcp_servers SET write_access=1 WHERE id=?",
+  )
+    .bind(id)
+    .run();
+  expect((await mcp(url, "tools/list", {}, true)).text).toContain(
+    "publicar_formulario",
+  );
+});

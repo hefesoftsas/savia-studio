@@ -49,6 +49,7 @@ it("resolves only active OAuth server accounts through the trusted Auth binding"
     workspace: "Workspace 9471",
     server: "Meetings",
     personal: true,
+    writeAccess: false,
   });
   for (const user of ["other", "missing", "viewer"]) {
     // A member from another issuer or another workspace receives no tenant details.
@@ -57,13 +58,21 @@ it("resolves only active OAuth server accounts through the trusted Auth binding"
   await env.DB.prepare(
     "INSERT INTO identity_global_role(principal_id,role,created_at) VALUES ('other','platform_admin','2026-09-05')",
   ).run();
-  expect(await (await check("other")).json()).toMatchObject({
-    status: "switch",
+  expect(await (await check("other")).json()).toEqual({ status: "switch" });
+  await env.DB.prepare(
+    "UPDATE tenant_mcp_servers SET write_access=1 WHERE id=?",
+  )
+    .bind(id)
+    .run();
+  expect(await (await check("admin")).json()).toMatchObject({
+    status: "ready",
+    writeAccess: true,
   });
   await update([personal, form]);
   expect(await (await check("other")).json()).toMatchObject({
     status: "limited",
     personal: true,
+    writeAccess: true,
   });
   await update([form]);
   expect(await (await check("other")).json()).toMatchObject({

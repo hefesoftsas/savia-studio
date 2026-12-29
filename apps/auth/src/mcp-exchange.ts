@@ -68,6 +68,10 @@ export async function exchangeMcpToken(
     return Response.json({ error: "invalid_token" }, { status: 401, headers });
   }
   const granted = (claims.scope as string).split(" ");
+  // A tenant server can narrow a previously issued token. This hint only
+  // removes privilege and never adds a scope to the verified bearer.
+  const readOnly =
+    id !== null && request.headers.get("x-savia-mcp-read-only") === "1";
   if (!granted.includes("savia.api.read"))
     return Response.json(
       { error: "insufficient_scope" },
@@ -86,7 +90,11 @@ export async function exchangeMcpToken(
         exp,
         jti: crypto.randomUUID(),
         scope: ["savia.api.read", "savia.api.write"]
-          .filter((scope) => granted.includes(scope))
+          .filter(
+            (scope) =>
+              granted.includes(scope) &&
+              !(readOnly && scope === "savia.api.write"),
+          )
           .join(" "),
         ...Object.fromEntries(
           ["email", "name", "roles", "two-factor-enabled"].map((name) => [
