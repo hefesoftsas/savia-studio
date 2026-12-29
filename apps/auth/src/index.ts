@@ -1,4 +1,5 @@
 import { configureMcpResource, linkMcpResource } from "./tenant-mcp-resources";
+import { confirmMcpAccount, mcpConsentAccount } from "./tenant-mcp-consent";
 import { guardStorageEnvironment } from "../../../packages/backup-gate/index.mjs";
 import {
   backupCapability,
@@ -1361,12 +1362,18 @@ export function createAuthHandler(
           pathname.slice("/_internal/oauth/mcp-resources/".length),
           request.method === "DELETE",
         );
-      if (pathname === "/api/auth/oauth2/authorize" && request.method === "GET")
+      if (
+        pathname === "/api/auth/oauth2/authorize" &&
+        request.method === "GET"
+      ) {
+        const runtime = oauthRuntime(environment);
         await linkMcpResource(
           environment.AUTH_DB,
-          oauthRuntime(environment),
+          runtime,
           new URL(request.url),
         );
+        request = confirmMcpAccount(request, runtime);
+      }
       const adapter = (await auth.$context).adapter;
       const registrationSettings = await tenantRegistrationSettingsResponse(
         request,
@@ -1430,7 +1437,38 @@ export function createAuthHandler(
             ).catch(() => false),
           ])
         : [false, undefined];
+      const mcpAccount =
+        pathname === "/api/auth/consent" ||
+        pathname === "/api/auth/oauth2/consent"
+          ? await mcpConsentAccount(
+              request,
+              oauthRuntime(environment),
+              environment,
+              () => auth.api.getSession({ headers: request.headers }),
+            )
+          : undefined;
+      if (
+        request.method === "POST" &&
+        mcpAccount &&
+        mcpAccount.status !== "ready" &&
+        mcpAccount.status !== "limited"
+      ) {
+        const unavailable = mcpAccount.status === "unavailable";
+        return Response.json(
+          {
+            error: unavailable ? "temporarily_unavailable" : "login_required",
+            error_description: unavailable
+              ? "No se pudo verificar el espacio de trabajo. Inténtalo de nuevo."
+              : "Inicia sesión con una cuenta de este espacio de trabajo.",
+          },
+          {
+            status: unavailable ? 503 : 401,
+            headers: { "cache-control": "no-store" },
+          },
+        );
+      }
       const oauthPage = oauthPageResponse(request, {
+        mcpAccount,
         restartUrl: adminLoginUrl(environment, request.url),
         allowEmailRegistration,
         branding: tenantBrandingFromHeader(

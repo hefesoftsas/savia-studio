@@ -91,6 +91,17 @@ button, input { font: inherit; }
 .oauth-enrollment code { background: #eaf2f8; border-radius: .4rem; color: #243b53; display: block; font-size: .75rem; line-break: anywhere; margin: 0; padding: .8rem; }
 .oauth-enrollment ul, .oauth-permissions ul { color: var(--foreground); display: grid; gap: .45rem; margin: .75rem 0 1.3rem; padding-left: 1.2rem; }
 .oauth-permissions { background: #edf7f7; border-radius: .75rem; margin-bottom: 1.4rem; padding: 1rem 1.1rem; }
+.oauth-account { display: grid; gap: .85rem; margin-bottom: 1.4rem; overflow-wrap: anywhere; }
+.oauth-account dl { display: grid; gap: .25rem; margin: 0; }
+.oauth-account dt { color: var(--muted); font-size: .86rem; }
+.oauth-account dd { font-size: 1rem; font-weight: 650; margin: 0; }
+.oauth-account dd + dt { margin-top: .5rem; }
+.oauth-account p { font-size: .94rem; line-height: 1.5; margin: 0; }
+.oauth-account p[role="alert"] { border-inline-start: 3px solid var(--primary); padding-left: .75rem; }
+[data-oauth-client], [data-oauth-scopes], [data-oauth-form="consent"] { overflow-wrap: anywhere; }
+[data-oauth-client-details] { color: var(--muted); font-size: .875rem; margin-top: .35rem; overflow-wrap: anywhere; }
+[data-oauth-client-details] summary { cursor: pointer; width: fit-content; }
+[data-oauth-client-details] code { display: block; margin-top: .25rem; }
 .oauth-permissions > p { color: #175c68; font-size: .78rem; font-weight: 760; letter-spacing: .06em; margin: 0; text-transform: uppercase; }
 #oauth-status { color: var(--muted); font-size: .9rem; line-height: 1.45; margin: 1.25rem 0 0; min-height: 1.35rem; }
 #oauth-status:not(:empty) { background: #edf7f7; border-radius: .45rem; color: #175c68; padding: .65rem .75rem; }

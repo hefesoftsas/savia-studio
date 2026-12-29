@@ -51,6 +51,7 @@ import {
 } from "./tenant-social/routes";
 import { registerSocialRegistrationRoutes } from "./tenant-social/registration";
 import { registerTenantHomeRoutes } from "./tenant-home/routes";
+import { registerMcpAccountRoute } from "./tenant-mcp/account";
 import { createCollectionGateway } from "./studio/collection-gateway";
 import { registerWorkflowWebhookRoutes } from "./workflow-webhooks";
 import { registerSaviaCollectionHostRoutes } from "./savia-flows/collection-host";
@@ -299,6 +300,7 @@ export function createApp(
     identityBridgeKey,
   );
   registerTenantHomeRoutes(app, db, identityBridgeKey, canonicalHost);
+  registerMcpAccountRoute(app, db, identityBridgeKey);
   installRequestResultEnvelope(app);
   registerPublicPluginEntryRoutes(app, db, studioIntegrationKey);
   registerAccessControlRoutes(app, db, realtime);

@@ -4,6 +4,13 @@ import { denyAccess } from "../auth/access-registry";
 // Only in-process dispatch can supply the server workspace. Never accept a
 // tenant override from a model, client header or cookie.
 export const tenantMcpRequests = new WeakMap<Request, number>();
+
+// Platform management rights do not make a personal library in another
+// workspace belong to the administrator. Core operations keep their own ACLs.
+export function needsWorkspaceMember(tenantId: number, operation: string) {
+  return tenantId > 0 && operation.startsWith("personal:");
+}
+
 export function scopeMcpActor(request: Request, actor: AppActor) {
   const tenantId = tenantMcpRequests.get(request);
   return tenantId === undefined ? actor : mcpWorkspaceActor(actor, tenantId);

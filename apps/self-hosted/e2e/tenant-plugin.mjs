@@ -10,7 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -162,7 +162,14 @@ export async function verifyTenantPlugin({
   try {
     // Request a fresh, audience-bound grant for each client. Consent stays
     // in the browser, including when reusing the authenticated session.
-    const authorize = async (clientId, resource, scope, signIn) => {
+    const authorize = async (
+      clientId,
+      resource,
+      scope,
+      signIn,
+      flow = member,
+      approve = "Autorizar acceso",
+    ) => {
       const verifier = randomBytes(48).toString("base64url");
       const state = randomBytes(24).toString("hex");
       const query = new URLSearchParams({
@@ -177,18 +184,18 @@ export async function verifyTenantPlugin({
           .digest("base64url"),
         code_challenge_method: "S256",
       });
-      await member.goto(discovery.authorization_endpoint + "?" + query);
+      await flow.goto(discovery.authorization_endpoint + "?" + query);
       if (signIn) await signIn();
-      await expect(member.locator("[data-oauth-scopes]")).toContainText(
+      await expect(flow.locator("[data-oauth-scopes]")).toContainText(
         scope.includes("savia.api.write")
           ? "savia.api.write"
           : "savia.api.read",
       );
-      await member.getByRole("button", { name: "Autorizar acceso" }).click();
-      await member.waitForURL(
+      await flow.getByRole("button", { name: approve, exact: true }).click();
+      await flow.waitForURL(
         (url) => url.pathname === "/docs" && url.searchParams.has("code"),
       );
-      const redirect = new URL(member.url());
+      const redirect = new URL(flow.url());
       expect(redirect.searchParams.get("state")).toBe(state);
       const exchange = await request.post(discovery.token_endpoint, {
         form: {
@@ -310,6 +317,11 @@ export async function verifyTenantPlugin({
       rpcBody,
       visitor,
     });
+    const expectedSessions = await createMemberSessions(
+      member,
+      headers,
+      tenant,
+    );
     const personal = await publishPersonalServer(member, section, origin);
     if (process.env.SAVIA_E2E_WEBMCP === "1")
       await verifyWebMcp({ member, tenant, task, recordId, api });
@@ -347,7 +359,7 @@ export async function verifyTenantPlugin({
         expect(result.data.version).toBe(1);
       else if (name === "savia_list_my_day_bookings")
         expect(result.data).toEqual([]);
-      else expect(result.sessions).toEqual([]);
+      else expectSessionPage(result, expectedSessions);
     }
     expect(
       (
@@ -362,6 +374,20 @@ export async function verifyTenantPlugin({
     console.log(
       "Verified My Day and Recordings with a separate OAuth grant and a tenant-created URL.",
     );
+    await verifyMemberRelink({
+      page,
+      member,
+      request,
+      origin,
+      path,
+      clientId,
+      authorize,
+      email,
+      password,
+      rpc,
+      rpcBody,
+      expectedSessions,
+    });
     await withNativeMcpClient(
       { member, origin, endpoint: personal.pathname, publicPath },
       async ({ privateTools, authenticated }) => {
@@ -377,7 +403,7 @@ export async function verifyTenantPlugin({
           const data = JSON.parse(result.content[0].text);
           if (name === "savia_read_my_day_widgets")
             expect(data.data.version).toBe(1);
-          else expect(data.sessions).toEqual([]);
+          else expectSessionPage(data, expectedSessions);
         }
         console.log(
           "Native client read My Day and Recordings using its own OAuth session.",
@@ -422,6 +448,215 @@ export async function verifyTenantPlugin({
   } finally {
     await session.close();
   }
+}
+
+// Reproduce a server that already has a grant for a platform administrator.
+// The same OAuth client must be able to switch to the actual workspace member.
+async function verifyMemberRelink({
+  page,
+  member,
+  request,
+  origin,
+  path,
+  clientId,
+  authorize,
+  email,
+  password,
+  rpc,
+  rpcBody,
+  expectedSessions,
+}) {
+  const { data } = await (await member.request.get(path)).json();
+  const list = data.operations.find(
+    (op) => op.name === "savia_list_companion_sessions",
+  );
+  const forms = data.operations.find((op) => op.id === "GET /v1/public-forms");
+  const published = await member.request.post(path, {
+    headers: { origin },
+    data: {
+      name: "Meetings and forms",
+      handle: "meetings-and-forms",
+      enabled: true,
+      access: "oauth",
+      operations: [list.id, forms.id],
+    },
+  });
+  expect(published.status()).toBe(200);
+  const endpoint =
+    "/mcp/meetings-and-forms/" + (await published.json()).data.id;
+  const grant = [
+    clientId,
+    origin + endpoint,
+    "openid savia.api.read offline_access",
+  ];
+  const call = async (token) =>
+    rpcBody(
+      await rpc(
+        request,
+        token,
+        "tools/call",
+        {
+          name: list.name,
+          arguments: {},
+        },
+        endpoint,
+      ),
+    );
+  const separate = await page
+    .context()
+    .browser()
+    .newContext({
+      baseURL: origin,
+      storageState: await page.context().storageState(),
+    });
+  try {
+    const flow = await separate.newPage();
+    const account = flow.locator(".oauth-account");
+    const checkAdministrator = async () => {
+      await expect(flow.locator("[data-oauth-client]")).toContainText(
+        new URL(origin).host,
+      );
+      await expect(flow.locator("[data-oauth-client-id]")).toHaveText(clientId);
+      await expect(account).toContainText(process.env.SAVIA_E2E_EMAIL);
+      await expect(account).toContainText("Task team");
+      await expect(account).toContainText("Meetings and forms");
+      await expect(account.getByRole("alert")).toContainText("no pertenece");
+      await expect(
+        flow.getByRole("button", { name: "Autorizar acceso", exact: true }),
+      ).toHaveCount(0);
+    };
+    const old = await authorize(
+      ...grant,
+      checkAdministrator,
+      flow,
+      "Continuar sin herramientas personales",
+    );
+    const denied = await call(old);
+    expect(denied.isError).toBe(true);
+    expect(denied._meta["mcp/www_authenticate"][0]).toContain(
+      origin + "/.well-known/oauth-protected-resource" + endpoint,
+    );
+    const switched = await authorize(
+      ...grant,
+      async () => {
+        await checkAdministrator();
+        await flow.getByRole("button", { name: "Usar otra cuenta" }).click();
+        await flow.waitForURL((url) => url.pathname === "/api/auth/login");
+        await flow.waitForLoadState("domcontentloaded");
+        const login = flow.locator('[data-oauth-form="sign-in"]');
+        await login
+          .getByLabel("Correo electrónico", { exact: true })
+          .fill(email);
+        await login.getByLabel("Contraseña", { exact: true }).fill(password);
+        // Four independent browser sign-ins can share one loopback IP.
+        // Respect the provider's short cooldown without changing its limits.
+        const submit = async () => {
+          const response = flow.waitForResponse(
+            (res) =>
+              new URL(res.url()).pathname === "/api/auth/sign-in/email" &&
+              res.request().method() === "POST",
+          );
+          await login
+            .getByRole("button", { name: "Continuar", exact: true })
+            .click();
+          return response;
+        };
+        let signIn = await submit();
+        if (signIn.status() === 429) {
+          const seconds = Number(
+            (await signIn.headerValue("x-retry-after")) ??
+              (await signIn.headerValue("retry-after")),
+          );
+          expect(seconds).toBeGreaterThan(0);
+          expect(seconds).toBeLessThanOrEqual(10);
+          await new Promise((resolve) =>
+            setTimeout(resolve, seconds * 1000 + 100),
+          );
+          signIn = await submit();
+        }
+        expect(signIn.status()).toBe(200);
+        await expect(account).toContainText(email);
+        await expect(account.getByRole("alert")).toHaveCount(0);
+      },
+      flow,
+    );
+    const result = await call(switched);
+    expect(result.isError).not.toBe(true);
+    expectSessionPage(JSON.parse(result.content[0].text), expectedSessions);
+    expect((await call(old)).isError).toBe(true);
+    console.log(
+      "Switched from a platform account to the workspace member and read both owned sessions. The original token stayed isolated.",
+    );
+  } finally {
+    await separate.close();
+  }
+}
+
+// Create metadata only through the same authenticated endpoint used by the UI.
+// No audio is uploaded and no processing is requested.
+async function createMemberSessions(member, headers, tenant) {
+  const ids = [];
+  for (const name of ["First private session", "Second private session"]) {
+    const id = randomUUID();
+    const created = await member.request.post("/v1/companion/sessions", {
+      headers,
+      data: {
+        id,
+        name,
+        sources: ["microphone"],
+        consent: true,
+        expectedTenantId: tenant,
+      },
+    });
+    expect(created.status(), "Create an owned recording session").toBe(200);
+    expect(await created.json()).toMatchObject({
+      id,
+      name,
+      state: "uploading",
+    });
+    ids.push(id);
+  }
+  const response = await member.request.get("/v1/companion/sessions");
+  expect(response.status(), "List sessions as the signed-in member").toBe(200);
+  const page = await response.json();
+  expect(page.cursor).toBeNull();
+  expect(page.sessions.map((session) => session.id).sort()).toEqual(ids.sort());
+  return page.sessions
+    .map(
+      ({
+        id,
+        name,
+        createdAt,
+        updatedAt,
+        sources,
+        state,
+        durationSeconds,
+        job,
+      }) => ({
+        id,
+        name,
+        createdAt,
+        updatedAt,
+        sources,
+        state,
+        durationSeconds,
+        job: {
+          status: job.status,
+          completedChunks: job.completedChunks,
+          totalChunks: job.totalChunks,
+        },
+      }),
+    )
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function expectSessionPage(page, expectedSessions) {
+  expect(page.cursor).toBeNull();
+  // Exact equality also checks that transcripts, summaries and audio metadata
+  // are absent from the MCP list response.
+  expect([...page.sessions].sort((a, b) => a.id.localeCompare(b.id))).toEqual(
+    expectedSessions,
+  );
 }
 
 async function publishPersonalServer(member, section, origin) {

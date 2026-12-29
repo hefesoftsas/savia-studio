@@ -2,6 +2,7 @@ import * as React from "react";
 import type { TenantBranding } from "@savia/tenant-host/branding";
 import { renderToStaticMarkup } from "react-dom/server";
 import { saviaLargeLogoDataUri, saviaLogoDataUri } from "./savia-logo";
+import type { McpConsentAccount } from "./tenant-mcp-consent";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
@@ -734,28 +735,123 @@ function EnrollmentContent({ branding }: { branding?: TenantBranding }) {
   );
 }
 
-function ConsentContent({ branding }: { branding?: TenantBranding }) {
+function AccountChoice({ account }: { account: McpConsentAccount }) {
+  if (account.status === "unavailable")
+    return (
+      <p role="alert">
+        No pudimos comprobar el espacio de trabajo. Vuelve a abrir la conexión
+        desde la aplicación para intentarlo de nuevo.
+      </p>
+    );
+  const choose = account.status !== "ready";
+  return (
+    <div className="oauth-account">
+      {account.email && (
+        <dl>
+          <dt>Cuenta de Savia</dt>
+          <dd>
+            <bdi>{account.email}</bdi>
+          </dd>
+          {account.workspace && (
+            <>
+              <dt>Espacio de trabajo</dt>
+              <dd>
+                <bdi>{account.workspace}</bdi>
+              </dd>
+            </>
+          )}
+          {account.server && (
+            <>
+              <dt>Servidor MCP</dt>
+              <dd>
+                <bdi>{account.server}</bdi>
+              </dd>
+            </>
+          )}
+        </dl>
+      )}
+      {account.status === "signed-out" ? (
+        <p>
+          Vuelve a iniciar sesión para confirmar qué cuenta quieres conectar.
+        </p>
+      ) : choose ? (
+        <p role="alert">
+          Esta cuenta no pertenece al espacio de trabajo.
+          {account.personal
+            ? " Para consultar tus grabaciones y otros datos personales, elige la misma cuenta que usas en ese espacio."
+            : " Inicia sesión con la cuenta que usas en ese espacio."}
+        </p>
+      ) : account.personal ? (
+        <p>
+          Las herramientas personales solo acceden a tus datos en este espacio.
+        </p>
+      ) : null}
+      <Button
+        type="button"
+        data-oauth-switch-account
+        disabled
+        variant={choose ? "default" : "outline"}
+      >
+        {account.status === "signed-out"
+          ? "Iniciar sesión"
+          : "Usar otra cuenta"}
+      </Button>
+    </div>
+  );
+}
+
+function ConsentContent({
+  branding,
+  mcpAccount,
+}: {
+  branding?: TenantBranding;
+  mcpAccount?: McpConsentAccount;
+}) {
+  const canApprove =
+    !mcpAccount ||
+    mcpAccount.status === "ready" ||
+    mcpAccount.status === "limited";
+  const limited = mcpAccount?.status === "limited";
   return (
     <Shell screen="consent" branding={branding}>
       <div className="oauth-heading">
         <p className="oauth-kicker">Solicitud de acceso</p>
         <h1>Autoriza {branding?.displayName ?? "Savia"}</h1>
         <p data-oauth-client>La aplicación solicita acceso a tu cuenta.</p>
+        {mcpAccount && (
+          <details data-oauth-client-details hidden>
+            <summary>Identificador de la aplicación</summary>
+            <code data-oauth-client-id />
+          </details>
+        )}
       </div>
-      <div className="oauth-permissions">
-        <p>Permisos solicitados</p>
-        <ul data-oauth-scopes />
-      </div>
-      <form
-        className="oauth-form"
-        action="consent"
-        method="post"
-        data-oauth-form="consent"
-      >
-        <Button className="oauth-submit" type="submit" disabled size="lg">
-          Autorizar acceso
-        </Button>
-      </form>
+      {mcpAccount && <AccountChoice account={mcpAccount} />}
+      {canApprove && (
+        <>
+          <div className="oauth-permissions">
+            <p>Permisos solicitados</p>
+            <ul data-oauth-scopes />
+          </div>
+          <form
+            className="oauth-form"
+            action="consent"
+            method="post"
+            data-oauth-form="consent"
+          >
+            <Button
+              className="oauth-submit"
+              type="submit"
+              disabled
+              size="lg"
+              variant={limited ? "outline" : "default"}
+            >
+              {limited
+                ? "Continuar sin herramientas personales"
+                : "Autorizar acceso"}
+            </Button>
+          </form>
+        </>
+      )}
       <Status />
     </Shell>
   );
@@ -779,6 +875,7 @@ function VerifiedContent({ branding }: { branding?: TenantBranding }) {
 export function renderOAuthSurface(
   screen: Screen,
   options?: {
+    mcpAccount?: McpConsentAccount;
     tenantSlug?: string | null;
     branding?: TenantBranding;
     initialPanel?: "forgot" | "verify";
@@ -862,7 +959,10 @@ export function renderOAuthSurface(
     ) : screen === "enroll" ? (
       <EnrollmentContent branding={options?.branding} />
     ) : screen === "consent" ? (
-      <ConsentContent branding={options?.branding} />
+      <ConsentContent
+        branding={options?.branding}
+        mcpAccount={options?.mcpAccount}
+      />
     ) : (
       <VerifiedContent branding={options?.branding} />
     );

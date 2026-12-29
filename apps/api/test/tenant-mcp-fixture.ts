@@ -72,24 +72,35 @@ function fixture(
   write = false,
   additionalTenant?: number,
   companion?: CompanionOptions,
+  options: { platform?: boolean; interactive?: boolean } = {},
 ) {
   const actor = {
     principal: { id, isActive: true },
-    credential: {
-      kind: "oauth",
-      scopes: ["savia.api.read", ...(write ? ["savia.api.write"] : [])],
-    },
-    globalRoles: [],
-    memberships: [
-      {
-        tenantId: id === "other" ? 9472 : 9471,
-        isActive: true,
-        role: id === "admin" ? "tenant_admin" : "viewer",
-      },
-      ...(additionalTenant
-        ? [{ tenantId: additionalTenant, isActive: true, role: "tenant_admin" }]
-        : []),
-    ],
+    credential: options.interactive
+      ? { kind: "interactive" }
+      : {
+          kind: "oauth",
+          scopes: ["savia.api.read", ...(write ? ["savia.api.write"] : [])],
+        },
+    globalRoles: options.platform ? ["platform_admin"] : [],
+    memberships: options.platform
+      ? []
+      : [
+          {
+            tenantId: id === "other" ? 9472 : 9471,
+            isActive: true,
+            role: id === "admin" ? "tenant_admin" : "viewer",
+          },
+          ...(additionalTenant
+            ? [
+                {
+                  tenantId: additionalTenant,
+                  isActive: true,
+                  role: "tenant_admin",
+                },
+              ]
+            : []),
+        ],
   } as AppActor;
   const args: Parameters<typeof createApp> = [
     env.DB,
