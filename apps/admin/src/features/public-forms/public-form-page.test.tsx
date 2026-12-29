@@ -1075,3 +1075,39 @@ it("does not display personal inputs from an invalid trial definition", async ()
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   expect(widget).toBeUndefined();
 });
+
+it("clears the previous form while another link loads and ignores late responses", async () => {
+  const view = render(<PublicFormPage token="first" />);
+  await fill();
+  const originalWidget = widget;
+  let finish!: (response: Response) => void;
+  fetchMock.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  view.rerender(<PublicFormPage token="second" />);
+  expect(screen.queryByDisplayValue("Ana")).toBeNull();
+  expect(screen.queryByLabelText(/Nombre/)).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Cargando formulario");
+  expect(remove).toHaveBeenCalledWith("widget-id");
+  const signal: AbortSignal = fetchMock.mock.calls[1][1].signal;
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 410 }));
+  view.rerender(<PublicFormPage token="revoked" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "ya no está disponible",
+  );
+  expect(signal.aborted).toBe(true);
+  await act(async () => {
+    finish(Response.json({ ...definition, title: "Stale form" }));
+  });
+  expect(screen.queryByText("Stale form")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(widget).toBe(originalWidget);
+  expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    "/api/public/forms/first",
+    "/api/public/forms/second",
+    "/api/public/forms/revoked",
+  ]);
+});

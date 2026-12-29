@@ -1,19 +1,40 @@
+import { pluginStoreManifestSchema } from "@savia/studio-shared/plugin-store";
 import { migrationStatements } from "./migration-statements";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createStudioPlatform, type StudioTestPlatform } from "./platform";
-import { existsSync } from "node:fs";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createStudioApp } from "../src/index";
 import { ExtensionConnectionRepository } from "../src/extension-connections";
 import { ExtensionSettingsRepository } from "../src/extension-settings";
 import { isExtensionAvailable } from "../src/extensions";
 
-const ARTIFACT = new URL(
-  "../../../dist/plugin-store/custom.quotes-ui-1.0.1.store.zip",
-  import.meta.url,
-);
+// Match the hosted manifests exactly, even when older releases remain on disk.
+function packedPort(name: "quotes" | "quotes-ui") {
+  const source = new URL(
+    `../../../store-ports/${name}/savia-extension.json`,
+    import.meta.url,
+  );
+  if (!existsSync(source)) return null;
+  const manifest = pluginStoreManifestSchema.parse(
+    JSON.parse(readFileSync(source, "utf8")),
+  );
+  return {
+    manifest,
+    zip: new URL(
+      `../../../dist/plugin-store/${manifest.id}-${manifest.version}.store.zip`,
+      import.meta.url,
+    ),
+  };
+}
 
-// Requiere `bun store:pack store-ports/quotes-ui`. En CI sin artefacto se omite.
+const ui = packedPort("quotes-ui");
+// The original standalone fixture can also be supplied without hosted sources.
+const ARTIFACT =
+  ui?.zip ??
+  new URL(
+    "../../../dist/plugin-store/custom.quotes-ui-1.0.1.store.zip",
+    import.meta.url,
+  );
 const hasArtifact = existsSync(ARTIFACT);
 const maybe = hasArtifact ? it : it.skip;
 
@@ -77,12 +98,12 @@ async function call(
   };
 }
 
-async function uploadRealZip(tenant: string): Promise<number> {
-  const zip = readFileSync(ARTIFACT);
+async function uploadZip(tenant: string, artifact: URL) {
+  const zip = readFileSync(artifact);
   const form = new FormData();
   form.set(
     "file",
-    new File([zip as BlobPart], "custom.quotes-ui.store.zip", {
+    new File([zip as BlobPart], artifact.pathname.split("/").at(-1)!, {
       type: "application/zip",
     }),
   );
@@ -93,7 +114,32 @@ async function uploadRealZip(tenant: string): Promise<number> {
   );
   const text = await response.text();
   expect(response.status, text).toBe(200);
-  return response.status;
+}
+
+async function uploadRealZip(tenant: string) {
+  await uploadZip(tenant, ARTIFACT);
+  if (!ui?.manifest.requires.length) return;
+  const required = packedPort("quotes");
+  if (!required || !existsSync(required.zip)) {
+    throw new Error(
+      "Pack store-ports/quotes before testing the quotes-ui port",
+    );
+  }
+  expect(ui.manifest.requires).toEqual([required.manifest.id]);
+  const blocked = await call(
+    tenant,
+    "/extensions/custom.quotes-ui/install",
+    "POST",
+  );
+  expect(blocked.status).toBe(409);
+  expect(blocked.json.error).toContain(required.manifest.id);
+  await uploadZip(tenant, required.zip);
+  const installed = await call(
+    tenant,
+    `/extensions/${required.manifest.id}/install`,
+    "POST",
+  );
+  expect(installed.status, JSON.stringify(installed.json.error)).toBe(200);
 }
 
 beforeAll(async () => {
@@ -178,7 +224,12 @@ describe("port real custom.quotes-ui con ejecución nativa", () => {
   maybe("exige servicio savia-request inyectado.", async () => {
     const tenant = "quotes-native-noservice";
     await uploadRealZip(tenant);
-    await call(tenant, "/extensions/custom.quotes-ui/install", "POST");
+    const installed = await call(
+      tenant,
+      "/extensions/custom.quotes-ui/install",
+      "POST",
+    );
+    expect(installed.status).toBe(200);
     const isActive = (tenantId: string, extensionId: string) =>
       isExtensionAvailable(platform.env.DB, tenantId, extensionId, undefined);
     const bare = createStudioApp(tenant, {

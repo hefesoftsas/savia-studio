@@ -11,25 +11,10 @@ import {
   deleteTemporaryR2Attachments,
   type TemporaryR2Attachment,
 } from "./r2-attachment-upload";
-import { getStudioRuntime, type StudioRuntime } from "./runtime";
+import { getStudioRuntime } from "./runtime";
+import { pendingRecordAttachmentsKey } from "./pending-record-attachments-key";
 
 type PendingRecordAttachment = TemporaryR2Attachment & { recordId: string };
-
-export function pendingRecordAttachmentsKey(
-  runtime: StudioRuntime,
-  object: string,
-  recordId?: string,
-) {
-  return [
-    "pending-record-attachments",
-    runtime.apiBasePath ?? null,
-    runtime.tenantId ?? null,
-    runtime.localWorkspace?.scope ?? null,
-    runtime.sessionGeneration ?? null,
-    object,
-    recordId ?? null,
-  ];
-}
 
 export type PendingRecordAttachmentsProps = {
   object: string;

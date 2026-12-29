@@ -1,3 +1,4 @@
+import { lazyCryptoKey } from "../lib/lazy-crypto-key";
 import { AuthenticationError, type AppActor } from "../auth/types";
 
 const defaultOpenRouterModel = "deepseek/deepseek-v4-flash";
@@ -291,19 +292,21 @@ async function resolveKeyMaterial(masterKey: string): Promise<Uint8Array> {
 }
 
 export class AssistantEncryption {
-  private readonly cryptoKey: Promise<CryptoKey>;
+  private readonly cryptoKey: () => Promise<CryptoKey>;
 
   constructor(masterKey: string) {
     if (!masterKey?.trim()) {
       throw new AssistantConfigurationUnavailableError();
     }
-    this.cryptoKey = resolveKeyMaterial(masterKey).then((keyMaterial) =>
-      crypto.subtle.importKey(
-        "raw",
-        keyMaterial as BufferSource,
-        { name: "AES-GCM" },
-        false,
-        ["encrypt", "decrypt"],
+    this.cryptoKey = lazyCryptoKey(() =>
+      resolveKeyMaterial(masterKey).then((keyMaterial) =>
+        crypto.subtle.importKey(
+          "raw",
+          keyMaterial as BufferSource,
+          { name: "AES-GCM" },
+          false,
+          ["encrypt", "decrypt"],
+        ),
       ),
     );
   }
@@ -320,7 +323,7 @@ export class AssistantEncryption {
         iv,
         additionalData: encryptionAad(scope, agencyId),
       },
-      await this.cryptoKey,
+      await this.cryptoKey(),
       encoder.encode(apiKey),
     );
     return {
@@ -342,7 +345,7 @@ export class AssistantEncryption {
           iv: decodeBase64(iv),
           additionalData: encryptionAad(scope, agencyId),
         },
-        await this.cryptoKey,
+        await this.cryptoKey(),
         decodeBase64(ciphertext),
       );
       return decoder.decode(cleartext);

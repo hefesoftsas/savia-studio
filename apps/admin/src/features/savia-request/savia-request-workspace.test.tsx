@@ -1673,7 +1673,7 @@ it("runs only selected saved flows in a collection and defaults to simulation", 
   const user = userEvent.setup();
   const { post } = renderWorkspace([autos, hogar]);
   await user.click(await screen.findByRole("tab", { name: "Colección" }));
-  await user.click(screen.getByRole("checkbox", { name: "Hogar" }));
+  await user.click(await screen.findByRole("checkbox", { name: "Hogar" }));
   await user.click(screen.getByRole("button", { name: "Simular lote (1)" }));
   await screen.findByText("Hogar · Completado");
   expect(post).toHaveBeenCalledExactlyOnceWith(
@@ -1902,17 +1902,17 @@ it("retains an in-progress workflow proposal within the same flow only", async (
   const user = userEvent.setup();
   renderWorkspace([autos, hogar]);
   await user.click(await screen.findByRole("tab", { name: "Integraciones" }));
-  await user.click(screen.getByRole("button", { name: "Workflows" }));
+  await user.click(await screen.findByRole("button", { name: "Workflows" }));
   const label = "¿Qué debe hacer la integración?";
   await user.type(screen.getByLabelText(label), "Revisar pedido");
   await user.click(screen.getByRole("button", { name: "Biblioteca" }));
-  await user.click(screen.getByRole("button", { name: "Workflows" }));
+  await user.click(await screen.findByRole("button", { name: "Workflows" }));
   await user.click(screen.getByRole("tab", { name: "Historial" }));
   await user.click(screen.getByRole("tab", { name: "Integraciones" }));
   expect(screen.getByLabelText(label)).toHaveValue("Revisar pedido");
   await user.click(screen.getByRole("link", { name: "Open Hogar" }));
   await screen.findByRole("heading", { name: "Hogar" });
-  await user.click(screen.getByRole("button", { name: "Workflows" }));
+  await user.click(await screen.findByRole("button", { name: "Workflows" }));
   expect(screen.getByLabelText(label)).toHaveValue("");
 });
 

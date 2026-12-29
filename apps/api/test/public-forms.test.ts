@@ -615,20 +615,21 @@ it("returns the stored winner when external shortening retries overlap", async (
       method: "POST",
     });
 
-  const firstRequest = retry();
-  const secondRequest = retry();
-  await bothCalls;
-  resolutions[1]("https://go.cloud.hefesoft.com/winner2");
-  const secondResponse = await secondRequest;
-  resolutions[0]("https://go.cloud.hefesoft.com/loser1");
-  const firstResponse = await firstRequest;
+  const requests = [retry(), retry()];
+  await Promise.race([bothCalls, ...requests]);
+  expect(resolutions).toHaveLength(2);
 
-  expect((await firstResponse.json()).data).toEqual({
-    shortUrl: "https://go.cloud.hefesoft.com/winner2",
-  });
-  expect((await secondResponse.json()).data).toEqual({
-    shortUrl: "https://go.cloud.hefesoft.com/winner2",
-  });
+  // D1 reads may finish in either order. Let the second shortener call commit
+  // first, regardless of which HTTP request reached the shortener first.
+  const winner = "https://go.cloud.hefesoft.com/winner2";
+  resolutions[1](winner);
+  await Promise.race(requests);
+  resolutions[0]("https://go.cloud.hefesoft.com/loser1");
+
+  for (const response of await Promise.all(requests)) {
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toEqual({ shortUrl: winner });
+  }
 });
 it("keeps publishing the canonical URL when the external shortener is unavailable", async () => {
   const instance = app({

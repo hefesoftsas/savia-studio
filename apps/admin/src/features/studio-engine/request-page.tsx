@@ -26,7 +26,7 @@ import {
 } from "./request-page-api";
 import { getStudioRuntime } from "./runtime";
 import { jsonPointer } from "@savia/studio-shared/collection-operations";
-import { canonicalJson } from "@savia/studio-shared/solution-package";
+import { canonicalJson } from "@savia/studio-shared/canonical-json";
 import DynamicForm from "./dynamic-form";
 import { useFormValidationScope } from "./use-form-validation-scope";
 import { LookupActions } from "./lookup-actions";

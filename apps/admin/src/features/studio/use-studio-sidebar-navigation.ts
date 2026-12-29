@@ -10,7 +10,7 @@ import {
   useSessionGeneration,
 } from "@/auth/session-scope";
 import { useAppLocale } from "@/i18n/core";
-import { localizedExtensionObjectLabel } from "@/features/studio-engine/extension-screens";
+import { localizedExtensionObjectLabel } from "@/features/studio-engine/extension-object-labels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getOnlineStatus,

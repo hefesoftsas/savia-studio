@@ -32,13 +32,15 @@ if [ "$(getent passwd savia-runner | cut -d: -f6)" != /var/lib/savia-runner ] ||
 fi
 install -d -m 0700 -o savia-runner -g savia-runner /var/lib/savia-runner
 install -d -m 0755 "$install_dir/licenses" /usr/local/bin /etc/systemd/system
-install -m 0755 "$archive_dir/node" "$archive_dir/savia-runner" "$archive_dir/savia-runner-inference" "$install_dir/"
-install -m 0644 "$archive_dir/cli.mjs" "$archive_dir/LICENSE" "$archive_dir/NODE-LICENSE" "$archive_dir/THIRD_PARTY_NOTICES.md" "$install_dir/"
+install -m 0755 "$archive_dir/savia-runner" "$archive_dir/savia-runner-inference" "$install_dir/"
+install -m 0644 "$archive_dir/LICENSE" "$archive_dir/BUN-LICENSE.md" "$archive_dir/THIRD_PARTY_NOTICES.md" "$install_dir/"
 install -m 0644 "$archive_dir"/licenses/*.txt "$install_dir/licenses/"
-if [ -f "$archive_dir/cli.mjs.LEGAL.txt" ]; then
-  install -m 0644 "$archive_dir/cli.mjs.LEGAL.txt" "$install_dir/"
-fi
 install -m 0644 "$archive_dir/savia-runner.service" /etc/systemd/system/
 ln -sfn "$install_dir/savia-runner" "$command_path"
 systemctl daemon-reload
+# Remove only the files shipped by the previous standalone Node package.
+if [ ! -L "$install_dir" ] && [ -f "$install_dir/cli.mjs" ] &&
+  [ -f "$install_dir/NODE-LICENSE" ] && [ -x "$install_dir/node" ]; then
+  rm -f "$install_dir/node" "$install_dir/cli.mjs" "$install_dir/cli.mjs.LEGAL.txt" "$install_dir/NODE-LICENSE"
+fi
 echo "Savia Runner installed. Pair the service account, configure OpenCode Go, then run savia-runner doctor."

@@ -13,15 +13,17 @@ Savia continues to apply the existing job authorization and input limits. The Ru
 
 ## Install from a Linux archive
 
-Use an archive built on glibc-based Linux for your server architecture (`x86_64` maps to `x64` and `aarch64` to `arm64`). The release build uses Debian 12. The archive includes its Node.js runtime and native inference executable. Install FFmpeg through the server's package manager. On Debian or Ubuntu:
+Use an archive built on glibc-based Linux for your server architecture (`x86_64` maps to `x64` and `aarch64` to `arm64`). The release build uses Debian 12. The archive includes a standalone Bun-compiled Runner and the Rust inference executable. Node.js and Bun are not required on the server. Install FFmpeg through the server's package manager. On Debian or Ubuntu:
 
 ```sh
 sudo apt-get install ffmpeg
-sha256sum -c savia-runner-0.1.0-linux-x64.tar.gz.sha256
-tar -xzf savia-runner-0.1.0-linux-x64.tar.gz
-cd savia-runner-0.1.0-linux-x64
+sha256sum -c savia-runner-0.2.0-linux-x64.tar.gz.sha256
+tar -xzf savia-runner-0.2.0-linux-x64.tar.gz
+cd savia-runner-0.2.0-linux-x64
 sudo ./install.sh
 ```
+
+When upgrading, stop the service before running the installer and restart it after checking `doctor`. Version 0.2.0 removes the bundled Node executable, launcher module and notices from a recognized older installation. It preserves the paired credentials and the OpenCode Go configuration in the service account's home directory.
 
 The installer creates the dedicated system account `savia-runner` and installs the service. Use the following commands to configure and start it.
 
@@ -50,7 +52,7 @@ A Linux device key expires after 30 days. For renewal, create another key in **L
 
 ## Build and package
 
-The **Savia Runner Linux** GitHub Actions workflow checks and packages both architectures as workflow artifacts. To build on a glibc-based Linux host with Node.js 22 and Rust:
+The **Savia Runner Linux** GitHub Actions workflow checks and packages both architectures as workflow artifacts. The following commands build on a glibc-based Linux host with Bun 1.5.0 and Rust.
 
 ```sh
 bun install --frozen-lockfile
@@ -63,4 +65,8 @@ apps/runner/scripts/package-linux.sh \
   apps/runner/dist/release
 ```
 
-Use the official Node.js binary distribution and its accompanying license file. If your Node.js installation stores the license elsewhere, set `SAVIA_NODE_LICENSE` to its path before packaging.
+Build on the target architecture, using Debian 12 or a compatible glibc baseline. The build uses [Bun’s experimental AOT compiler](https://bun.com/docs/compiler/aot) and runs the resulting executable in the test suite. Compilation errors fail the build. The package includes the Bun 1.5.0 license and dependency notices. The Runner loads its Rust helper from the same directory as the resolved executable. Set `SAVIA_RUNNER_INFERENCE` to override the helper path when needed.
+
+CI verifies the archive checksum and runs `bun apps/runner/scripts/smoke-linux.mjs <extracted-directory>` on each architecture. It tests the relocated executable through a symlink against a loopback job queue with a private temporary home, the packaged Rust helper and system FFmpeg. It never calls an inference provider.
+
+The compiled executable does not automatically load `.env` or `bunfig.toml`. Configure credentials through the existing pairing and OpenCode Go mechanisms. FFmpeg remains a system dependency for audio conversion.

@@ -194,7 +194,7 @@ it("keeps a large plugin selection within the server limit", async () => {
     const suffix = String(index + 1).padStart(3, "0");
     return makeItem(`custom.batch-${suffix}`, `Batch ${suffix}`, null);
   });
-  let inventory = [...batch, makeItem("custom.extra", "Extra", null)];
+  let inventory = [...batch, makeItem("custom.extra", "Extra 001", null)];
   vi.mocked(api).mockImplementation(async (path, method, body) => {
     if (path === "/plugin-store/registry")
       return { configured: true, data: [], cursor: null };
@@ -208,7 +208,7 @@ it("keeps a large plugin selection within the server limit", async () => {
   });
 
   renderStore();
-  await screen.findByText("Extra");
+  await screen.findByText("Extra 001");
   expect(
     screen.getByText("Eliminar todos", { selector: "button" }),
   ).toBeDisabled();
@@ -222,8 +222,9 @@ it("keeps a large plugin selection within the server limit", async () => {
   fireEvent.click(selectVisible);
   expect(screen.getByText("200 seleccionados")).toBeVisible();
 
-  fireEvent.change(search, { target: { value: "" } });
-  const extra = screen.getByLabelText("Seleccionar Extra");
+  // Keep the full selection while rendering only the two rows being swapped.
+  fireEvent.change(search, { target: { value: "001" } });
+  const extra = screen.getByLabelText("Seleccionar Extra 001");
   expect(extra).toBeDisabled();
   fireEvent.click(screen.getByLabelText("Seleccionar Batch 001"));
   expect(extra).toBeEnabled();
@@ -244,6 +245,12 @@ it("keeps a large plugin selection within the server limit", async () => {
       ids: [...batch.slice(1).map((item) => item.manifest.id), "custom.extra"],
     }),
   );
+  await waitFor(() =>
+    expect(screen.queryByText("Extra 001")).not.toBeInTheDocument(),
+  );
+  fireEvent.change(screen.getByLabelText("Buscar plugins"), {
+    target: { value: "" },
+  });
   expect(await screen.findByText("Batch 001")).toBeVisible();
   expect(
     screen.getByText("Eliminar todos", { selector: "button" }),

@@ -135,6 +135,34 @@ it("loads on demand, pages, refreshes and translates operator messages", async (
   ).toBeDisabled();
 });
 
+it("rejects a malformed diagnostic response and recovers on refresh", async () => {
+  state.permissions = permissions(101, "tenant_admin");
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce({ ...result("invalid-row"), failed: -1 })
+    .mockResolvedValueOnce(result("valid-row"));
+  const user = userEvent.setup();
+  render(
+    <CollectionOutboxDiagnostics
+      tenantId={101}
+      client={client(get)}
+      authSession={authSession}
+    />,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Diagnóstico de eventos" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "No se pudo cargar el diagnóstico",
+  );
+  expect(screen.queryByText(/invalid-row/)).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: "Actualizar diagnóstico" }),
+  );
+  expect(await screen.findByText("Evento valid-row")).toBeInTheDocument();
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
 it("discards a previous workspace response and hides raw errors", async () => {
   state.permissions = {
     ...permissions(101, "agency_admin"),

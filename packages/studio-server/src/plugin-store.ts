@@ -1763,7 +1763,17 @@ export function shellBootstrapPath(
   return `${storeBasePath}/shell-bootstrap.js?${params}`;
 }
 
+// Both scripts are constant for this deployment. Plugin code, route context,
+// signed entry URLs and the offline payload stay outside the shared source.
+let onlineBootstrap: string | undefined;
+let offlineBootstrap: string | undefined;
 export function shellBootstrapJs(offline = false): string {
+  return offline
+    ? (offlineBootstrap ??= buildShellBootstrap(true))
+    : (onlineBootstrap ??= buildShellBootstrap(false));
+}
+
+function buildShellBootstrap(offline: boolean): string {
   const entry = offline
     ? `const packed = JSON.parse(document.getElementById("plugin-package").textContent);
 const params = new URLSearchParams(packed.context);

@@ -1,3 +1,4 @@
+import "@/i18n/locales/notification-inbox";
 import { useRealtimeRefresh } from "@/realtime/use-realtime-refresh";
 import { useSessionGeneration } from "@/auth/session-scope";
 import { ReadRefreshStatus } from "@/components/admin/read-refresh-status";

@@ -9,7 +9,7 @@ import { NavMainProps } from "@/components/sidebar/nav-main";
 import * as Sidebar from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/utils/utils";
-import { useFlowsMessages } from "@/savia/messages";
+import { useFlowsMessages } from "@/savia/core-messages";
 import "./flows-mobile.css";
 
 interface AppLayoutProps {

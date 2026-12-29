@@ -1,4 +1,5 @@
-import { unzipSync } from "fflate";
+// The synchronous entry works in both WebView and Bun AOT without loading Node worker threads.
+import { unzipSync } from "fflate/browser";
 
 const MAX_ZIP_ENTRIES = 128;
 const MAX_ENTRY_BYTES = 8 * 1024 * 1024;

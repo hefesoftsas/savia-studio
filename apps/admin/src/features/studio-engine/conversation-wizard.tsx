@@ -53,7 +53,7 @@ import {
   TemporaryAttachmentUnavailableError,
   type TemporaryR2Attachment,
 } from "./r2-attachment-upload";
-import { canonicalJson } from "@savia/studio-shared/solution-package";
+import { canonicalJson } from "@savia/studio-shared/canonical-json";
 import {
   evaluateCondition,
   isSectionVisible,

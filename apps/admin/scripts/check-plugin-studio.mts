@@ -320,13 +320,18 @@ try {
   await click("Example Tasks");
   await click("Editar visualmente");
   await input.waitFor({ timeout: 45000 });
-  await frame.getByText("Example Tasks", { exact: true }).first().click();
+  // The preview is localized. The inspector edits the original source values.
+  const localizedTitle = "Tareas de ejemplo";
+  await frame
+    .getByRole("heading", { name: localizedTitle, exact: true })
+    .click();
   await expect(input).toHaveValue("Example Tasks");
   const title = 'Tareas <Q4> "equipo" 😀';
   await input.fill(title);
-  await frame.getByText("New record", { exact: true }).click();
-  await expect(input).toHaveValue("New record");
-  await input.fill("Nueva tarea");
+  await frame.getByRole("button", { name: "Nueva tarea", exact: true }).click();
+  await expect(input).toHaveValue("New task");
+  const updatedAction = "Añadir tarea de prueba";
+  await input.fill(updatedAction);
   await click("Probar cambios");
   await ready(1);
   await expect(frame.locator("[data-savia-visual]")).toHaveCount(0);
@@ -359,7 +364,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await click("Probar propuesta");
   await ready(1);
-  await frame.getByRole("button", { name: "Nueva tarea" }).click();
+  await frame.getByRole("button", { name: updatedAction, exact: true }).click();
   await expect(frame.locator("input").last()).toBeVisible();
   await click("Aplicar al borrador");
   await expect.poll(async () => (await revisions()).length).toBe(2);
@@ -379,7 +384,7 @@ try {
   await ready(1);
   await expect(button("Editar visualmente")).toBeDisabled();
   await expect(
-    frame.getByText("Example Tasks", { exact: true }).first(),
+    frame.getByRole("heading", { name: localizedTitle, exact: true }),
   ).toBeVisible();
   await page.locator(".plugin-ide-preview-target button").last().click();
   await restoreSelected();
@@ -561,26 +566,40 @@ try {
   await submit();
   await page.locator(".plugin-ide-verification > button").click();
   await click("Generar pruebas con Runner");
+  // The table becomes a card list on mobile. Exercise search and the real
+  // result summary in both layouts, in addition to their distinct filters.
   const checks = [
     {
-      name: "Filtro de urgentes",
+      name: "Buscar tareas urgentes",
       steps: [
-        { action: "expectRowCount", testId: "tasks-table", count: 4 },
-        { action: "click", testId: "filter-urgent" },
-        { action: "expectRowCount", testId: "tasks-table", count: 2 },
-        { action: "click", testId: "filter-all" },
-        { action: "expectRowCount", testId: "tasks-table", count: 4 },
+        {
+          action: "expectText",
+          testId: "tasks-summary",
+          text: "4 registros · Valores",
+        },
+        { action: "fill", testId: "tasks-search", value: "Urgente" },
+        {
+          action: "expectText",
+          testId: "tasks-summary",
+          text: "2 registros · Valores",
+        },
+        { action: "fill", testId: "tasks-search", value: "" },
+        {
+          action: "expectText",
+          testId: "tasks-summary",
+          text: "4 registros · Valores",
+        },
       ],
     },
   ];
-  await send("Comprueba los dos filtros de la tabla", {
+  await send("Comprueba la búsqueda de tareas urgentes", {
     message: "Added checks",
     checks: checks.map((check) => ({
       ...check,
-      steps: check.steps.map(({ action, testId, count }) => ({
+      steps: check.steps.map(({ action, testId, text, value }) => ({
         action,
         testId,
-        value: String(count ?? ""),
+        value: text ?? value,
       })),
     })),
   });
@@ -589,7 +608,13 @@ try {
   assert(requested?.generateChecks);
   assert.deepEqual(
     requested.testTargets?.map((target) => target.testId).sort(),
-    ["filter-all", "filter-urgent", "tasks-table"],
+    [
+      "filter-all",
+      "filter-urgent",
+      "tasks-search",
+      "tasks-summary",
+      "tasks-table",
+    ],
   );
   await saved();
   const withChecks = await read<Draft>();
@@ -618,8 +643,14 @@ try {
     await expect
       .poll(() => frame.locator("body").evaluate(() => window.innerWidth))
       .toBe(width);
-    await expect(tableRows).toHaveCount(4);
-    if (width === 390) await capture("tasks-mobile");
+    if (width === 390) {
+      const cards = frame.getByRole("list", { name: "Lista de registros" });
+      await expect(cards.getByRole("listitem")).toHaveCount(4);
+      await expect(table).toHaveCount(0);
+      await capture("tasks-mobile");
+    } else {
+      await expect(tableRows).toHaveCount(4);
+    }
   }
   const historyRows = await revisions();
   assert.deepEqual(
@@ -633,12 +664,15 @@ try {
   const dialog = page.getByRole("dialog", { name: "Comparar vistas" });
   const before = dialog.frameLocator("iframe").first();
   const after = dialog.frameLocator("iframe").last();
-  await expect(before.locator("header h1")).toHaveText("Example Tasks", {
+  await expect(before.locator("header h1")).toHaveText(localizedTitle, {
     timeout: 30000,
   });
   await expect(after.locator("header h1")).toHaveText("Tareas del equipo", {
     timeout: 30000,
   });
+  // Fit starts each comparison at half the available pane width. Explicitly
+  // select desktop before exercising the table and its visual styles.
+  await dialog.getByRole("button", { name: "Escritorio · 1280 px" }).click();
   await expect(after.getByTestId("filter-urgent")).toBeVisible();
   await expect(dialog.locator("iframe").first()).toHaveAttribute(
     "sandbox",
@@ -668,9 +702,16 @@ try {
   await dialog.getByRole("button", { name: "Visual", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await dialog.getByRole("button", { name: "Móvil · 390 px" }).click();
-  await expect(after.getByTestId("filter-urgent")).toBeVisible({
+  const mobileRecords = after.getByRole("list", { name: "Lista de registros" });
+  await expect(mobileRecords.getByRole("listitem")).toHaveCount(4, {
     timeout: 30000,
   });
+  await after.getByText("Filtros", { exact: true }).click();
+  const filter = after.getByRole("combobox", { name: "Mostrar" });
+  await filter.selectOption("urgent");
+  await expect(mobileRecords.getByRole("listitem")).toHaveCount(2);
+  await filter.selectOption("all");
+  await expect(mobileRecords.getByRole("listitem")).toHaveCount(4);
   await capture("tasks-compare-phone");
   await click("Cerrar comparación");
   await page.setViewportSize({ width: 1360, height: 880 });
@@ -686,7 +727,7 @@ try {
   await ready(1);
   await expect(tableRows).toHaveCount(4);
   await expect(frame.getByTestId("filter-urgent")).toHaveCount(0);
-  await expect(frame.locator("header h1")).toHaveText("Example Tasks");
+  await expect(frame.locator("header h1")).toHaveText(localizedTitle);
   assert.equal(prompts.length, 6);
   assert.equal(outputs.length, 0);
   assert.deepEqual(errors, []);

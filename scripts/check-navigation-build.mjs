@@ -39,7 +39,7 @@ const refreshScripts = new Set(
   report.earlyRefresh.assets.map(({ name }) => name),
 );
 const inlineScripts = [];
-for (let pos = 0; ; ) {
+for (let pos = 0; ;) {
   const open = html.indexOf("<script>", pos);
   if (open === -1) break;
   const start = open + "<script>".length;
@@ -367,6 +367,28 @@ for (const { name } of studioStyles) {
     throw new Error("Studio stylesheet missing from offline shell: " + name);
 }
 const assets = await readdir(join(outputDirectory, "assets"));
+function requireDeferredPanel(panel, initialAssets) {
+  const pattern = new RegExp(`^${panel}-[\\w-]{8}\\.js$`);
+  if (
+    !assets.some((file) => pattern.test(file)) ||
+    initialAssets.some(({ name }) =>
+      pattern.test(name.replace(/^assets\//, "")),
+    )
+  )
+    throw new Error(`Keep ${panel} available outside initial route loads`);
+}
+
+// Only a validated public quote definition needs either interactive renderer.
+for (const flow of ["public-quote-trial", "public-quote-wizard"])
+  requireDeferredPanel(flow, publicAssets);
+for (const panel of [
+  "integration-panel",
+  "history-panel",
+  "collection-runner",
+  "secrets-screen",
+  "versions-panel",
+])
+  requireDeferredPanel(panel, report.requestHome.assets);
 // A late base display utility must never hide a responsive shell control.
 // Both sheets must preserve the order that Tailwind gives these variants.
 for (const prefix of ["main-", "feature-utilities-"]) {

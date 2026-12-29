@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMessages } from "@/i18n/core";
-import { compareSolutionVersions } from "@savia/studio-shared/solution-package";
+import { compareSolutionVersions } from "@savia/studio-shared/solution-version";
 import { api } from "./api";
 
 const messages = {

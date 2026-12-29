@@ -1,5 +1,9 @@
 import type { ReactNode, ComponentProps, CSSProperties } from "react";
-import { sidebarSectionEndDropId } from "./sidebar-navigation-layout";
+import {
+  sidebarSectionEndDropId,
+  sidebarDragEvents,
+  type SidebarDragOptions,
+} from "./sidebar-drag-events";
 import {
   closestCenter,
   DndContext,
@@ -22,10 +26,7 @@ import { CSS } from "@dnd-kit/utilities";
 // The visibility control is only rendered in organizer mode.
 export { Switch } from "@/components/ui/switch";
 
-export type FrameProps = Pick<
-  ComponentProps<typeof DndContext>,
-  "onDragStart" | "onDragEnd" | "onDragCancel" | "onDragOver"
-> & {
+export type FrameProps = SidebarDragOptions & {
   items: string[];
   endZone: ReactNode;
   endActive: boolean;
@@ -38,7 +39,7 @@ export function Frame({
   endZone,
   endActive,
   overlay,
-  ...events
+  ...drag
 }: FrameProps) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -52,7 +53,7 @@ export function Frame({
 
   return (
     <DndContext
-      {...events}
+      {...sidebarDragEvents(drag)}
       collisionDetection={closestCenter}
       sensors={sensors}
     >

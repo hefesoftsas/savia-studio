@@ -1,3 +1,4 @@
+import { releaseUiPlugin } from "./build/release-ui.ts";
 import { routeStyles } from "./build/route-styles.ts";
 import { routerBundles } from "./build/router-surface.ts";
 import { workspaceModulesPlugin } from "./build/workspace-modules.ts";
@@ -61,6 +62,7 @@ export default defineConfig({
     ? { "import.meta.env.VITE_SAVIA_API_URL": "undefined" }
     : undefined,
   plugins: [
+    releaseUiPlugin(),
     {
       name: "savia-boot-splash",
       transformIndexHtml: {

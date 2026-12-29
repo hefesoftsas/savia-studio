@@ -190,6 +190,13 @@ it("matches resolved package paths rather than .bun peer-dependency directory na
   ).toBeUndefined();
 });
 
+it("keeps Scalar's pinned Tailwind merger with its optional consumer", () => {
+  const module = "/repo/node_modules/.bun/tailwind-merge@";
+  const suffix = "/node_modules/tailwind-merge/dist/bundle-mjs.mjs";
+  expect(saviaManualChunk(module + "3.5.0" + suffix)).toBeUndefined();
+  expect(saviaManualChunk(module + "3.6.0" + suffix)).toBe("ui-base");
+});
+
 it("keeps public controls and private session hooks in separate chunks", () => {
   const resolve = (path: string) =>
     adminModuleChunk("/repo/apps/admin/src/" + path);
@@ -245,20 +252,24 @@ it("groups only the private React Admin contexts and query client dependencies",
 
 it("groups the small static list icons without bundling the configurable catalog", () => {
   const root = "/repo/node_modules/lucide-react/dist/esm/icons/";
-  for (const icon of [
-    "boxes",
-    "arrow-down-a-z",
-    "check",
-    "circle-check",
-    "save",
-    "table-2",
-  ]) {
+  for (const icon of ["boxes", "arrow-down-a-z", "circle-check", "table-2"]) {
     const path = root + icon + ".mjs";
     expect(saviaManualChunk(path)).toBe("list-icons");
     expect(saviaManualChunk(path + "?savia-configurable-icon")).toBeUndefined();
   }
   // Both public meetings and private tools share these actions.
-  for (const icon of ["copy", "share-2"]) {
+  for (const icon of [
+    "arrow-up-right",
+    "check",
+    "copy",
+    "ellipsis",
+    "paperclip",
+    "pencil",
+    "play",
+    "save",
+    "share-2",
+    "upload",
+  ]) {
     expect(saviaManualChunk(root + icon + ".mjs")).toBe("icons");
   }
   expect(saviaManualChunk(root + "rocket.mjs")).toBeUndefined();
@@ -383,7 +394,7 @@ it("shares the collection and keyboard focus helpers without pulling full menus 
 
 it("combines only static Pages home icons and leaves configurable copies lazy", () => {
   const root = "/repo/node_modules/lucide-react/dist/esm/icons/";
-  for (const name of ["bookmark", "folder-plus", "info", "play", "upload"]) {
+  for (const name of ["bookmark", "folder-plus", "info"]) {
     const file = root + name + ".mjs";
     expect(saviaManualChunk(file)).toBe("pages-icons");
     expect(saviaManualChunk(file + "?savia-configurable-icon")).toBeUndefined();
@@ -391,22 +402,65 @@ it("combines only static Pages home icons and leaves configurable copies lazy", 
   expect(saviaManualChunk(root + "file-plus-corner.mjs")).toBeUndefined();
 });
 
+it("keeps Pages retry entries outside their normal route chunk", () => {
+  const root = "/repo/apps/admin/src/features/pages/";
+  const group = saviaCodeSplitting.groups[1]!.name;
+  if (typeof group !== "function") throw new Error("Missing chunk resolver");
+  for (const [file, chunk] of [
+    ["pages-page.tsx", "pages-page"],
+    ["pages-sidebar.tsx", "pages-home"],
+  ]) {
+    expect(group(root + file)).toBe(chunk);
+    expect(group(root + file + "?pages-retry")).toBeNull();
+  }
+});
+
 it("groups only the shell extension contracts and the static download icon", () => {
-  for (const file of [
-    "packages/studio-shared/src/extension-registry-view.ts",
-    "packages/studio-shared/src/plugin-api.ts",
-  ])
-    expect(adminModuleChunk("/repo/" + file)).toBe("session-hooks");
+  expect(
+    adminModuleChunk(
+      "/repo/packages/studio-shared/src/extension-registry-view.ts",
+    ),
+  ).toBe("session-hooks");
+  expect(
+    adminModuleChunk("/repo/packages/studio-shared/src/plugin-api.ts"),
+  ).toBeUndefined();
   for (const file of ["index", "runtime"])
     expect(
       adminModuleChunk(`/repo/packages/release-catalog/src/${file}.ts`),
-    ).toBe("workspace-registry");
+    ).toBeUndefined();
   expect(
     adminModuleChunk("/repo/packages/release-catalog/src/solution.ts"),
   ).toBeUndefined();
   const icon = "/repo/node_modules/lucide-react/dist/esm/icons/download.mjs";
   expect(saviaManualChunk(icon)).toBe("loading-ui");
   expect(saviaManualChunk(icon + "?savia-configurable-icon")).toBeUndefined();
+});
+
+it("groups shared navigation helpers while keeping configurable icons independent", () => {
+  for (const file of [
+    "hooks/use-mobile.ts",
+    "hooks/create-media-query-hook.ts",
+  ])
+    expect(adminModuleChunk("/repo/apps/admin/src/" + file)).toBe("ui-base");
+  expect(
+    adminModuleChunk("/repo/apps/admin/src/api/embedded-transport.ts"),
+  ).toBe("session-hooks");
+  expect(
+    adminModuleChunk("/repo/apps/admin/src/components/tour/guided-tour.tsx"),
+  ).toBe("boot-primitives");
+  const icons = "/repo/node_modules/lucide-react/dist/esm/icons/";
+  for (const name of [
+    "bot",
+    "database",
+    "folder-open",
+    "search",
+    "x",
+    "puzzle",
+  ]) {
+    const icon = icons + name + ".mjs";
+    expect(saviaManualChunk(icon)).toBe("icons");
+    expect(saviaManualChunk(icon + "?savia-configurable-icon")).toBeUndefined();
+  }
 });
 
 it("groups Office storage marks and format helpers without the editor or unrelated icons", () => {
@@ -433,11 +487,10 @@ it("groups Office storage marks and format helpers without the editor or unrelat
     expect(adminModuleChunk(id)).toBeUndefined();
 });
 
-it("ships session hooks, private contexts and extension contracts in one request", async () => {
+it("ships session hooks, private contexts and registry values in one request", async () => {
   const files = [
     "/repo/apps/admin/src/api/api-client.ts",
     "/repo/node_modules/ra-core/dist/auth/usePermissions.js",
-    "/repo/packages/studio-shared/src/plugin-api.ts",
     "/repo/packages/studio-shared/src/extension-registry-view.ts",
   ];
   const entry = "/repo/entry.js";
@@ -489,7 +542,6 @@ it("keeps positioned labels separate from shared form controls and private hooks
     expect(adminModuleChunk("/repo/" + path)).toBe("positioned-labels");
   for (const file of [
     "components/ui/input.tsx",
-    "features/bookings/booking-access-messages.ts",
     "features/pages/pages-sidebar-messages.ts",
   ]) {
     expect(adminModuleChunk("/repo/apps/admin/src/" + file)).toBe(
@@ -498,13 +550,28 @@ it("keeps positioned labels separate from shared form controls and private hooks
   }
   expect(
     adminModuleChunk(
+      "/repo/apps/admin/src/features/bookings/booking-access-messages.ts",
+    ),
+  ).toBeUndefined();
+  expect(
+    adminModuleChunk(
+      "/repo/apps/admin/src/features/studio-engine/compact-brand-icon-data.ts",
+    ),
+  ).toBeUndefined();
+  expect(
+    saviaManualChunk(
+      "/repo/apps/admin/src/features/studio-engine/compact-brand-icon.ts",
+    ),
+  ).toBeUndefined();
+  expect(
+    adminModuleChunk(
       "/repo/node_modules/@radix-ui/react-popover/dist/index.mjs",
     ),
   ).toBeUndefined();
   for (const icon of ["arrow-up", "arrow-down"]) {
     const path =
       "/repo/node_modules/lucide-react/dist/esm/icons/" + icon + ".mjs";
-    expect(saviaManualChunk(path)).toBe("sort-arrows");
+    expect(saviaManualChunk(path)).toBe("icons");
     expect(saviaManualChunk(path + "?savia-configurable-icon")).toBeUndefined();
   }
 });

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { mkdir, mkdtemp, open, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -6,7 +5,6 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { DOMParser, onErrorStopParsing } from "@xmldom/xmldom";
 import {
   OperatorError,
@@ -26,6 +24,7 @@ import {
   type RunnerInference,
 } from "@savia/companion/runner-tasks";
 import { version } from "../package.json";
+import { runNativeInference } from "./inference";
 
 const configPath =
   process.env.SAVIA_RUNNER_CONFIG ||
@@ -36,11 +35,10 @@ const configPath =
   );
 const helperPath =
   process.env.SAVIA_RUNNER_INFERENCE ||
-  fileURLToPath(new URL("./savia-runner-inference", import.meta.url));
+  join(dirname(process.execPath), "savia-runner-inference");
 const pollIntervalMs = 5_000;
 const retryIntervalMs = 15_000;
 const maxConfigBytes = 4096;
-const maxHelperResponseBytes = 3 * 1024 * 1024;
 
 async function loadConfig(): Promise<RunnerConfig> {
   try {
@@ -158,53 +156,15 @@ function infer<T>(
   args: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const fail = () => reject(new Error("Native Runner inference failed."));
-    if (signal?.aborted) return fail();
-    // A process group lets cancellation stop the converter along with its parent.
-    const child = spawn(helperPath, [], {
-      detached: true,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    const kill = () => {
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH")
-          child.kill("SIGKILL");
-      }
-    };
-    const timeout = setTimeout(kill, 75_000);
-    signal?.addEventListener("abort", kill, { once: true });
-    const chunks: Buffer[] = [];
-    let length = 0;
-    child.stdout.on("data", (chunk: Buffer) => {
-      length += chunk.length;
-      if (length > maxHelperResponseBytes) kill();
-      else chunks.push(chunk);
-    });
-    child.stdin.on("error", kill);
-    child.on("error", fail);
-    child.on("close", (code) => {
-      clearTimeout(timeout);
-      signal?.removeEventListener("abort", kill);
-      if (code !== 0 || signal?.aborted || length > maxHelperResponseBytes)
-        return fail();
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as T);
-      } catch {
-        fail();
-      }
-    });
-    child.stdin.end(JSON.stringify({ operation, args }));
-  });
+  return runNativeInference<T>(helperPath, operation, args, signal);
 }
 
-async function localCapabilities() {
+async function localCapabilities(signal?: AbortSignal) {
   const [ai, conversion] = await Promise.all([
-    infer<boolean>("runner_ai_ready").catch(() => false),
-    infer<boolean>("runner_audio_conversion_ready").catch(() => false),
+    infer<boolean>("runner_ai_ready", {}, signal).catch(() => false),
+    infer<boolean>("runner_audio_conversion_ready", {}, signal).catch(
+      () => false,
+    ),
   ]);
   return { ai: ai === true, conversion: conversion === true };
 }
@@ -253,8 +213,8 @@ function taskRegistry({
 async function run(config: RunnerConfig, once: boolean): Promise<void> {
   const stop = new AbortController();
   const requestStop = () => stop.abort();
-  process.once("SIGTERM", requestStop);
-  process.once("SIGINT", requestStop);
+  process.on("SIGTERM", requestStop);
+  process.on("SIGINT", requestStop);
   try {
     await verifyConnection(config);
     let nextProbe = 0;
@@ -262,7 +222,7 @@ async function run(config: RunnerConfig, once: boolean): Promise<void> {
     if (!once) console.log("Savia Runner is polling for jobs.");
     while (!stop.signal.aborted) {
       if (Date.now() >= nextProbe) {
-        capabilities = await localCapabilities();
+        capabilities = await localCapabilities(stop.signal);
         nextProbe = Date.now() + 30_000;
       }
       if (stop.signal.aborted) break;

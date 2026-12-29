@@ -1,3 +1,4 @@
+import { createExtensionRegistry } from "@savia/studio-shared/extension-package";
 import { migrationStatements } from "./migration-statements";
 import { makeConfig } from "@savia/studio-shared/metadata";
 import deploymentWorker, {
@@ -216,20 +217,24 @@ async function api(
   };
 }
 
+function zipForm(zip: Uint8Array, name: string) {
+  const form = new FormData();
+  form.set(
+    "file",
+    new File([zip as BlobPart], name, { type: "application/zip" }),
+  );
+  return form;
+}
+
 async function uploadZip(
   tenant: string,
   zip: Uint8Array,
   name = "plugin.zip",
   env: typeof platform.env = platform.env,
 ): Promise<Response> {
-  const form = new FormData();
-  form.set(
-    "file",
-    new File([zip as BlobPart], name, { type: "application/zip" }),
-  );
   return app(tenant).request(
     "http://localhost/api/plugin-store/upload",
-    { method: "POST", body: form },
+    { method: "POST", body: zipForm(zip, name) },
     env,
   );
 }
@@ -1324,6 +1329,118 @@ describe("plugin store por tenant", () => {
     expect(
       body.data.find((entry) => entry.manifest.id === "custom.catalog-legacy"),
     ).toMatchObject({ screens: [] });
+  });
+
+  it("replaces a compiled plugin only in the workspace that installs its named Store route", async () => {
+    const id = "custom.route-override";
+    const extensionRegistry = createExtensionRegistry([
+      {
+        manifest: {
+          format: "savia.extension",
+          formatVersion: 1,
+          id,
+          version: "1.0.0",
+          label: "Compiled dashboard",
+          description: "Compiled release fixture",
+          requires: [],
+          apiVersion: 1,
+        },
+      },
+    ]);
+    // Reuse both routers throughout the test, including after upload and revocation.
+    function workspace(tenant: string) {
+      const router = createStudioApp(tenant, {
+        seedObjects: [],
+        extensionRegistry,
+      });
+      const request = async (path: string, init?: RequestInit) => {
+        const response = await router.request(
+          "/api/" + path,
+          init,
+          platform.env,
+        );
+        expect(response.status, await response.clone().text()).toBe(200);
+        return response;
+      };
+      return {
+        upload: (zip: Uint8Array) =>
+          request("plugin-store/upload", {
+            method: "POST",
+            body: zipForm(zip, "dashboard.zip"),
+          }),
+        install: () =>
+          request("extensions/" + id + "/install", { method: "POST" }),
+        setEnabled: (enabled: boolean) =>
+          request("extensions/" + id, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ enabled }),
+          }),
+        async catalog() {
+          const { data } = (await (await request("extensions")).json()) as {
+            data: Array<{ manifest: { id: string } }>;
+          };
+          return data.filter((entry) => entry.manifest.id === id);
+        },
+        async routes() {
+          const { pluginNavigation } = (await (
+            await request("objects")
+          ).json()) as {
+            pluginNavigation?: { routeScreens?: Array<{ pluginId: string }> };
+          };
+          return (pluginNavigation?.routeScreens ?? []).filter(
+            (screen) => screen.pluginId === id,
+          );
+        },
+      };
+    }
+
+    const first = workspace("named-override-first");
+    const other = workspace("named-override-other");
+    await Promise.all([first.install(), other.install()]);
+    const compiled = await other.catalog();
+    expect(compiled).toMatchObject([
+      {
+        manifest: { version: "1.0.0" },
+        installed: { version: "1.0.0", enabled: true },
+      },
+    ]);
+    expect(await first.catalog()).toEqual(compiled);
+    expect(await first.routes()).toEqual([]);
+
+    const screen = { id: "overview", path: "overview", label: "Overview" };
+    await first.upload(
+      pluginZip({
+        manifest: { id, version: "2.0.0" },
+        store: { format: "savia.store", formatVersion: 1, screens: [screen] },
+      }),
+    );
+    expect(await first.catalog()).toMatchObject([
+      {
+        manifest: { version: "2.0.0" },
+        shadowed: true,
+        store: true,
+        installed: { version: "1.0.0" },
+      },
+    ]);
+    expect(await first.routes()).toEqual([]);
+    await first.install();
+    expect(await first.routes()).toMatchObject([
+      { ...screen, pluginId: id, version: "2.0.0" },
+    ]);
+    expect(await other.catalog()).toEqual(compiled);
+    expect(await other.routes()).toEqual([]);
+    await first.setEnabled(false);
+    expect(await first.routes()).toEqual([]);
+    expect(await first.catalog()).toMatchObject([
+      { installed: { version: "2.0.0", enabled: false } },
+    ]);
+    await first.setEnabled(true);
+    expect(await first.routes()).toMatchObject([
+      { ...screen, pluginId: id, version: "2.0.0" },
+    ]);
+    expect(await other.catalog()).toEqual(compiled);
+    expect(await other.routes()).toEqual([]);
   });
 
   it("keeps installed screen bindings until a newer ZIP is installed", async () => {

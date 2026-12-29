@@ -10,14 +10,6 @@ import {
   Trash2,
 } from "lucide-react";
 import { useAppServices } from "@/features/assistant/assistant-context";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { useMessages } from "@/i18n/core";
 import { useDeferredMenu } from "@/components/admin/use-deferred-menu";
 import { pagesSidebarMessages } from "./pages-sidebar-messages";
@@ -27,6 +19,11 @@ import "./pages.css";
 
 const loadPageCreateOptions = () =>
   import("./page-create-options").then((module) => module.PageCreateOptions);
+const loadPageDeleteDialog = () =>
+  import("./pages-delete-dialog").then((module) => module.PagesDeleteDialog);
+function preparePageDeleteDialog() {
+  void loadPageDeleteDialog().catch(() => undefined);
+}
 
 export function PageCreateMenu({
   parentId,
@@ -88,6 +85,11 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
   const [deleteTarget, setDeleteTarget] = useState<PageSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
+  const [DeleteDialog, setDeleteDialog] =
+    useState<typeof import("./pages-delete-dialog").PagesDeleteDialog>();
+  const [deleteLoadError, setDeleteLoadError] = useState(false);
+  const deleteTrigger = useRef<HTMLButtonElement | null>(null);
+  const deleteTitle = useRef("");
   const { client, pages, error, loading, refresh } = usePagesIndex(
     apiClient,
     open || active,
@@ -196,9 +198,22 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
               className="pages-tree-action pages-tree-delete"
               aria-label={`${t("Delete item")} ${page.title}`}
               title={`${t("Delete item")} ${page.title}`}
-              onClick={() => {
+              onPointerEnter={preparePageDeleteDialog}
+              onFocus={preparePageDeleteDialog}
+              onClick={(event) => {
+                deleteTrigger.current = event.currentTarget;
+                deleteTitle.current = page.title;
+                setDeleteLoadError(false);
                 setDeleteError(false);
                 setDeleteTarget(page);
+                if (!DeleteDialog)
+                  void loadPageDeleteDialog().then(
+                    (dialog) => setDeleteDialog(() => dialog),
+                    () => {
+                      setDeleteTarget(null);
+                      setDeleteLoadError(true);
+                    },
+                  );
               }}
             >
               <Trash2 size={14} aria-hidden />
@@ -281,38 +296,23 @@ export function PagesSidebar({ onNavigate }: { onNavigate(): void }) {
           )}
         </div>
       )}
-      <Dialog
-        open={deleteTarget !== null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && !deleting) setDeleteTarget(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("Delete")}</DialogTitle>
-            <DialogDescription>
-              {deleteTarget?.title}: {t("Delete hint")}
-            </DialogDescription>
-          </DialogHeader>
-          {deleteError && <p role="alert">{t("Unavailable")}</p>}
-          <div className="flex justify-end gap-2">
-            <Button
-              variant="outline"
-              disabled={deleting}
-              onClick={() => setDeleteTarget(null)}
-            >
-              {t("Cancel")}
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={deleting}
-              onClick={() => void deletePage()}
-            >
-              {t("Delete")}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {deleteLoadError && <p role="alert">{t("Unavailable")}</p>}
+      {DeleteDialog && (
+        <DeleteDialog
+          open={deleteTarget !== null}
+          title={deleteTarget?.title ?? deleteTitle.current}
+          deleting={deleting}
+          error={deleteError}
+          onClose={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+          onDelete={() => void deletePage()}
+          onCloseAutoFocus={() => {
+            if (deleteTrigger.current?.isConnected)
+              deleteTrigger.current.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

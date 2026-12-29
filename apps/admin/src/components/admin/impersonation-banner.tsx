@@ -9,7 +9,7 @@ import {
   type SaviaUserIdentity,
 } from "@/auth/auth-session";
 import { reloadAfterPrincipalChange } from "@/auth/session-generation";
-import { IdentityClient } from "@/api/identity-client";
+import { stopImpersonation } from "@/api/stop-impersonation";
 import { useOptionalAppServices } from "@/features/assistant/assistant-context";
 import { useMessages } from "@/i18n/core";
 import { shellUiMessages } from "@/i18n/locales/shell-ui";
@@ -83,7 +83,7 @@ export function ImpersonationBanner() {
     setExiting(true);
     setError(null);
     try {
-      await new IdentityClient(services.apiClient).stopImpersonation();
+      await stopImpersonation(services.apiClient);
       broadcastImpersonationChange();
       reloadAfterPrincipalChange("#/users");
     } catch {

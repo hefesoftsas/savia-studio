@@ -4,10 +4,9 @@ import Logs from "lucide-react/icons/logs";
 import MapIcon from "lucide-react/icons/map";
 import PlusCircle from "lucide-react/icons/plus-circle";
 import Workflow from "lucide-react/icons/workflow";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAuth } from "@/components/auth-context";
-import { FlowCostUsageCard } from "@/components/flow-cost-usage";
 import { InsetError } from "@/components/inset-error";
 import { InsetLoading } from "@/components/inset-loading";
 import { InsetLayout } from "@/components/layouts/inset-layout";
@@ -20,18 +19,25 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { CreateWorkflowDialog } from "@/components/workflow/create-workflow-dialog";
 import { useOrgUrl } from "@/hooks/use-org-url";
 import { usePageBreadcrumbs } from "@/hooks/use-page";
 import { useDashboard } from "@/services/dashboard-service";
 import { createWorkflow, useWorkflows } from "@/services/workflow-catalog";
-import { useFlowsMessages } from "@/savia/messages";
+import { useFlowsMessages } from "@/savia/core-messages";
 
 import {
   getLoadedWorkflowsPage,
   loadWorkflowsPage,
   loadTemplatesPage,
 } from "./workflows-loader";
+
+const CreateWorkflowDialog = lazy(async () => ({
+  default: (await import("@/components/workflow/create-workflow-dialog"))
+    .CreateWorkflowDialog,
+}));
+const FlowCostUsageCard = lazy(async () => ({
+  default: (await import("@/components/flow-cost-usage")).FlowCostUsageCard,
+}));
 
 export function DashboardPage() {
   const t = useFlowsMessages();
@@ -140,7 +146,11 @@ export function DashboardPage() {
         </CardContent>
       </Card>
 
-      {canManage ? <FlowCostUsageCard /> : null}
+      {canManage ? (
+        <Suspense fallback={<p role="status">{t("Loading...")}</p>}>
+          <FlowCostUsageCard />
+        </Suspense>
+      ) : null}
 
       {/* Stats Grid */}
       <div className="grid gap-4 md:grid-cols-2 mb-6">
@@ -209,12 +219,14 @@ export function DashboardPage() {
       </div>
 
       {canManage && isCreateDialogOpen !== undefined ? (
-        <CreateWorkflowDialog
-          key={orgId}
-          open={isCreateDialogOpen}
-          onOpenChange={setIsCreateDialogOpen}
-          onCreateWorkflow={handleCreateWorkflow}
-        />
+        <Suspense fallback={<span role="status">{t("Loading...")}</span>}>
+          <CreateWorkflowDialog
+            key={orgId}
+            open={isCreateDialogOpen}
+            onOpenChange={setIsCreateDialogOpen}
+            onCreateWorkflow={handleCreateWorkflow}
+          />
+        </Suspense>
       ) : null}
     </InsetLayout>
   );

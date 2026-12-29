@@ -373,8 +373,10 @@ should contain only source and synthetic preview data you want in the draft.
 5. Choose **Try changes**. The interactive preview uses the clean source.
    **Responsive** fits the available pane. **Desktop** (1280 px), **Tablet**
    (768 px) and **Mobile** (390 px) use real layout widths for media queries.
-   A narrow pane scales the outside of the frame. Switching device in a clean
-   preview runs the checks again at the selected width.
+   A narrow pane scales the outside of the frame. As you drag a split pane,
+   Studio applies its latest usable size on the next animation frame, keeping
+   the plugin mounted. Switching device in a clean preview runs the checks
+   again at the selected width.
 6. Review the proposed files in Chat or choose **Download diff**. The
    [local comparison tool](#compare-drafts-locally) can replay a patch
    against the same base. Once checks pass, **Apply changes** or **Apply to
@@ -401,10 +403,17 @@ open the printed `tasks-starter.json`. This local copy uses the example's
 retained source, four fictional records and stable test IDs in its private
 Workbench. Select the table and ask Runner to add an **Urgent** filter with
 the value `urgent` for names starting with `Urgente`. Keep the **All** filter
-with value `all`. After applying the proposal, request a check that counts
-four rows in `tasks-table`, clicks `filter-urgent`, counts two rows, clicks
-`filter-all` and counts four again. Compare the result to version 1 and
-restore the original draft. This workflow requires no publication or activation.
+with value `all`. In Desktop, switch between `filter-urgent` and `filter-all`
+and check that `tasks-table` shows two rows and then four. In Mobile, use
+**Filters** to check the same result in the card list.
+
+For a generated check that runs at every width, ask Runner to fill
+`tasks-search` with `Urgente` and then clear it. Check the full text of
+`tasks-summary` before, during and after the search. In Spanish the summary
+changes from `4 registros · Valores` to `2 registros · Valores` and back.
+A check targeting a desktop-only table will fail on a phone. Compare the
+result to version 1 and restore the original draft. This workflow requires
+no publication or activation.
 
 ### Run automatic browser checks
 

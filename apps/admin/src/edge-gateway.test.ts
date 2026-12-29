@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+  parseStudioPluginPath,
+  studioPluginHref,
+} from "@savia/studio-shared/plugin-screens";
 import { TENANT_SLUG_HEADER } from "@savia/tenant-host/tenant-host";
 
 import {
@@ -51,6 +55,55 @@ describe("edge gateway", () => {
     expect(isServicePath("/llms.txt?lang=en")).toBe(true);
     expect(isServicePath("/llms.txt-guide")).toBe(false);
     expect(isServicePath("/s/0123456789abcdef")).toBe(true);
+  });
+
+  it("keeps injected screens, public links and signed plugin requests separate across tenants", async () => {
+    const assets = {
+      fetch: vi.fn(
+        async (req: Request) => new Response(new URL(req.url).pathname),
+      ),
+    };
+    const api = {
+      fetch: vi.fn(async (req: Request) =>
+        Response.json({
+          url: req.url,
+          tenant: req.headers.get(TENANT_SLUG_HEADER),
+        }),
+      ),
+    };
+    const env = { API: api, ASSETS: assets, CANONICAL_HOST: "savia.example" };
+    const screen = { pluginId: "custom.warm", path: "routes/route-one" };
+    const href = studioPluginHref(9781, screen);
+    const origin = "https://alice.savia.example";
+    const route = new URL(href, origin);
+    expect(parseStudioPluginPath(route.pathname)).toEqual(screen);
+    const request = (url: string) =>
+      gatewayFetch(
+        new Request(url, {
+          headers: { [TENANT_SLUG_HEADER]: "forged" },
+        }),
+        env,
+      );
+    const entry =
+      "/api/public/plugin-store/custom.warm/entry?tenant=tenant%3A9781&version=1.0.0&signature=fixture";
+    const [spa, page, code, catalog, root] = await Promise.all([
+      request(route.href),
+      request(origin + "/public/pages/shared/child"),
+      request(origin + entry),
+      request("https://bob.savia.example/v1/studio/9782/api/objects"),
+      request(
+        "https://savia.example/api/public/plugin-store/shell-bootstrap.js",
+      ),
+    ]);
+    expect(await spa.text()).toBe(route.pathname);
+    expect(await page.text()).toBe("/public/pages/shared/child");
+    expect(page.headers.get("Cache-Control")).toBe("no-store");
+    expect(page.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(await code.json()).toEqual({ url: origin + entry, tenant: "alice" });
+    expect(await catalog.json()).toMatchObject({ tenant: "bob" });
+    expect(await root.json()).toMatchObject({ tenant: null });
+    expect(assets.fetch).toHaveBeenCalledTimes(2);
+    expect(api.fetch).toHaveBeenCalledTimes(3);
   });
 
   it("serves admin assets without invoking the API service", async () => {

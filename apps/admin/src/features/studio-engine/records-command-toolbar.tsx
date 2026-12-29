@@ -1,6 +1,5 @@
 import { createPortal } from "react-dom";
 import { useMessages } from "@/i18n/core";
-import { automationMessages } from "@/i18n/locales/automation";
 import { recordListMessages } from "@/i18n/locales/record-list";
 import { studioWorkspaceMessages } from "@/i18n/locales/studio-workspace";
 import { preloadablePage } from "@/preloadable-page";
@@ -64,7 +63,7 @@ function ImportButton({
 }) {
   const [open, setOpen] = useState(false);
   const mobile = useIsMobile();
-  const t = useMessages(automationMessages);
+  const t = useMessages(recordListMessages);
   const label = t(transfer ? "Importar y exportar" : "Importar");
   return (
     <>

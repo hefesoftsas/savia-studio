@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { compareSolutionVersions } from "../src/solution-package";
+import { compareSolutionVersions as compareVersion } from "../src/solution-version";
+
+it("keeps the package export compatible with the standalone version helper", () => {
+  expect(compareSolutionVersions).toBe(compareVersion);
+});
 
 describe("canonical semantic version ordering", () => {
   it.each([

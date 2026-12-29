@@ -1,3 +1,4 @@
+import "@/i18n/locales/notification-inbox";
 import { useRef, useState } from "react";
 import { useTranslate } from "ra-core";
 import { getSessionGeneration } from "@/auth/session-scope";

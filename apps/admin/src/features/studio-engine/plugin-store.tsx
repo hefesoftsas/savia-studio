@@ -22,7 +22,7 @@ import {
   type StoreCategory,
 } from "./plugin-store-categories";
 import { PLUGIN_STORE_MAX_BULK_PLUGINS } from "@savia/studio-shared/plugin-store-limits";
-import { compareSolutionVersions } from "@savia/studio-shared/solution-package";
+import { compareSolutionVersions } from "@savia/studio-shared/solution-version";
 import { useAppLocale, useMessages } from "@/i18n/core";
 import { automationMessages } from "@/i18n/locales/automation";
 import {

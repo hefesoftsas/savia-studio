@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { z } from "zod";
+import type { Diagnostic } from "./collection-outbox-schema";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,34 +14,6 @@ import { useSessionGeneration } from "@/auth/session-scope";
 import { useSessionReadsPaused } from "@/auth/logout-progress";
 import { useMessages } from "@/i18n/core";
 import { collectionOutboxMessages } from "./collection-outbox-messages";
-
-const diagnosticSchema = z.object({
-  pending: z.number().int().nonnegative(),
-  failed: z.number().int().nonnegative(),
-  oldestPendingAgeMs: z.number().nonnegative().nullable(),
-  oldestFailedAgeMs: z.number().nonnegative().nullable(),
-  failures: z.array(
-    z.object({
-      id: z.string().max(128),
-      collection: z.string().max(256),
-      operation: z.enum(["created", "updated", "deleted", "restored"]),
-      attempts: z.number().int().nonnegative(),
-      ageMs: z.number().nonnegative(),
-      reviewable: z.boolean().optional().default(false),
-      cause: z.object({
-        category: z.enum([
-          "admission_rejected",
-          "transport_unavailable",
-          "unknown",
-        ]),
-        httpStatus: z.number().int().min(400).max(599).optional(),
-      }),
-    }),
-  ),
-  nextCursor: z.string().max(256).nullable(),
-  recovery: z.enum(["blocked", "review"]).optional().default("blocked"),
-});
-type Diagnostic = z.infer<typeof diagnosticSchema>;
 
 export function validCollectionRecoveryReason(reason: string): boolean {
   const trimmed = reason.trim();
@@ -169,11 +141,15 @@ function DiagnosticPanel({
       limit: "25",
     });
     if (cursor) query.set("cursor", cursor);
-    void client
-      .get<unknown>(`/v1/savia-flows/collection-outbox?${query}`, {
+    // The dashboard itself needs neither the diagnostic schema nor its
+    // validator. Fetch both in parallel with the first authorized read.
+    void Promise.all([
+      import("./collection-outbox-schema"),
+      client.get<unknown>(`/v1/savia-flows/collection-outbox?${query}`, {
         signal: controller.signal,
-      })
-      .then((data) => {
+      }),
+    ])
+      .then(([{ diagnosticSchema }, data]) => {
         if (!current) return;
         const parsed = diagnosticSchema.safeParse(data);
         if (!parsed.success) throw new Error("Invalid diagnostics");

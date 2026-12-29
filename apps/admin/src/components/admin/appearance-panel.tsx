@@ -1,3 +1,4 @@
+import "@/i18n/locales/appearance";
 import { ChevronDown, Moon, Palette, Sun } from "lucide-react";
 import { useState } from "react";
 import { useTranslate } from "ra-core";

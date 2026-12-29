@@ -1,4 +1,4 @@
-import { PublicQuoteTrial } from "./public-quote-trial";
+import { preloadablePage } from "@/preloadable-page";
 import { intlLocale, useMessages, useAppLocale } from "@/i18n/core";
 import { publicFormsMessages } from "@/i18n/locales/public-forms";
 import { useEffect, useState, type FormEvent } from "react";
@@ -10,7 +10,6 @@ import { formatRetryTime, retryDeadline } from "@/api/retry-after";
 import { retryIsBlocked, useRetryBlocked } from "@/hooks/use-retry-blocked";
 import "./public-forms.css";
 import { usePublicFormSubmission } from "./public-form-submission";
-import { PublicQuoteForm } from "./public-quote-wizard";
 import { PublicChoice } from "./public-choice";
 
 const publicQuotePresentation = z
@@ -110,6 +109,15 @@ const publicDefinition = z
 export type PublicFormDefinition = z.infer<typeof publicDefinition>;
 type Definition = PublicFormDefinition;
 
+// A record form or a revoked link needs neither of the optional quote flows.
+// These imports are static paths, never code or URLs supplied by a definition.
+const PublicQuoteForm = preloadablePage(async () => ({
+  default: (await import("./public-quote-wizard")).PublicQuoteForm,
+}));
+const PublicQuoteTrial = preloadablePage(async () => ({
+  default: (await import("./public-quote-trial")).PublicQuoteTrial,
+}));
+
 const connectionError = {
   message:
     "No se pudo cargar el formulario. Revisa tu conexión y vuelve a intentarlo.",
@@ -126,6 +134,11 @@ const LOAD_RATE_LIMIT_RETRY_MS = 15_000;
 
 /** Standalone entry: intentionally imports no admin services, session or local data modules. */
 export function PublicFormPage({ token }: { token: string }) {
+  // Never commit the previous form or CAPTCHA with a newly selected endpoint.
+  return <PublicFormSession key={token} token={token} />;
+}
+
+function PublicFormSession({ token }: { token: string }) {
   const t = useMessages(publicFormsMessages);
   const locale = useAppLocale();
   const [result, setResult] = useState<DefinitionResult>();
@@ -169,13 +182,20 @@ export function PublicFormPage({ token }: { token: string }) {
           };
         if (!response.ok) return connectionError;
         const parsed = publicDefinition.safeParse(await response.json());
-        return parsed.success
-          ? { definition: parsed.data }
-          : {
-              message:
-                "El formulario no está disponible. Pide un enlace nuevo a quien lo compartió.",
-              retryable: false,
-            };
+        if (!parsed.success)
+          return {
+            message:
+              "El formulario no está disponible. Pide un enlace nuevo a quien lo compartió.",
+            retryable: false,
+          };
+        const definition = parsed.data;
+        // Keep a slow or failed chunk on the same timeout and retry path as
+        // the anonymous definition. A retry must re-check the public grant.
+        if (definition.kind === "quote" && !signal.aborted) {
+          if (definition.previewTrial) await PublicQuoteTrial.preload();
+          else if (definition.presentation) await PublicQuoteForm.preload();
+        }
+        return { definition };
       },
       undefined,
       controller.signal,
