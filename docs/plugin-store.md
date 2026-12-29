@@ -951,7 +951,8 @@ operations alongside declared tools. The generated preset selects reads.
 Writes require individual selection and a matching caller grant.
 
 When a plugin has no callable operations, managers can inspect its installed
-version and visible named screen paths. This read exposes no configuration or
+version and visible named screen paths. A valid package without `store.json`
+returns its version with an empty screen list. This read exposes no configuration or
 credentials. To run custom business logic from a chat, declare supported
 actions and an MCP preset. Hidden screens and unpublished collections do
 not create record tools. Changing the installed version invalidates previous

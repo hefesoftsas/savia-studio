@@ -21,7 +21,12 @@ async function install(id: string, version: string, store: unknown) {
   await env.DB.batch([
     env.DB.prepare(
       "INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,store_json,entry_js,sha256,size_bytes) VALUES ('tenant:9471',?,?,?,?,'export default {}','test',17)",
-    ).bind(id, version, json, JSON.stringify(store)),
+    ).bind(
+      id,
+      version,
+      json,
+      store === undefined ? null : JSON.stringify(store),
+    ),
     env.DB.prepare(
       "INSERT INTO studio_extension_installations(tenant_id,id,version,manifest,enabled) VALUES ('tenant:9471',?,?,?,1) ON CONFLICT(tenant_id,id) DO UPDATE SET version=excluded.version,manifest=excluded.manifest,enabled=1",
     ).bind(id, version, json),
@@ -222,6 +227,28 @@ it("binds only visible tenant collections to selected versioned OAuth operations
     (await catalog(admin)).operations.some((op) => op.plugin === plugin),
   ).toBe(false);
   expect((await call(admin, freshUrl, fresh.name)).isError).toBe(true);
+});
+
+it("allows inspection of a manifest-only Store ZIP but rejects malformed Store configurations", async () => {
+  const basic = "custom.personal-planner";
+  await install(basic, "1.0.0", undefined);
+  await install("custom.broken", "1.0.0", { format: "broken" });
+  const admin = fixture("admin", true);
+  const { operations } = await catalog(admin);
+  const selected = operations.filter((op) => op.plugin === basic);
+  expect(selected).toHaveLength(1);
+  expect(selected[0]).toMatchObject({ write: false, public: false });
+  expect(operations.some((op) => op.plugin === "custom.broken")).toBe(false);
+  const url = await create([selected[0].id], "manifest-only");
+  const response = await call(admin, url, selected[0].name);
+  expect(JSON.parse(response.content[0].text)).toEqual({
+    plugin: basic,
+    version: "1.0.0",
+    screens: [],
+  });
+  expect((await call(fixture("viewer"), url, selected[0].name)).isError).toBe(
+    true,
+  );
 });
 
 it("exposes only safe UI plugin information to managers through OAuth", async () => {

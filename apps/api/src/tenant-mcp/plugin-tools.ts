@@ -59,7 +59,7 @@ export function tenantPluginTools(core: Tool[], context: PluginContext) {
       ),
     );
     for (const tool of pluginRecords(records, installed, screenObjects)) {
-      if (tool.plugin && !tool.plugin.startsWith("custom.personal-"))
+      if (tool.plugin && !profiles.get(tool.plugin)?.personalScreen)
         add(tool.plugin, {
           ...tool,
           description: tool.collection + " · " + tool.description,
@@ -69,9 +69,7 @@ export function tenantPluginTools(core: Tool[], context: PluginContext) {
 
   const declared = new Set(core.map((tool) => tool.plugin));
   for (const [plugin, profile] of profiles) {
-    const version = installed.get(plugin);
-    if (!version) continue;
-    const screen = profile.personalScreen;
+    const { version, personalScreen: screen } = profile;
     if (screen && availability) {
       const bind = (tool: Tool, alias = false) => {
         const id = ["personal", plugin, version, tool.id].join(":");
@@ -122,7 +120,7 @@ export function tenantPluginTools(core: Tool[], context: PluginContext) {
     if (
       includeInfo &&
       manager &&
-      !plugin.startsWith("custom.personal-") &&
+      !screen &&
       !declared.has(plugin) &&
       !grouped.has(plugin)
     ) {

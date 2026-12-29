@@ -58,9 +58,16 @@ type InstalledPluginRow = {
 
 export type PluginMcpProfile = {
   name: string;
+  version: string;
   personalScreen?: StoreJson["personalScreen"];
   pages: { id: string; path: string }[];
 };
+
+const personalPluginIds = new Set(
+  storeJsonSchema.shape.personalScreen
+    .unwrap()
+    .options.map((screen) => "custom.personal-" + screen),
+);
 
 function canExpose(action: StoreAction, policy?: AccessPolicy): boolean {
   if (action.kind !== "record-read")
@@ -115,8 +122,14 @@ export function pluginMcpServersForInstallation(
       if ("id" in screen) pages.push({ id: screen.id, path: screen.path });
     }
     if (objects.size) screenObjects?.set(row.id, objects);
+    if (
+      personalPluginIds.has(row.id) &&
+      row.id !== "custom.personal-" + personalScreen
+    )
+      return;
     profiles?.set(row.id, {
       name: sanitizeAssistantCopy(label, 100) || row.id,
+      version: row.version,
       personalScreen:
         personalScreen && row.id === "custom.personal-" + personalScreen
           ? personalScreen
@@ -128,12 +141,18 @@ export function pluginMcpServersForInstallation(
   let config;
   try {
     manifest = pluginStoreManifestSchema.parse(JSON.parse(row.manifest));
-    if (
-      manifest.id !== row.id ||
-      manifest.version !== row.version ||
-      !row.store_json
-    )
+    if (manifest.id !== row.id || manifest.version !== row.version) return [];
+    // Store ZIPs may omit store.json. A valid manifest permits inspection
+    // only, never action dispatch or a trusted solution handler.
+    if (row.store_json === null) {
+      if (!personalPluginIds.has(row.id))
+        profiles?.set(row.id, {
+          name: sanitizeAssistantCopy(manifest.label, 100) || row.id,
+          version: row.version,
+          pages: [],
+        });
       return [];
+    }
     const raw = JSON.parse(row.store_json);
     const parsed = storeJsonSchema.safeParse(raw);
     if (!parsed.success) {
