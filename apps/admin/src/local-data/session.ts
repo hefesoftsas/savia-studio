@@ -1,8 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { UserIdentity } from "ra-core";
 import {
   StaleIdentityError,
   type AuthSession,
+  type SaviaUserIdentity,
   type AuthPermissions,
 } from "../auth/auth-session";
 import type { BeginWorkspaceCheck } from "@/api/tenant-workspaces-client";
@@ -11,7 +11,7 @@ import { isOfflineError } from "@/offline/offline-error";
 const LEASE_MS = 12 * 60 * 60 * 1000;
 type Profile = {
   environment: string;
-  identity: UserIdentity;
+  identity: SaviaUserIdentity;
   permissions: AuthPermissions;
   expiresAt: number;
   revocationId?: string;
@@ -142,6 +142,7 @@ export async function offlineStudioLease(
   if (
     !record ||
     !("identity" in record) ||
+    record.identity.impersonation ||
     !record.studio?.ids.includes(tenantId)
   )
     return;
@@ -170,6 +171,16 @@ type LeaseSnapshot = {
 
 function revisionOf(record: LeaseSnapshot["record"]) {
   return record === undefined ? undefined : (record?.revocationId ?? null);
+}
+
+// Tabs entering the same view must agree on the marker. Keep the session
+// identifier itself, the target and all permissions out of browser storage.
+async function impersonationRevision(sessionId: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(sessionId),
+  );
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
 
 // A startup proof can finish while the private UI is downloading. Match the
@@ -299,7 +310,11 @@ export function createLocalSession(
     // A missing record or revocation marker takes precedence over memory.
     if (record !== undefined)
       cached = record && "identity" in record ? record : undefined;
-    if (!cached || cached.expiresAt <= Date.now())
+    if (
+      !cached ||
+      cached.identity.impersonation ||
+      cached.expiresAt <= Date.now()
+    )
       throw new Error(
         "Conecta para verificar tu acceso al espacio de trabajo.",
       );
@@ -326,23 +341,40 @@ export function createLocalSession(
       remote.getPermissions(),
     ]);
     assertCurrent(started);
+    // Impersonation is revocable on the server. Keep its proof in this
+    // document only and replace any previous offline identity with a marker.
+    const impersonation = (identity as SaviaUserIdentity).impersonation;
     const profile: Profile = {
       environment,
       identity,
       permissions,
-      expiresAt: Date.now() + LEASE_MS,
-      revocationId: record?.revocationId,
+      expiresAt: impersonation
+        ? Date.parse(impersonation.expiresAt)
+        : Date.now() + LEASE_MS,
+      revocationId: impersonation
+        ? await impersonationRevision(impersonation.sessionId)
+        : record?.revocationId,
     };
+    assertCurrent(started);
     if (record !== undefined)
       try {
         await updateProfile(environment, (current) => {
           // Two tabs may provision the same account together. A late
           // response from a different owner or policy must not replace it.
           if (
+            impersonation &&
+            current &&
+            !("identity" in current) &&
+            current.revocationId === profile.revocationId
+          )
+            return current;
+          if (
             wasRevoked(record, current ?? null) &&
             !sameOwner(current, profile)
           )
             throw new StaleLeaseError();
+          if (impersonation)
+            return { environment, revocationId: profile.revocationId! };
           // Renewing the identity alone cannot extend the catalog proof.
           if (sameOwner(current, profile)) profile.studio = current.studio;
           return profile;
@@ -352,7 +384,7 @@ export function createLocalSession(
         /* Online authentication still succeeds without persistence. */
       }
     assertCurrent(started);
-    cached = profile;
+    cached = impersonation ? undefined : profile;
     verified = profile;
     try {
       onVerified?.(permissions);
@@ -381,6 +413,13 @@ export function createLocalSession(
     // restart. Join the same scoped verification instead of racing it with
     // a second identity request, even when a prior lease has time left.
     if (renewal || remote.needsIdentityVerification) return renewLease(scope);
+    if (
+      verified?.identity.impersonation &&
+      verified.expiresAt > Date.now() &&
+      (scope.record === undefined ||
+        scope.record?.revocationId === verified.revocationId)
+    )
+      return;
     try {
       read(scope);
     } catch {
@@ -459,6 +498,9 @@ export function createLocalSession(
         });
       };
     },
+    get workspaceNavigationPending() {
+      return remote.workspaceNavigationPending;
+    },
     login: (destination) => remote.login(destination),
     checkOfflineLease: async (principalId, permissions) => {
       const profile = read(await snapshot());
@@ -474,6 +516,11 @@ export function createLocalSession(
     handleCallback: async () => {
       const scope = await snapshot();
       const result = await remote.handleCallback();
+      if (
+        result?.returnOrigin &&
+        result.returnOrigin !== window.location.origin
+      )
+        return result;
       await renewLease(scope);
       return result;
     },

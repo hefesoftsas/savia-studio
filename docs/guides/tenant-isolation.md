@@ -107,21 +107,22 @@ Studio routes use `/v1/studio/<tenantId>/api/*`; navigation uses `tenantId`.
 Tenant `0` is reserved for platform administration. Its detail page is
 read-only and links to the platform users list. The platform console opens at
 **Tenants** and keeps tenant, user, role, account, and shared service settings
-available. In the hosted platform console, operational links such as Pages,
-My Day, and Office return to tenant management. Bookings links open the
-[organization picker](tenant-booking.md). Local deployments and branch Previews
-without dedicated tenant domains support selection on the same origin.
+available. On hosted deployments, operational links such as Pages, My Day,
+Office and Bookings return to tenant management. Local development and branch
+Previews without dedicated tenant domains support selection on the same origin.
 
-From **Tenants**, platform administrators can choose **Open workspace** for an
-active commercial tenant. The link opens that tenant's dedicated host in a
-separate tab. Sign in on the tenant host with your platform administrator
-account when prompted. The persistent workspace bar shows the verified tenant
-name. **Back to platform** opens the tenant list for the current deployment.
-The API derives the workspace from the dedicated host. Modules with an implicit
-workspace use the verified tenant. Explicit tenant selectors must agree with
-the host. Actions continue to use the signed-in administrator's identity.
-Personal preferences and account connections use that identity. Assistant
-conversations created in the workspace use the selected tenant.
+After sign-in, a member always opens the current hostname of their active
+commercial tenant. A link to another tenant, the platform console or a retired
+alias cannot select a different workspace. The API checks the host against
+the authenticated membership on every protected request. Tenant selectors in
+the path and query must agree with that membership. Public forms, published
+booking links and login branding continue to resolve independently.
+
+Platform administrators manage tenants from the main console. They can copy
+the tenant URL for a member. To use a commercial workspace, open **Users**,
+select an eligible member and choose **View as user**. Savia moves to the
+member's hostname with that member's permissions. **Exit view** returns to
+the administrator's own hostname. See [user impersonation](../permissions.md#user-impersonation).
 
 **Roles and permissions** opens the first authorized workspace on initial load.
 If the selected workspace becomes unavailable, select another workspace to
@@ -489,25 +490,25 @@ package catalog, not a tenant workspace.
 Native PostgreSQL authentication also uses PostgreSQL notice triggers, allowing
 email-verification and two-factor events to work during local startup checks.
 
-Admin refresh sessions are bound server-side to the exact origin that initiated
-the login. Canonical and tenant origins remain separate session origins, including
-for platform administrators. The OAuth callback may pass through the canonical
-origin, but returns the session to its recorded initiating origin. Trying to
-renew a session from a different host is rejected and requires an explicit login
-from that host. Existing admin sessions must log in once after this change is
-deployed; this does not imply that the external identity provider will always
-prompt for credentials again.
+On deployments with tenant domains, the OAuth callback verifies the access
+grant and chooses the workspace from the current identity directory. An active
+impersonation uses the target's membership. Platform administrators and accounts
+without an assigned commercial workspace stay on the main site. A member with
+ambiguous or invalid active memberships cannot open a workspace.
 
-A tab requesting renewal from another origin receives 401 and must sign in
-again. It does not revoke a valid session belonging to that other origin or
-clear shared cookies: an older tab must not sign out a newly authenticated tab.
-Missing or expired origin bindings still trigger session cleanup.
+The callback binds the refresh session to the verified origin. When the browser
+must change hosts, it receives a destination without an access token. The new
+host renews the session before loading private data. A different host can
+receive a navigation hint from a live session binding but cannot redeem its
+credentials. A valid renewal checks the assignment again and moves the binding
+if the tenant URL, membership or impersonation changed. The previous host
+receives no new access token. An unrelated origin or an expired binding cannot
+supply a destination.
 
 Each HTTPS origin has its own HttpOnly admin refresh cookie name. The canonical
-callback writes the cookie for the origin recorded in the OAuth transaction,
+callback writes the cookie for the verified workspace origin,
 using the shared canonical cookie domain so that the tenant can receive it.
-Signing in or signing out on another origin does not replace or clear that
-origin's refresh cookie. Existing unsuffixed cookies remain readable until they
+Independent logins on other origins have their own cookies. Existing unsuffixed cookies remain readable until they
 rotate to the origin-specific name; server-side origin validation still applies.
 The origin-specific cookie takes precedence over an older unsuffixed host-only
 cookie. When the API uses a different origin, cookie selection uses the

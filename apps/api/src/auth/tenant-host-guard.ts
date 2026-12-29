@@ -2,17 +2,21 @@ import { resolveTenantSlug } from "../tenant-slugs";
 import type { MiddlewareHandler } from "hono";
 import {
   buildTenantHostname,
+  cookieDomainForHost,
   DEFAULT_CANONICAL_HOST,
   normalizeCanonicalHost,
   normalizeTenantSlug,
   parseTenantSlugFromHostname,
+  tenantDomainForHost,
   TENANT_SLUG_HEADER,
 } from "@savia/tenant-host/tenant-host";
+import { tenantMcpRequests } from "../tenant-mcp/scope";
 import { actorFromContext } from "./middleware";
+import { tenantHostMismatch, workspaceHome } from "./workspace-host";
 import type { AppActor } from "./types";
 import { assertWorkspaceTenant } from "./workspace-scope";
 
-export const TENANT_HOST_MISMATCH = "TENANT_HOST_MISMATCH";
+export { TENANT_HOST_MISMATCH } from "./workspace-host";
 export const RESOLVED_TENANT_HOST_ID = "resolvedTenantHostId";
 
 export function canonicalHostForApi(publicOrigin?: string): string {
@@ -26,7 +30,7 @@ export function canonicalHostForApi(publicOrigin?: string): string {
     ) {
       return DEFAULT_CANONICAL_HOST;
     }
-    return host;
+    return tenantDomainForHost(host) ?? host;
   } catch {
     return DEFAULT_CANONICAL_HOST;
   }
@@ -77,20 +81,6 @@ async function commercialSlugsForActor(
   return slugs;
 }
 
-function mismatchResponse(expectedHost?: string): Response {
-  return Response.json(
-    {
-      error: {
-        code: TENANT_HOST_MISMATCH,
-        message:
-          "Estás en el espacio de otro tenant. Abre tu URL dedicada para continuar.",
-      },
-      ...(expectedHost ? { expectedHost } : {}),
-    },
-    { status: 403 },
-  );
-}
-
 function assertWorkspaceRequest(
   actor: AppActor,
   url: URL,
@@ -128,12 +118,8 @@ function assertWorkspaceRequest(
     assertWorkspaceTenant(actor, undefined);
 }
 
-/**
- * Blocks data access when the public tenant hostname does not match the
- * authenticated actor's tenant. On a dedicated host, platform administrators
- * get a request-local workspace verified against the tenant catalog.
- * Requests without a tenant hint keep their usual platform or account scope.
- */
+/** Apply the same effective identity to every private browser request,
+ * including the main domain. Machine credentials keep their own scopes. */
 export function tenantHostGuard(
   db: D1Database,
   canonicalHost: string = DEFAULT_CANONICAL_HOST,
@@ -142,38 +128,80 @@ export function tenantHostGuard(
   return async (context, next) => {
     const request = context.req.raw;
     const url = new URL(context.req.url);
-    const headerSlug = normalizeTenantSlug(
-      request.headers.get(TENANT_SLUG_HEADER),
-    );
+    const actor = actorFromContext(context);
+    const header = request.headers.get(TENANT_SLUG_HEADER);
+    const headerSlug = normalizeTenantSlug(header);
     const hostSlug = parseTenantSlugFromHostname(url.hostname, canonical);
-    if (headerSlug && hostSlug && headerSlug !== hostSlug) {
-      const actor = actorFromContext(context);
-      const recordingScopedOAuth =
-        actor.credential?.kind === "oauth" &&
-        actor.credential.scopes.some((scope) =>
-          scope.startsWith("recordings:"),
-        );
-      if (recordingScopedOAuth || actor.globalRoles.includes("platform_admin"))
-        return mismatchResponse();
-    }
+    if (
+      (header !== null && !headerSlug) ||
+      (headerSlug && hostSlug && headerSlug !== hostSlug)
+    )
+      return tenantHostMismatch();
     const slug = headerSlug ?? hostSlug;
+    const domain = tenantDomainForHost(url.hostname, canonical);
+    if (!domain) {
+      // Malformed and reserved labels under a configured wildcard are not
+      // single-origin installations. They must not bypass the host check.
+      const parent = cookieDomainForHost(url.hostname, canonical)?.slice(1);
+      if (parent && tenantDomainForHost(parent, canonical))
+        return tenantHostMismatch();
+    }
+    const credential = actor.credential;
+    const delegated =
+      tenantMcpRequests.has(request) ||
+      credential?.kind === "personal-api-key" ||
+      credential?.kind === "companion-runner" ||
+      (credential?.kind === "oauth" &&
+        !credential.scopes.includes("savia.api.read") &&
+        !credential.scopes.includes("savia.api.write") &&
+        credential.scopes.some((scope) => scope.startsWith("recordings:")));
+    if (domain && (!delegated || actor.impersonation)) {
+      const home = await workspaceHome(db, actor, domain);
+      if (!home) return tenantHostMismatch();
+      const origin = request.headers.get("origin");
+      const browserHost =
+        origin && URL.canParse(origin) ? new URL(origin).hostname : undefined;
+      const browserOnDeployment =
+        browserHost && tenantDomainForHost(browserHost, domain) === domain;
+      if (
+        browserHost &&
+        !browserOnDeployment &&
+        (cookieDomainForHost(browserHost, domain) ||
+          tenantDomainForHost(browserHost))
+      )
+        return tenantHostMismatch();
+      // A gateway can forward the original slug on the canonical API host.
+      // A browser using a separate API origin must still be on its own site.
+      const requestedHost = slug
+        ? buildTenantHostname(slug, domain)
+        : browserOnDeployment
+          ? browserHost
+          : domain;
+      if (
+        requestedHost !== home.hostname ||
+        (browserOnDeployment && browserHost !== home.hostname)
+      )
+        return tenantHostMismatch(home.hostname, domain);
+      if (home.tenantId !== undefined) {
+        assertWorkspaceRequest(
+          { ...actor, workspaceTenantId: home.tenantId },
+          url,
+          context.req.path,
+          request.method,
+        );
+        context.set(RESOLVED_TENANT_HOST_ID, home.tenantId);
+      }
+      await next();
+      return;
+    }
     if (!slug) {
       await next();
       return;
     }
-    const actor = actorFromContext(context);
     if (actor.credential?.kind === "personal-api-key") {
-      const hostSlug = parseTenantSlugFromHostname(
-        new URL(context.req.url).hostname,
-        canonical,
-      );
-      for (const hint of new Set(
-        [slug, hostSlug].filter((value): value is string => Boolean(value)),
-      )) {
-        const tenant = await resolveTenantSlug(db, hint);
-        if (!tenant || tenant.id !== actor.credential.tenantId)
-          return mismatchResponse();
-      }
+      const tenant = await resolveTenantSlug(db, slug);
+      if (!tenant || tenant.id !== actor.credential.tenantId)
+        return tenantHostMismatch();
       context.set(RESOLVED_TENANT_HOST_ID, actor.credential.tenantId);
       await next();
       return;
@@ -212,7 +240,7 @@ export function tenantHostGuard(
           .bind(tenant.id, actor.principal.id, actor.principal.id)
           .first())
       )
-        return mismatchResponse();
+        return tenantHostMismatch();
       context.set(RESOLVED_TENANT_HOST_ID, tenant.id);
       context.set("actor", { ...actor, workspaceTenantId: tenant.id });
       await next();
@@ -229,7 +257,7 @@ export function tenantHostGuard(
     }
     const ownSlug = [...slugs.values()].sort()[0];
     context.header("cache-control", "no-store");
-    return mismatchResponse(
+    return tenantHostMismatch(
       ownSlug ? buildTenantHostname(ownSlug, canonical) : undefined,
     );
   };

@@ -5,8 +5,13 @@ import {
   DEFAULT_CANONICAL_HOST,
   isAllowedPublicOrigin,
   isAllowedTenantOrigin,
+  tenantDomainForHost,
 } from "@savia/tenant-host/tenant-host";
 import type { AuthService } from "./better-auth";
+import { adminSessionHome, type AdminSessionHome } from "./admin-session-home";
+import { authenticationErrorResponse } from "./middleware";
+import { AuthenticationError, type Authenticator } from "./types";
+import { tenantHostMismatch } from "./workspace-host";
 import { authorizationUnavailable } from "./authorization-unavailable";
 import {
   clearImpersonationCookies,
@@ -117,7 +122,7 @@ function refreshCookieNameForOrigin(origin: string): string {
     return refreshCookieName;
   }
   // The callback uses the canonical host, so the cookie must retain the
-  // initiating origin in its name while sharing the canonical cookie domain.
+  // verified origin in its name while sharing the canonical cookie domain.
   if (url.protocol !== "https:") return refreshCookieName;
   return `${refreshCookieName}.${base64url(new TextEncoder().encode(url.origin))}`;
 }
@@ -278,22 +283,21 @@ export function returnOriginFromRequest(
 
 function resolveInitiatedOrigin(
   request: Request,
-  canonicalHost: string = DEFAULT_CANONICAL_HOST,
+  callback: URL,
+  canonicalHost: string,
 ): string | undefined {
+  const domain = tenantDomainForHost(callback.hostname, canonicalHost);
+  if (!domain || callback.protocol !== "https:") return;
   const url = new URL(request.url);
-  const returnTo = url.searchParams.get("return_to");
-  if (returnTo) {
-    try {
-      const returnUrl = new URL(returnTo);
-      if (isAllowedTenantOrigin(returnUrl.origin, canonicalHost)) {
-        return returnUrl.origin;
-      }
-    } catch {}
+  for (const candidate of [url.searchParams.get("return_to"), url.origin]) {
+    if (!candidate || !isAllowedTenantOrigin(candidate, domain)) continue;
+    const target = new URL(candidate);
+    if (
+      target.port === callback.port &&
+      tenantDomainForHost(target.hostname, domain) === domain
+    )
+      return target.origin;
   }
-  if (isAllowedTenantOrigin(url.origin, canonicalHost)) {
-    return url.origin;
-  }
-  return undefined;
 }
 
 function appendSetCookies(source: Headers, target: Headers): void {
@@ -321,6 +325,71 @@ function refreshTokenFromRequest(request: Request): string | undefined {
     return token || undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** A visit to another subdomain sends the shared, origin-named cookies.
+ * A live binding is a navigation hint only. Never redeem a different
+ * origin's refresh token or return credentials to the visiting host. */
+async function otherSessionHome(
+  db: D1Database,
+  request: Request,
+  canonicalHost: string,
+) {
+  const origin = sessionOriginFromRequest(request);
+  if (!isAllowedPublicOrigin(origin, canonicalHost)) return;
+  const current = new URL(origin);
+  const domain = tenantDomainForHost(current.hostname, canonicalHost);
+  if (!domain) return;
+  const scoped = (request.headers.get("cookie") ?? "")
+    .split(";")
+    .map((entry) => entry.trim())
+    .filter(
+      (entry) =>
+        entry.startsWith(`${refreshCookieName}.`) ||
+        entry.startsWith(`${refreshCookieName}=`),
+    )
+    .slice(0, 16);
+  if (!scoped.length) return;
+  const tokens = new Map<string, string>();
+  await Promise.all(
+    scoped.map(async (cookie) => {
+      const separator = cookie.indexOf("=");
+      if (separator < 0) return;
+      let token: string;
+      try {
+        token = decodeURIComponent(cookie.slice(separator + 1));
+      } catch {
+        return;
+      }
+      if (token)
+        tokens.set(await codeChallenge(token), cookie.slice(0, separator));
+    }),
+  );
+  if (!tokens.size) return;
+  const records = await db
+    .prepare(
+      `SELECT token_hash, origin FROM admin_oauth_session_origins
+     WHERE token_hash IN (${Array.from(tokens, () => "?").join(",")})
+       AND expires_at > ? ORDER BY expires_at DESC`,
+    )
+    .bind(...tokens.keys(), new Date().toISOString())
+    .all<{ token_hash: string; origin: string }>();
+  for (const record of records.results) {
+    const name = tokens.get(record.token_hash);
+    if (
+      (name !== refreshCookieName &&
+        name !== refreshCookieNameForOrigin(record.origin)) ||
+      !isAllowedPublicOrigin(record.origin, domain)
+    )
+      continue;
+    const target = new URL(record.origin);
+    if (
+      target.port === current.port &&
+      target.origin !== current.origin &&
+      tenantDomainForHost(target.hostname, domain) === domain
+    )
+      return { hostname: target.hostname, domain };
   }
 }
 
@@ -547,7 +616,9 @@ async function requestAuthJson(
   }
 }
 
-function tokenResponse(value: unknown): OAuthTokenResponse | undefined {
+function tokenResponse(
+  value: unknown,
+): (OAuthTokenResponse & { access_token: string }) | undefined {
   if (!value || typeof value !== "object") return undefined;
   const token = value as OAuthTokenResponse;
   if (
@@ -557,7 +628,7 @@ function tokenResponse(value: unknown): OAuthTokenResponse | undefined {
   ) {
     return undefined;
   }
-  return token;
+  return { ...token, access_token: token.access_token };
 }
 
 function refreshToken(token: OAuthTokenResponse): string | undefined {
@@ -635,6 +706,7 @@ async function authorizationRedirect(
 export function registerAdminOAuthRoutes(
   app: OpenAPIHono,
   d1: D1Database,
+  authenticator: Authenticator,
   service?: AuthService,
   canonicalHost: string = DEFAULT_CANONICAL_HOST,
 ): void {
@@ -650,6 +722,24 @@ export function registerAdminOAuthRoutes(
     corsHeaders(origin, client, canonicalHost);
   const cookieDomain = (url: string) =>
     cookieDomainForHost(new URL(url).hostname, canonicalHost);
+
+  function sessionFailure(cause: unknown, request: Request, headers: Headers) {
+    const failure =
+      cause instanceof AuthenticationError
+        ? cause
+        : new AuthenticationError(
+            "AUTHENTICATION_UNAVAILABLE",
+            "The workspace for this session could not be verified.",
+          );
+    if (failure.code === "IMPERSONATION_EXPIRED") {
+      for (const cookie of clearImpersonationCookies(
+        request.url,
+        cookieDomain(request.url),
+      ))
+        headers.append("set-cookie", cookie);
+    }
+    return authenticationErrorResponse(failure, headers);
+  }
 
   async function signOutSession(
     request: Request,
@@ -726,6 +816,27 @@ export function registerAdminOAuthRoutes(
     }
   }
 
+  app.use("/api/auth/admin/*", async (context, next) => {
+    // A configured central API can serve a tenant browser. A sibling
+    // workspace must never exchange, renew or end another host's session.
+    if (context.req.method === "POST") {
+      const url = new URL(context.req.url);
+      const domain = cookieDomain(context.req.url)?.slice(1);
+      if (
+        domain &&
+        url.hostname !== domain &&
+        (sessionOriginFromRequest(context.req.raw) !== url.origin ||
+          !tenantDomainForHost(url.hostname, canonicalHost))
+      )
+        return error(
+          "INVALID_ORIGIN",
+          "The request origin is not allowed",
+          403,
+        );
+    }
+    await next();
+  });
+
   app.get("/api/auth/admin/authorize", async (context) => {
     const phases: Array<[string, number]> = [];
     const unavailable = () =>
@@ -735,12 +846,13 @@ export function registerAdminOAuthRoutes(
     const client = await getAdminClient(true);
     phases.push(["oauth_client", performance.now() - phaseStarted]);
     if (!client) return unavailable();
-    const targetOrigin = resolveInitiatedOrigin(context.req.raw, canonicalHost);
-    const initiatedOrigin =
-      targetOrigin ??
-      (isAllowedPublicOrigin(new URL(context.req.url).origin, canonicalHost)
-        ? new URL(context.req.url).origin
-        : new URL(client.redirectUri).origin);
+    const callback = new URL(client.redirectUri);
+    const targetOrigin = resolveInitiatedOrigin(
+      context.req.raw,
+      callback,
+      canonicalHost,
+    );
+    const initiatedOrigin = targetOrigin ?? callback.origin;
     const route = context.req.query("resume");
     const resume = isAdminResumeRoute(route)
       ? readAdminResume(route, context.req.query(adminResumeQueryParam[route]))
@@ -851,7 +963,24 @@ export function registerAdminOAuthRoutes(
         "Authentication service is unavailable",
         503,
       );
-    const headers = cors(context.req.header("origin") ?? null, client);
+    const origin = context.req.header("origin") ?? null;
+    const headers = cors(origin, client);
+    const callback = new URL(client.redirectUri);
+    // A tenant may initiate authorization, but only the application's
+    // registered callback origin may consume the one-time code and state.
+    if (
+      (origin || tenantDomainForHost(callback.hostname, canonicalHost)) &&
+      sessionOriginFromRequest(context.req.raw) !== callback.origin
+    )
+      return Response.json(
+        {
+          error: {
+            code: "INVALID_ORIGIN",
+            message: "The request origin is not allowed",
+          },
+        },
+        { status: 403, headers },
+      );
     const input = callbackInput(
       await context.req.json().catch(() => undefined),
     );
@@ -980,25 +1109,40 @@ export function registerAdminOAuthRoutes(
         { status: 401, headers },
       );
     }
-    await rememberSessionOrigin(
-      d1,
-      nextRefreshToken,
-      transaction.initiatedOrigin,
-    );
+    let home: AdminSessionHome | undefined;
+    try {
+      home = await adminSessionHome(
+        d1,
+        authenticator,
+        context.req.raw,
+        token.access_token,
+        client.redirectUri,
+        canonicalHost,
+      );
+    } catch (cause) {
+      return sessionFailure(cause, context.req.raw, headers);
+    }
+    const sessionOrigin = home?.origin ?? callback.origin;
+    await rememberSessionOrigin(d1, nextRefreshToken, sessionOrigin);
     headers.append(
       "set-cookie",
-      refreshCookie(
-        nextRefreshToken,
-        context.req.url,
-        domain,
-        transaction.initiatedOrigin,
-      ),
+      refreshCookie(nextRefreshToken, context.req.url, domain, sessionOrigin),
     );
+    // Do not replay a Studio record or booking selected on a different
+    // workspace. Only the verified destination receives the browser grant.
+    const requestedTenant = new URLSearchParams(resume?.query).get("tenantId");
+    const resumeAllowed =
+      !home ||
+      ((transaction.initiatedOrigin === home.origin || !returnOrigin) &&
+        (requestedTenant === null ||
+          home.tenantId === undefined ||
+          requestedTenant === String(home.tenantId)));
+    const crossOrigin = sessionOrigin !== callback.origin;
     return Response.json(
       {
-        ...publicTokenResponse(token),
-        ...(returnOrigin ? { returnOrigin } : {}),
-        ...destination,
+        ...(crossOrigin ? {} : publicTokenResponse(token)),
+        ...(resumeAllowed ? destination : undefined),
+        returnOrigin: crossOrigin ? sessionOrigin : undefined,
       },
       { headers },
     );
@@ -1017,6 +1161,8 @@ export function registerAdminOAuthRoutes(
         isAllowedPublicOrigin(origin, canonicalHost))
     ) {
       const headers = corsHeaders(origin, undefined, canonicalHost);
+      const home = await otherSessionHome(d1, context.req.raw, canonicalHost);
+      if (home) return tenantHostMismatch(home.hostname, home.domain, headers);
       for (const cookie of clearRefreshCookies(
         context.req.url,
         cookieDomain(context.req.url),
@@ -1112,8 +1258,10 @@ export function registerAdminOAuthRoutes(
         ? { origin: record.origin }
         : undefined;
     if (!session || session.origin !== requestOrigin) {
-      // Another tab may have just signed in at this cookie's origin. Reject
-      // this tab without revoking that valid session or clearing shared cookies.
+      // An older host-only cookie may accompany a valid shared cookie. Keep
+      // the other tab signed in and offer only its verified destination.
+      const home = await otherSessionHome(d1, context.req.raw, canonicalHost);
+      if (home) return tenantHostMismatch(home.hostname, home.domain, headers);
       if (!session)
         await signOutSession(context.req.raw, headers, {
           knownSessionRecord: record ?? null,
@@ -1188,21 +1336,45 @@ export function registerAdminOAuthRoutes(
     if (!token || !nextRefreshToken) {
       return unavailable();
     }
-    await rememberSessionOrigin(
-      d1,
-      nextRefreshToken,
-      session.origin,
-      tokenHash,
-    );
-    headers.append(
-      "set-cookie",
-      refreshCookie(
-        nextRefreshToken,
+    let home: AdminSessionHome | undefined;
+    let failure: Response | undefined;
+    try {
+      home = await adminSessionHome(
+        d1,
+        authenticator,
+        context.req.raw,
+        token.access_token,
+        client.redirectUri,
+        canonicalHost,
+      );
+    } catch (cause) {
+      // The provider has already rotated the token. Preserve the old binding
+      // for retry, but never release an unverified access token.
+      failure = sessionFailure(cause, context.req.raw, headers);
+    }
+    const nextOrigin = home?.origin ?? session.origin;
+    await rememberSessionOrigin(d1, nextRefreshToken, nextOrigin, tokenHash);
+    const responseHeaders = failure?.headers ?? headers;
+    const domain = cookieDomain(context.req.url);
+    if (session.origin !== nextOrigin) {
+      for (const cookie of clearRefreshCookies(
         context.req.url,
-        cookieDomain(context.req.url),
+        domain,
         session.origin,
-      ),
+      ))
+        responseHeaders.append("set-cookie", cookie);
+    }
+    responseHeaders.append(
+      "set-cookie",
+      refreshCookie(nextRefreshToken, context.req.url, domain, nextOrigin),
     );
+    if (failure) return failure;
+    if (home && session.origin !== nextOrigin)
+      return tenantHostMismatch(
+        new URL(nextOrigin).hostname,
+        home.domain,
+        headers,
+      );
     return Response.json(publicTokenResponse(token), { headers });
   });
 

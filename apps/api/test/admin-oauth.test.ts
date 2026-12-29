@@ -2,6 +2,11 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApiShell } from "../src/api-shell";
 import { createApp } from "../src/app";
+import {
+  agencyMemberAuthenticator,
+  platformAdministratorAuthenticator,
+} from "./auth-fixtures";
+import { publicAuthUrls } from "../src/public-origin";
 
 const migrationSqls = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
@@ -240,6 +245,7 @@ describe("admin OAuth bridge", () => {
     "upstream-503",
   ] as const)("returns a safe authorization error for %s", async (scenario) => {
     const bookings = scenario !== "generic";
+    const origin = "https://savia-preview.hefesoft.com";
     let markExchangeStarted!: () => void;
     const exchangeStarted = new Promise<void>((resolve) => {
       markExchangeStarted = resolve;
@@ -247,7 +253,10 @@ describe("admin OAuth bridge", () => {
     const authFetch = vi.fn(async (request: Request) => {
       const path = new URL(request.url).pathname;
       if (path === "/_internal/oauth/admin-client") {
-        return Response.json(adminClient);
+        return Response.json({
+          ...adminClient,
+          redirectUri: origin + "/auth/callback",
+        });
       }
       if (path === "/api/auth/oauth2/authorize") {
         return Response.json({
@@ -282,7 +291,7 @@ describe("admin OAuth bridge", () => {
     );
 
     const tenant = "https://clinic.savia-preview.hefesoft.com";
-    const authorize = new URL("http://127.0.0.1:8787/api/auth/admin/authorize");
+    const authorize = new URL(origin + "/api/auth/admin/authorize");
     if (bookings) {
       authorize.searchParams.set("return_to", tenant);
       authorize.searchParams.set("resume", "bookings");
@@ -298,14 +307,11 @@ describe("admin OAuth bridge", () => {
     if (scenario === "timeout") vi.useFakeTimers();
     let callback: Response;
     try {
-      const pending = app.request(
-        "http://127.0.0.1:8787/api/auth/admin/callback",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ code: "authorization-code", state }),
-        },
-      );
+      const pending = app.request(origin + "/api/auth/admin/callback", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: "authorization-code", state }),
+      });
       if (scenario === "timeout") {
         await exchangeStarted;
         await vi.advanceTimersByTimeAsync(10_000);
@@ -712,11 +718,14 @@ describe("admin OAuth bridge", () => {
     expect(setCookie).toContain("Domain=.savia.hefesoft.com");
   });
 
-  it("preserves and returns initiated tenant origin via savia.return_origin cookie", async () => {
+  it("sets the shared return cookie during login and clears it after verifying membership", async () => {
     const authFetch = vi.fn(async (request: Request) => {
       const url = new URL(request.url);
       if (url.pathname === "/_internal/oauth/admin-client") {
-        return Response.json(adminClient);
+        return Response.json({
+          ...adminClient,
+          redirectUri: "https://savia.hefesoft.com/auth/callback",
+        });
       }
       if (url.pathname === "/api/auth/oauth2/authorize") {
         return Response.json({
@@ -735,14 +744,25 @@ describe("admin OAuth bridge", () => {
       }
       return new Response("Not found", { status: 404 });
     });
-    const app = createApp(
+    const app = createApiShell(
       env.DB,
-      env.DOCUMENTS,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
+      {
+        async authenticate(request, db) {
+          const actor = await agencyMemberAuthenticator().authenticate(
+            request,
+            db,
+          );
+          return {
+            ...actor,
+            memberships: [
+              { ...actor.memberships[0], tenantSlug: "example-organization" },
+            ],
+          };
+        },
+      },
       { fetch: authFetch },
+      undefined,
+      publicAuthUrls("https://savia.hefesoft.com"),
     );
 
     // 1. Authorize from tenant subdomain sets return_origin cookie with shared domain
@@ -791,8 +811,36 @@ describe("admin OAuth bridge", () => {
     const tenantOrigin = "https://savia-team.savia-preview.hefesoft.com";
     const canonicalOrigin = "https://savia-preview.hefesoft.com";
 
-    function fixture(callbackOrigin = canonicalOrigin) {
+    function fixture(callbackOrigin = canonicalOrigin, platform = false) {
       let tokenNumber = 0;
+      let workspace = { tenantId: 14, tenantSlug: "savia-team" };
+      let unavailable = false;
+      const identity = {
+        async authenticate(request: Request, db: D1Database) {
+          if (unavailable) throw new Error("Identity service unavailable");
+          expect(request.headers.get("authorization")).toMatch(/^Bearer /);
+          expect(request.headers.has("cookie")).toBe(false);
+          if (platform)
+            return platformAdministratorAuthenticator().authenticate(
+              request,
+              db,
+            );
+          const actor = await agencyMemberAuthenticator().authenticate(
+            request,
+            db,
+          );
+          return {
+            ...actor,
+            memberships: [
+              {
+                ...actor.memberships[0],
+                ...workspace,
+                agencyId: workspace.tenantId,
+              },
+            ],
+          };
+        },
+      };
       let nextRefreshResponse: (() => Response | Promise<Response>) | undefined;
       const authFetch = vi.fn(async (request: Request) => {
         const url = new URL(request.url);
@@ -821,14 +869,12 @@ describe("admin OAuth bridge", () => {
           return Response.json({ success: true });
         return new Response("Not found", { status: 404 });
       });
-      const app = createApp(
+      const app = createApiShell(
         env.DB,
-        env.DOCUMENTS,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
+        identity,
         { fetch: authFetch },
+        undefined,
+        publicAuthUrls(callbackOrigin),
       );
       const cookieFrom = (response: Response) => {
         const cookie = response.headers
@@ -874,6 +920,15 @@ describe("admin OAuth bridge", () => {
         authFetch,
         cookieFrom,
         signIn,
+        asPlatform: (value: boolean) => {
+          platform = value;
+        },
+        moveTo: (tenantId: number, tenantSlug: string) => {
+          workspace = { tenantId, tenantSlug };
+        },
+        setUnavailable: (value: boolean) => {
+          unavailable = value;
+        },
         refresh,
         respondToNextRefresh,
       };
@@ -885,9 +940,9 @@ describe("admin OAuth bridge", () => {
       [tenantOrigin, "https://other.savia-preview.hefesoft.com"],
       [tenantOrigin, "https://savia.hefesoft.com"],
     ])(
-      "requires a new login when moving from %s to %s",
+      "never redeems another origin's credentials when moving from %s to %s",
       async (source, destination) => {
-        const f = fixture();
+        const f = fixture(canonicalOrigin, source === canonicalOrigin);
         const callback = await f.signIn(source);
         expect(callback.status).toBe(200);
         const cookie = f.cookieFrom(callback);
@@ -895,7 +950,21 @@ describe("admin OAuth bridge", () => {
           destination,
           `${cookie}; savia.session_token=old-provider-session`,
         );
-        expect(response.status).toBe(401);
+        if (destination === "https://savia.hefesoft.com") {
+          // A different deployment has no shared workspace session.
+          expect(response.status).toBe(401);
+          expect(await response.json()).not.toHaveProperty("expectedHost");
+        } else {
+          expect(response.status).toBe(403);
+          expect(await response.json()).toEqual({
+            error: {
+              code: "TENANT_HOST_MISMATCH",
+              message: expect.any(String),
+            },
+            expectedHost: new URL(source).hostname,
+            canonicalHost: new URL(canonicalOrigin).hostname,
+          });
+        }
         // A stale tab must not revoke the valid session shared by another tab.
         expect(
           response.headers
@@ -917,6 +986,169 @@ describe("admin OAuth bridge", () => {
         expect((await f.refresh(source, cookie)).status).toBe(200);
       },
     );
+
+    it.each([canonicalOrigin, "https://foreign.savia-preview.hefesoft.com"])(
+      "uses the verified grant instead of the login URL %s",
+      async (origin) => {
+        const f = fixture();
+        const callback = await f.signIn(
+          origin,
+          "",
+          "?resume=studio&studio_query=tenantId%3D999%26object%3Dorders",
+        );
+        expect(callback.status).toBe(200);
+        expect(await callback.json()).toEqual({ returnOrigin: tenantOrigin });
+        const cookie = f.cookieFrom(callback);
+        expect((await f.refresh(origin, cookie)).status).toBe(403);
+        expect((await f.refresh(tenantOrigin, cookie)).status).toBe(200);
+      },
+    );
+
+    it("only accepts the code on the registered callback origin and leaves rejected state unused", async () => {
+      const f = fixture(canonicalOrigin, true);
+      const start = await f.app.request(
+        canonicalOrigin + "/api/auth/admin/authorize",
+      );
+      const state = new URL(start.headers.get("location")!).searchParams.get(
+        "state",
+      );
+      const exchange = (origin: string) =>
+        f.app.request(canonicalOrigin + "/api/auth/admin/callback", {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({ code: "authorization-code", state }),
+        });
+      const rejected = await exchange(tenantOrigin);
+      expect(rejected.status).toBe(403);
+      expect(await rejected.json()).toEqual({
+        error: { code: "INVALID_ORIGIN", message: expect.any(String) },
+      });
+      expect(rejected.headers.getSetCookie()).toHaveLength(0);
+      expect((await exchange(canonicalOrigin)).status).toBe(200);
+    });
+
+    it.each([
+      "http://127.0.0.1:5173",
+      "https://preview-123.account.workers.dev",
+    ])(
+      "does not promote a return_to to a tenant session on a shared origin %s",
+      async (origin) => {
+        const f = fixture(origin);
+        const callback = await f.signIn(
+          origin,
+          "",
+          "?return_to=" + encodeURIComponent(tenantOrigin),
+        );
+        expect(callback.status).toBe(200);
+        expect(await callback.json()).not.toHaveProperty("returnOrigin");
+        expect((await f.refresh(origin, f.cookieFrom(callback))).status).toBe(
+          200,
+        );
+      },
+    );
+
+    it("does not trust a renamed cookie or an expired foreign binding as a destination", async () => {
+      const f = fixture();
+      const cookie = f.cookieFrom(await f.signIn(tenantOrigin));
+      const forged = cookie.replace(
+        "savia.admin_refresh_token.",
+        "savia.admin_refresh_token.renamed",
+      );
+      const tampered = await f.refresh(canonicalOrigin, forged);
+      expect(tampered.status).toBe(401);
+      expect(await tampered.json()).not.toHaveProperty("expectedHost");
+      await env.DB.exec(
+        "UPDATE admin_oauth_session_origins SET expires_at='2020-01-01T00:00:00.000Z'",
+      );
+      const expired = await f.refresh(canonicalOrigin, cookie);
+      expect(expired.status).toBe(401);
+      expect(await expired.json()).not.toHaveProperty("expectedHost");
+    });
+
+    it("ignores a foreign return_to even on a successful login", async () => {
+      const f = fixture();
+      const search = new URLSearchParams({
+        resume: "bookings",
+        return_to: "https://other.savia-preview.hefesoft.com",
+        booking_query: "tab=reservations",
+      });
+      const callback = await f.signIn(canonicalOrigin, "", `?${search}`);
+      expect(await callback.json()).toEqual({ returnOrigin: tenantOrigin });
+      expect(
+        (await f.refresh(tenantOrigin, f.cookieFrom(callback))).status,
+      ).toBe(200);
+    });
+
+    it("moves a live renewal binding to the assigned workspace after transfer", async () => {
+      const f = fixture();
+      const first = f.cookieFrom(await f.signIn(tenantOrigin));
+      f.moveTo(28, "new-team");
+      const moved = await f.refresh(tenantOrigin, first);
+      expect(moved.status).toBe(403);
+      const next = "https://new-team.savia-preview.hefesoft.com";
+      expect(await moved.json()).toMatchObject({
+        error: { code: "TENANT_HOST_MISMATCH" },
+        expectedHost: new URL(next).hostname,
+      });
+      expect(
+        moved.headers
+          .getSetCookie()
+          .some(
+            (value) =>
+              value.startsWith(first.split("=")[0] + "=") &&
+              value.includes("Max-Age=0"),
+          ),
+      ).toBe(true);
+      expect((await f.refresh(next, f.cookieFrom(moved))).status).toBe(200);
+      expect((await f.refresh(tenantOrigin, first)).status).toBe(401);
+    });
+
+    it("keeps a rotated renewal retryable without releasing an unverified identity", async () => {
+      const f = fixture();
+      const first = f.cookieFrom(await f.signIn(tenantOrigin));
+      f.setUnavailable(true);
+      const failed = await f.refresh(tenantOrigin, first);
+      expect(failed.status).toBe(503);
+      expect(await failed.json()).not.toHaveProperty("access_token");
+      f.setUnavailable(false);
+      expect((await f.refresh(tenantOrigin, f.cookieFrom(failed))).status).toBe(
+        200,
+      );
+    });
+
+    it.each(["admin", "team.other"])(
+      "rejects a workspace with an unusable directory slug %s before granting a session",
+      async (slug) => {
+        const f = fixture();
+        f.moveTo(14, slug);
+        const response = await f.signIn(tenantOrigin);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({
+          error: {
+            code: "AUTHORIZATION_FORBIDDEN",
+            message: expect.any(String),
+          },
+        });
+        expect(
+          response.headers
+            .getSetCookie()
+            .some((value) => value.startsWith("savia.admin_refresh_token")),
+        ).toBe(false);
+      },
+    );
+
+    it("never issues a workspace cookie when the grant cannot be verified", async () => {
+      const f = fixture();
+      f.setUnavailable(true);
+      const failed = await f.signIn(tenantOrigin);
+      expect(failed.status).toBe(503);
+      expect(await failed.json()).not.toHaveProperty("access_token");
+      expect(
+        failed.headers
+          .getSetCookie()
+          .some((value) => value.startsWith("savia.admin_refresh_token")),
+      ).toBe(false);
+    });
 
     it("rejects a missing refresh cookie without waiting for the auth provider", async () => {
       const f = fixture();
@@ -959,6 +1191,30 @@ describe("admin OAuth bridge", () => {
       ).toBe(200);
     });
 
+    it.each(["callback", "refresh", "logout"])(
+      "never uses a sibling tenant as the API for %s",
+      async (action) => {
+        const f = fixture();
+        const cookie = f.cookieFrom(await f.signIn(tenantOrigin));
+        const response = await f.app.request(
+          "https://other.savia-preview.hefesoft.com/api/auth/admin/" + action,
+          {
+            method: "POST",
+            headers: {
+              origin: action === "callback" ? canonicalOrigin : tenantOrigin,
+              cookie,
+            },
+          },
+        );
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          error: { code: "INVALID_ORIGIN" },
+        });
+        expect(response.headers.getSetCookie()).toHaveLength(0);
+        expect((await f.refresh(tenantOrigin, cookie)).status).toBe(200);
+      },
+    );
+
     it("renews and signs out a tenant session through a different API origin", async () => {
       const f = fixture();
       const callback = await f.signIn(tenantOrigin);
@@ -992,10 +1248,13 @@ describe("admin OAuth bridge", () => {
       };
       const cookies = () => [...jar.values()].join("; ");
       accept(await f.signIn(tenantOrigin));
+      f.asPlatform(true);
       accept(await f.signIn(canonicalOrigin, cookies()));
+      f.asPlatform(false);
       const tenantRefresh = await f.refresh(tenantOrigin, cookies());
       expect(tenantRefresh.status).toBe(200);
       accept(tenantRefresh);
+      f.asPlatform(true);
       const canonicalRefresh = await f.refresh(canonicalOrigin, cookies());
       expect(canonicalRefresh.status).toBe(200);
       accept(canonicalRefresh);
@@ -1008,8 +1267,15 @@ describe("admin OAuth bridge", () => {
       );
       expect(logout.status).toBe(204);
       accept(logout);
-      expect((await f.refresh(tenantOrigin, cookies())).status).toBe(200);
-      expect((await f.refresh(canonicalOrigin, cookies())).status).toBe(401);
+      f.asPlatform(false);
+      const remaining = await f.refresh(tenantOrigin, cookies());
+      expect(remaining.status).toBe(200);
+      accept(remaining);
+      const canonicalVisit = await f.refresh(canonicalOrigin, cookies());
+      expect(canonicalVisit.status).toBe(403);
+      expect(await canonicalVisit.json()).toMatchObject({
+        expectedHost: new URL(tenantOrigin).hostname,
+      });
     });
 
     it("keeps the initiating tenant through the canonical callback and token rotation", async () => {
@@ -1244,7 +1510,7 @@ describe("admin OAuth bridge", () => {
     it.each([canonicalOrigin, "http://127.0.0.1:5173"])(
       "resumes bookings without a cross-origin return at %s",
       async (origin) => {
-        const f = fixture(origin);
+        const f = fixture(origin, true);
         const search = new URLSearchParams({
           resume: "bookings",
           booking_query: "tab=availability&date=2026-11-25&ignored=1",
@@ -1264,7 +1530,7 @@ describe("admin OAuth bridge", () => {
     );
 
     it("does not let a stale return cookie change the session origin", async () => {
-      const f = fixture();
+      const f = fixture(canonicalOrigin, true);
       const callback = await f.signIn(
         canonicalOrigin,
         `savia.return_origin=${encodeURIComponent(tenantOrigin)}`,
@@ -1427,6 +1693,32 @@ describe("admin OAuth bridge", () => {
         );
       },
     );
+
+    it("finds a valid binding alongside an old host cookie without signing the user out", async () => {
+      const f = fixture();
+      const cookie = f.cookieFrom(await f.signIn(tenantOrigin));
+      const legacy =
+        "savia.admin_refresh_token=" + cookie.slice(cookie.indexOf("=") + 1);
+      for (const cookies of [
+        legacy,
+        "savia.admin_refresh_token=stale; " + cookie,
+      ]) {
+        const response = await f.refresh(canonicalOrigin, cookies);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({
+          error: { code: "TENANT_HOST_MISMATCH", message: expect.any(String) },
+          expectedHost: new URL(tenantOrigin).hostname,
+          canonicalHost: new URL(canonicalOrigin).hostname,
+        });
+        expect(response.headers.getSetCookie()).toHaveLength(0);
+      }
+      expect((await f.refresh(tenantOrigin, cookie)).status).toBe(200);
+      expect(
+        f.authFetch.mock.calls.some(
+          ([request]) => new URL(request.url).pathname === "/api/auth/sign-out",
+        ),
+      ).toBe(false);
+    });
 
     it("does not sign out another origin through a shared legacy cookie", async () => {
       const f = fixture();

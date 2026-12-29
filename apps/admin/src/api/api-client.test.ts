@@ -1,3 +1,4 @@
+import { rotateSessionScope } from "../auth/session-generation";
 import { describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiClientError } from "./api-client";
 import { REQUEST_TIMEOUT_MS, RequestTimeoutError } from "./request-timeout";
@@ -549,5 +550,73 @@ describe("ApiClient", () => {
     });
     await client.get(path);
     expect(fetcher.mock.calls[0][0]).toBe(`http://127.0.0.1:5173${path}`);
+  });
+});
+
+describe("workspace mismatch handling", () => {
+  const details = {
+    error: { code: "TENANT_HOST_MISMATCH" },
+    expectedHost: "north.savia.hefesoft.com",
+  };
+
+  it("keeps a workspace denial readable by a raw response consumer", async () => {
+    const onWorkspaceMismatch = vi.fn();
+    const client = new ApiClient({
+      baseUrl: "https://south.savia.hefesoft.com",
+      tokenSource: { getAccessToken: async () => "token" },
+      fetcher: async () => Response.json(details, { status: 403 }),
+      onWorkspaceMismatch,
+    });
+    const response = await client.requestResponse("/v1/pages/item/download");
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual(details);
+    expect(onWorkspaceMismatch).toHaveBeenCalledExactlyOnceWith(details);
+  });
+
+  it("reports the server hint once for authenticated reads including clients with headers", async () => {
+    const onWorkspaceMismatch = vi.fn();
+    const client = new ApiClient({
+      baseUrl: "https://south.savia.hefesoft.com",
+      tokenSource: { getAccessToken: async () => "token" },
+      fetcher: async () => Response.json(details, { status: 403 }),
+      onWorkspaceMismatch,
+    }).withHeader("accept-language", "en");
+    await expect(client.get("/v1/tenants/current")).rejects.toMatchObject({
+      code: details.error.code,
+    });
+    expect(onWorkspaceMismatch).toHaveBeenCalledExactlyOnceWith(details);
+  });
+
+  it.each([
+    "changed-session",
+    "ordinary-denial",
+    "signed-out",
+    "external-response",
+  ])("ignores a %s reply", async (kind) => {
+    const onWorkspaceMismatch = vi.fn();
+    const client = new ApiClient({
+      baseUrl: "https://south.savia.hefesoft.com",
+      tokenSource: {
+        getAccessToken: async () => (kind === "signed-out" ? null : "token"),
+      },
+      fetcher: async () => {
+        if (kind === "changed-session") rotateSessionScope("principal-change");
+        return Response.json(
+          kind === "ordinary-denial"
+            ? { error: { code: "AUTHORIZATION_FORBIDDEN" } }
+            : details,
+          { status: 403 },
+        );
+      },
+      onWorkspaceMismatch,
+    });
+    await expect(
+      client.get(
+        kind === "external-response"
+          ? "https://example.test/path"
+          : "/v1/tenants/current",
+      ),
+    ).rejects.toBeInstanceOf(ApiClientError);
+    expect(onWorkspaceMismatch).not.toHaveBeenCalled();
   });
 });

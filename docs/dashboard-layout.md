@@ -14,7 +14,7 @@ Drag the grip onto another widget or use the previous and next arrow buttons. Ch
 
 ## Operating limits
 
-Studio access, current source permissions and active tenant access are required. Platform administrators can open commercial workspaces as in Studio. Layouts are private to the current principal and tenant. Saving uses a revision check. Reload after a conflict and reapply changes. D1 migration 0123 adds configuration storage. Back up D1 before release and validate restoration separately. Keep the table when reverting the client to preserve saved layouts.
+Studio access, current source permissions and active tenant access are required. On hosted deployments, platform administrators use **View as user** to open a member's workspace with that member's permissions. Layouts are private to the current principal and tenant. Saving uses a revision check. Reload after a conflict and reapply changes. D1 migration 0123 adds configuration storage. Back up D1 before release and validate restoration separately. Keep the table when reverting the client to preserve saved layouts.
 
 The limit is 12 boards, 24 widgets per board and 64 KiB for the full save request. Only layout configuration is stored. Source rows are kept in page memory until refresh or navigation away. Use **Actualizar** after access or data changes. Widgets share a read per source and at most two source reads run concurrently. The builder reads up to 5,000 rows and 150 scalar fields per source. Use upstream aggregation for larger inputs. A chart with many categories may require filtering or a table.
 

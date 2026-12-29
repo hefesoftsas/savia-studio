@@ -12,6 +12,7 @@ import {
   normalizeTenantSlug,
   parseTenantSlugFromHostname,
   tenantSlugFromName,
+  tenantDomainForHost,
 } from "../src/tenant-host";
 
 describe("tenant-host", () => {
@@ -104,9 +105,9 @@ describe("tenant-host", () => {
 
   it("recognizes the canonical origin and the combined allowlist", () => {
     expect(isCanonicalOrigin("https://savia.hefesoft.com")).toBe(true);
-    expect(isCanonicalOrigin("https://example-organization.savia.hefesoft.com")).toBe(
-      false,
-    );
+    expect(
+      isCanonicalOrigin("https://example-organization.savia.hefesoft.com"),
+    ).toBe(false);
     expect(isAllowedPublicOrigin("https://savia.hefesoft.com")).toBe(true);
     expect(
       isAllowedPublicOrigin("https://example-organization.savia.hefesoft.com"),
@@ -137,20 +138,57 @@ describe("tenant-host", () => {
 
   it("supports preview canonical host and subdomains automatically", () => {
     expect(
-      parseTenantSlugFromHostname("example-organization.savia-preview.hefesoft.com"),
+      parseTenantSlugFromHostname(
+        "example-organization.savia-preview.hefesoft.com",
+      ),
     ).toBe("example-organization");
     expect(
-      isAllowedTenantOrigin("https://example-organization.savia-preview.hefesoft.com"),
+      isAllowedTenantOrigin(
+        "https://example-organization.savia-preview.hefesoft.com",
+      ),
     ).toBe(true);
     expect(isCanonicalOrigin("https://savia-preview.hefesoft.com")).toBe(true);
     expect(
-      isAllowedPublicOrigin("https://example-organization.savia-preview.hefesoft.com"),
+      isAllowedPublicOrigin(
+        "https://example-organization.savia-preview.hefesoft.com",
+      ),
     ).toBe(true);
-    expect(cookieDomainForHost("example-organization.savia-preview.hefesoft.com")).toBe(
-      ".savia-preview.hefesoft.com",
-    );
+    expect(
+      cookieDomainForHost("example-organization.savia-preview.hefesoft.com"),
+    ).toBe(".savia-preview.hefesoft.com");
     expect(cookieDomainForHost("savia-preview.hefesoft.com")).toBe(
       ".savia-preview.hefesoft.com",
     );
   });
+});
+
+describe("tenantDomainForHost", () => {
+  it("keeps production, preview and custom deployment domains separate", () => {
+    expect(tenantDomainForHost("savia.hefesoft.com")).toBe(
+      DEFAULT_CANONICAL_HOST,
+    );
+    expect(tenantDomainForHost("North.SAVIA-PREVIEW.hefesoft.com.")).toBe(
+      "savia-preview.hefesoft.com",
+    );
+    expect(
+      tenantDomainForHost("north.portal.example.test", "portal.example.test"),
+    ).toBe("portal.example.test");
+    expect(tenantDomainForHost("north.portal.example.test")).toBeUndefined();
+  });
+
+  it.each(["localhost", "127.0.0.1", "[::1]", "branch.account.workers.dev"])(
+    "does not enable tenant DNS on %s",
+    (hostname) => {
+      expect(tenantDomainForHost(hostname, hostname)).toBeUndefined();
+    },
+  );
+
+  it.each(["one.two", "admin", "invalid_name", "-invalid"])(
+    "rejects a non-tenant subdomain %s",
+    (slug) => {
+      expect(
+        tenantDomainForHost(slug + "." + DEFAULT_CANONICAL_HOST),
+      ).toBeUndefined();
+    },
+  );
 });

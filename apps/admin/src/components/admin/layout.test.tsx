@@ -353,7 +353,7 @@ describe("admin layout", () => {
     expect(workspace?.nextElementSibling).toBe(installNotice());
   });
 
-  it("lets a blocked Bookings user choose another organization with the same tab and date", () => {
+  it("offers a retry on the assigned Bookings host without a link to another organization", () => {
     vi.mocked(useCurrentTenant).mockReturnValueOnce({
       isDedicated: true,
       slug: "clinic",
@@ -382,13 +382,13 @@ describe("admin layout", () => {
       screen.queryByText("Protected appointments"),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("link", {
+      screen.queryByRole("link", {
         name: /Choose another organization|Elegir otra organización/,
       }),
-    ).toHaveAttribute(
-      "href",
-      "https://savia-preview.hefesoft.com/#/bookings?tab=reservations&date=2026-11-25",
-    );
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Retry|Reintentar/ }),
+    ).toBeVisible();
   });
 
   it("keeps the selected workspace when signing in again from Bookings", () => {

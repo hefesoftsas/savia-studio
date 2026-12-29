@@ -2,7 +2,6 @@ import { useId } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Building2, CalendarDays } from "lucide-react";
 import { useLocation } from "react-router-dom";
-import { buildTenantOrigin, normalizeTenantSlug } from "@savia/tenant-host";
 import { normalizeBookingRouteQuery } from "@savia/tenant-host/bookings-route";
 import type { ApiClient } from "@/api/api-client";
 import type { paths } from "@/api/generated/openapi";
@@ -16,7 +15,8 @@ import {
   isReadAuthenticationRequired,
 } from "@/queries/read-state";
 import { bookingAccessMessages } from "./booking-access-messages";
-import { isBookingPlatformHost } from "./booking-organization-link";
+import { allowsBookingWorkspaceSelection } from "./booking-organization-link";
+import { WorkspaceOptionLoadError } from "@/features/workspace-options/workspace-option-load-error";
 import { BookingSignInRecovery } from "./booking-sign-in-recovery";
 
 type TenantCatalog =
@@ -38,7 +38,7 @@ export function BookingWorkspacePicker({
   const bookingQuery = normalizeBookingRouteQuery(search, {
     includeTenantId: false,
   });
-  const dedicatedLinks = isBookingPlatformHost(hostname);
+  const selectionAllowed = allowsBookingWorkspaceSelection(hostname);
   const tenants = useQuery({
     queryKey: readKey(
       { kind: "principal", id: hostname, sessionGeneration },
@@ -46,6 +46,7 @@ export function BookingWorkspacePicker({
     ),
     queryFn: ({ signal }) =>
       apiClient.get<TenantCatalog>("/v1/tenants", { signal }),
+    enabled: selectionAllowed,
     retry: false,
   });
   const catalog = isReadAccessDenied(tenants.error) ? undefined : tenants.data;
@@ -60,22 +61,19 @@ export function BookingWorkspacePicker({
         (allowedTenantIds && !allowedTenantIds.includes(tenant.id))
       )
         return [];
-      const slug = normalizeTenantSlug(tenant.idSlug);
-      if (dedicatedLinks && !slug) return [];
-      const origin =
-        dedicatedLinks && slug ? buildTenantOrigin(slug, hostname) : "";
       const params = new URLSearchParams(bookingQuery);
-      if (!dedicatedLinks) params.set("tenantId", String(tenant.id));
+      params.set("tenantId", String(tenant.id));
       const query = params.toString();
       return [
         {
           id: tenant.id,
           name: tenant.name,
-          host: origin ? new URL(origin).hostname : undefined,
-          href: `${origin}/#/bookings${query ? `?${query}` : ""}`,
+          href: `/#/bookings${query ? `?${query}` : ""}`,
         },
       ];
     }) ?? [];
+
+  if (!selectionAllowed) return <WorkspaceOptionLoadError />;
 
   return (
     <section
@@ -150,11 +148,6 @@ export function BookingWorkspacePicker({
                       <span className="block font-medium">
                         {workspace.name}
                       </span>
-                      {workspace.host && (
-                        <span className="block text-xs text-muted-foreground">
-                          {workspace.host}
-                        </span>
-                      )}
                     </span>
                     <ArrowRight
                       className="size-4 text-muted-foreground transition-colors group-hover:text-primary"

@@ -6,6 +6,7 @@ import {
 } from "@hono/zod-openapi";
 import {
   actorFromContext,
+  impersonationOwnerFromContext,
   requirePlatformAdministrator,
 } from "../auth/middleware";
 import {
@@ -999,7 +1000,7 @@ export function registerIdentityRoutes(
     }
   });
   app.openapi(stopImpersonationRoute, async (context) => {
-    const actor = actorFromContext(context);
+    const actor = impersonationOwnerFromContext(context);
     await stopImpersonation(d1, context.req.raw, actor);
     context.header("cache-control", "no-store");
     const domain = cookieDomainForHost(

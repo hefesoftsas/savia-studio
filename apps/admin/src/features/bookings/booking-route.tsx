@@ -8,7 +8,7 @@ import { RouteLoading } from "@/components/admin/route-loading";
 import { useWorkspaceOptionAvailability } from "@/features/workspace-options/workspace-option-availability";
 import { useMessages } from "@/i18n/core";
 import { bookingMessages } from "@/features/bookings/booking-messages";
-import { isBookingPlatformHost } from "@/features/bookings/booking-organization-link";
+import { allowsBookingWorkspaceSelection } from "@/features/bookings/booking-organization-link";
 import { BookingSignInRecovery } from "@/features/bookings/booking-sign-in-recovery";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
 import { useSessionReadsPaused } from "@/auth/logout-progress";
@@ -32,13 +32,17 @@ export function BookingRoute({ services }: { services: AppServices }) {
   if (!options) return <WorkspaceOptionLoadError retry={availability?.retry} />;
   const { bookingTenantIds } = options;
   const allowSameOriginSelection =
-    !tenant.isDedicated && !isBookingPlatformHost(hostname);
+    !tenant.isDedicated && allowsBookingWorkspaceSelection(hostname);
   const tenantId =
     tenant.id ??
     (allowSameOriginSelection
       ? readBookingRouteQuery(new URLSearchParams(search)).tenantId
       : null);
-  if (tenantId === null)
+  if (tenantId === null) {
+    if (!allowSameOriginSelection)
+      return (
+        <WorkspaceOptionLoadError retry={tenant.retry ?? availability?.retry} />
+      );
     return availability?.data ? (
       <Suspense fallback={<RouteLoading />}>
         <BookingWorkspacePicker
@@ -50,6 +54,7 @@ export function BookingRoute({ services }: { services: AppServices }) {
     ) : (
       <WorkspaceOptionLoadError retry={availability?.retry} />
     );
+  }
   if (!bookingTenantIds.includes(tenantId))
     return availability?.data ? (
       <Navigate to="/my-day" replace />

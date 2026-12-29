@@ -541,25 +541,23 @@ describe("My Day calendar views", () => {
     ).toBeNull();
   });
 
-  it("links to a confirmed canonical tenant booking route and omits unknown hosts", () => {
-    expect(
+  it("links to reservations only inside the current tenant", () => {
+    const bookingFor = (host: string) =>
       tenantBookingsLink(
         "centro-medico",
         "2026-10-03T02:00:00.000Z",
-        "savia.hefesoft.com",
+        host,
         "America/Bogota",
-      ),
-    ).toBe(
-      "https://centro-medico.savia.hefesoft.com/#/bookings?tab=reservations&date=2026-10-02",
+      );
+    expect(bookingFor("centro-medico.savia.hefesoft.com")).toBe(
+      "/#/bookings?tab=reservations&date=2026-10-02",
     );
-    expect(
-      tenantBookingsLink(
-        "centro-medico",
-        "2026-10-03T14:00:00.000Z",
-        "localhost",
-        "America/Bogota",
-      ),
-    ).toBeNull();
+    for (const host of [
+      "savia.hefesoft.com",
+      "other.savia.hefesoft.com",
+      "localhost",
+    ])
+      expect(bookingFor(host)).toBeNull();
   });
 
   it("adds a WebCal subscription with its name and source time zone", async () => {

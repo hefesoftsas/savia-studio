@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { bookingOrganizationPickerHref } from "./booking-organization-link";
+import {
+  allowsBookingWorkspaceSelection,
+  bookingOrganizationPickerHref,
+} from "./booking-organization-link";
 
 describe("bookingOrganizationPickerHref", () => {
   it("does not offer same-origin selection on an unknown branded hostname", () => {
@@ -21,12 +24,23 @@ describe("bookingOrganizationPickerHref", () => {
     ).toBe("/#/bookings?tab=reservations");
   });
 
-  it("keeps the canonical picker for a known branded hostname", () => {
+  it.each([
+    "clinic.savia-preview.hefesoft.com",
+    "savia-preview.hefesoft.com",
+    "savia.hefesoft.com",
+    "clinic.customer-domain.test",
+  ])("does not offer another organization from %s", (hostname) => {
     expect(
       bookingOrganizationPickerHref(
-        "clinic.savia-preview.hefesoft.com",
+        hostname,
         "tenantId=42&tab=reservations",
+        true,
       ),
-    ).toBe("https://savia-preview.hefesoft.com/#/bookings?tab=reservations");
+    ).toBeUndefined();
   });
+
+  it.each(["localhost", "127.0.0.1", "[::1]", "branch.account.workers.dev"])(
+    "allows same-origin selection on %s",
+    (hostname) => expect(allowsBookingWorkspaceSelection(hostname)).toBe(true),
+  );
 });

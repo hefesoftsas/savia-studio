@@ -37,7 +37,7 @@ function deferred<T>() {
 
 function renderPicker(
   get: ApiClient["get"],
-  hostname = "savia.hefesoft.com",
+  hostname = "localhost",
   path = "/bookings",
 ) {
   const queryClient = createAdminQueryClient();
@@ -53,39 +53,23 @@ function renderPicker(
   return queryClient;
 }
 
-it.each(["savia.hefesoft.com", "savia-preview.hefesoft.com"])(
-  "opens bookings by the saved workspace slug on %s",
-  async (hostname) => {
-    const get = vi.fn().mockResolvedValue({
-      data: [
-        organization,
-        { ...organization, id: 0, name: "Plataforma Savia", kind: "platform" },
-        { ...organization, id: 43, name: "Inactiva", isActive: false },
-        {
-          ...organization,
-          id: 44,
-          name: "Sin URL válida",
-          idSlug: "bad.example",
-        },
-      ],
-    });
-    renderPicker(get, hostname);
+it.each([
+  "savia.hefesoft.com",
+  "savia-preview.hefesoft.com",
+  "clinic.savia-preview.hefesoft.com",
+  "clinic.customer-domain.test",
+])("does not load or link to other workspaces on %s", async (hostname) => {
+  const get = vi.fn().mockResolvedValue({ data: [organization] });
+  renderPicker(get, hostname);
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(get).not.toHaveBeenCalled();
+});
 
-    expect(
-      await screen.findByRole("link", { name: /Clínica del Norte/ }),
-    ).toHaveAttribute("href", `https://clinica-norte-2.${hostname}/#/bookings`);
-    expect(screen.getAllByRole("link")).toHaveLength(1);
-    expect(get).toHaveBeenCalledWith("/v1/tenants", {
-      signal: expect.any(AbortSignal),
-    });
-  },
-);
-
-it("preserves the requested tab and date when choosing a workspace", async () => {
-  const hostname = "savia-preview.hefesoft.com";
+it("preserves the requested tab and date when choosing a local workspace", async () => {
   renderPicker(
     vi.fn().mockResolvedValue({ data: [organization] }),
-    hostname,
+    "localhost",
     "/bookings?tenantId=17&tab=reservations&date=2026-11-25&unrecognized=discard",
   );
 
@@ -93,7 +77,7 @@ it("preserves the requested tab and date when choosing a workspace", async () =>
     await screen.findByRole("link", { name: /Clínica del Norte/ }),
   ).toHaveAttribute(
     "href",
-    `https://clinica-norte-2.${hostname}/#/bookings?tab=reservations&date=2026-11-25`,
+    "/#/bookings?tab=reservations&date=2026-11-25&tenantId=42",
   );
 });
 
@@ -232,7 +216,7 @@ it("offers a fresh sign-in when the organization list rejects the session", asyn
     .mockRejectedValue(new ApiClientError(401, "UNAUTHORIZED", "Signed out"));
   renderPicker(
     get,
-    "savia-preview.hefesoft.com",
+    "localhost",
     "/bookings?tab=reservations&date=2026-11-25&ignored=1",
   );
 
@@ -259,7 +243,7 @@ it("explains when the user has no available organizations", async () => {
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
 
-it.each(["127.0.0.1", "savia-preview-dev-local.test-account.workers.dev", ""])(
+it.each(["127.0.0.1", "savia-preview-dev-local.test-account.workers.dev"])(
   "opens only authorized organizations on the current deployment at %s",
   async (hostname) => {
     renderPicker(

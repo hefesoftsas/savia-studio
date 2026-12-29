@@ -99,8 +99,9 @@ preview or reusable admin account.
   runs the private MCP transport in the same Node.js process behind the
   OAuth gateway. Background schedulers and the Flows runtime are disabled.
   Optional SMTP, OAuth providers and external integrations need
-  their own configuration. Use one canonical host unless tenant subdomains,
-  TLS and routing have been configured separately.
+  their own configuration. Before enabling commercial tenant sign-in on a
+  public domain, configure DNS, TLS and routing for the canonical host and
+  its tenant subdomains. The panel redirects members to their assigned host.
 
 ## Optional publication to a new AWS account
 

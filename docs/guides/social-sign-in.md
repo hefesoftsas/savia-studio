@@ -4,6 +4,8 @@ Savia can let existing tenant members sign in with Google, Microsoft or an appro
 
 The main platform login (including the plain localhost Docker origin) offers only local email/password access and recovery: it renders no federated provider controls or SSO discovery form. When the typed email belongs to a member of an active tenant with its own subdomain, losing focus on the email field redirects to `<slug>.<canonical>/api/auth/login` with the email prepopulated via `?email=` (preserving the OAuth continuation query). Members can also open their dedicated tenant hostname directly for optional federated access.
 
+Email discovery helps select a login screen. After authentication, the server verifies the signed-in account and sends the browser to the current hostname of its assigned tenant, regardless of the starting URL.
+
 The tenant login screen places compact Google, Microsoft and ChatGPT buttons below the email and password form, followed by a smaller organization SSO action when the tenant has an active SAML connection. Provider buttons and their divider disappear when the tenant has no enabled providers or when a recovery, verification, or SSO panel is open. Provider marks are decorative; the full button labels provide accessible names.
 
 ## Register provider applications

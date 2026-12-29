@@ -4,6 +4,7 @@ import { I18nContextProvider } from "ra-core";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AppServices } from "@/app-services";
 import { TenantBrandingPage } from "./tenant-branding-page";
+import { TenantAccessUrl } from "./tenant-access-url";
 
 afterEach(cleanup);
 it("shows the canonical server slug when opened through a legacy alias hostname", async () => {
@@ -36,4 +37,25 @@ it("shows the canonical server slug when opened through a legacy alias hostname"
     await screen.findByRole("textbox", { name: "Tu URL de Savia" }),
   ).toHaveValue("https://new-canonical-name.savia-preview.hefesoft.com");
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "Abrir en nueva ventana" }),
+  ).toBeNull();
+});
+
+it("offers a new-window link only for the current tenant host", () => {
+  render(
+    <I18nContextProvider
+      value={{
+        translate: (key: string) => key,
+        changeLocale: async () => {},
+        getLocale: () => "es",
+      }}
+    >
+      <TenantAccessUrl slug="legacy" />
+    </I18nContextProvider>,
+  );
+  expect(
+    screen.getByRole("link", { name: "Abrir en nueva ventana" }),
+  ).toHaveAttribute("href", "https://legacy.savia-preview.hefesoft.com");
+  expect(screen.getByRole("button", { name: "Copiar enlace" })).toBeVisible();
 });

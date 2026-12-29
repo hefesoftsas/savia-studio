@@ -1119,8 +1119,8 @@ describe("generic tenant pages", () => {
       await commercial.findByRole("link", { name: /editar/i }),
     ).toHaveAttribute("href", "#/tenants/101");
     expect(
-      commercial.getByRole("link", { name: "Abrir espacio de Comunidad" }),
-    ).toHaveAttribute("href", "https://comunidad.savia-preview.hefesoft.com");
+      commercial.queryByRole("link", { name: "Abrir espacio de Comunidad" }),
+    ).toBeNull();
     const internalLink = screen.getByRole("link", {
       name: /^Plataforma Savia/,
     });
@@ -1147,7 +1147,7 @@ describe("generic tenant pages", () => {
     });
   });
 
-  it("opens only active commercial workspaces for platform administrators", async () => {
+  it("keeps platform administrators on the platform while allowing tenant management", async () => {
     open("/tenants");
     const appServices = services();
     const inactive = {
@@ -1163,17 +1163,18 @@ describe("generic tenant pages", () => {
     });
     await renderApp(appServices);
 
-    const link = await screen.findByRole("link", {
-      name: "Abrir espacio de Comunidad",
-    });
-    expect(link).toHaveAttribute(
-      "href",
-      "https://comunidad.savia-preview.hefesoft.com",
-    );
-    expect(link).toHaveAttribute("target", "_blank");
+    expect(await screen.findByText("Comunidad")).toBeVisible();
+    expect(screen.getAllByText("Inactivo").length).toBeGreaterThan(0);
     expect(
-      screen.getAllByRole("link", { name: /^Abrir espacio de / }),
-    ).toHaveLength(1);
+      screen.queryByRole("link", { name: /^Abrir espacio de / }),
+    ).toBeNull();
+    expect(screen.getByRole("table")).toBeVisible();
+    await userEvent.setup().click(screen.getByText("Comunidad"));
+    await waitFor(() => {
+      const [, query = ""] = window.location.hash.split("?");
+      expect(window.location.hash).toContain("#/users");
+      expect(new URLSearchParams(query).get("filter")).toBe('{"tenantId":101}');
+    });
   });
 
   it("keeps the platform workspace action unavailable to tenant administrators", async () => {

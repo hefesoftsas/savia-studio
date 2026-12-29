@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  agencyAdministratorAuthenticator,
   agencyMemberAuthenticator,
   platformAdministratorAuthenticator,
 } from "./auth-fixtures";
@@ -81,6 +82,76 @@ describe("tenantHostGuard", () => {
     expect(response.status).toBe(200);
   });
 
+  it.each([
+    [
+      "other-agency.savia.hefesoft.com",
+      { "x-savia-tenant-slug": "example-organization" },
+    ],
+    [
+      "example-organization.savia.hefesoft.com",
+      { "x-savia-tenant-slug": "other-agency" },
+    ],
+    [
+      "example-organization.savia.hefesoft.com",
+      { "x-savia-tenant-slug": "invalid_label" },
+    ],
+    [
+      "example-organization.savia.hefesoft.com",
+      { origin: "https://other-agency.savia.hefesoft.com" },
+    ],
+    [
+      "example-organization.savia.hefesoft.com",
+      { origin: "https://example-organization.savia-preview.hefesoft.com" },
+    ],
+    [
+      "savia.hefesoft.com",
+      { origin: "https://other-agency.savia.hefesoft.com" },
+    ],
+    ["nested.example-organization.savia.hefesoft.com", {}],
+    ["admin.savia.hefesoft.com", {}],
+  ] as const)(
+    "refuses invalid or conflicting member context on %s with %o",
+    async (host, headers) => {
+      const app = createTestApp({ auth: agencyMemberAuthenticator() });
+      const response = await app.request(
+        "https://" + host + "/v1/identity/me",
+        { headers },
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        error: { code: "TENANT_HOST_MISMATCH" },
+      });
+    },
+  );
+
+  it.each(["savia-preview.hefesoft.com", "portal.example.test"])(
+    "uses the same verified membership for direct and separate API origins on %s",
+    async (domain) => {
+      const origin = "https://example-organization." + domain;
+      const app = createTestApp({
+        auth: agencyMemberAuthenticator(),
+        oauthUrls: publicAuthUrls("https://" + domain),
+      });
+      for (const host of [origin, "https://" + domain]) {
+        const response = await app.request(host + "/v1/tenants/current", {
+          headers: { origin },
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          data: { id: 101, slug: "example-organization", isDedicated: true },
+        });
+      }
+      const wrong = await app.request(
+        "https://other-agency." + domain + "/v1/identity/me",
+      );
+      expect(wrong.status).toBe(403);
+      expect(await wrong.json()).toMatchObject({
+        expectedHost: new URL(origin).hostname,
+        canonicalHost: domain,
+      });
+    },
+  );
+
   it("blocks access with 403 TENANT_HOST_MISMATCH when accessing another tenant's subdomain", async () => {
     const app = createTestApp({
       auth: agencyMemberAuthenticator(), // membership is tenant 101 ('example-organization')
@@ -154,7 +225,7 @@ describe("tenantHostGuard", () => {
     });
   });
 
-  it("allows platform administrators to access any tenant subdomain", async () => {
+  it("keeps platform administrators on the platform until they impersonate a member", async () => {
     const app = createTestApp({
       auth: platformAdministratorAuthenticator(),
     });
@@ -162,11 +233,16 @@ describe("tenantHostGuard", () => {
     const response = await app.request(
       "https://other-agency.savia.hefesoft.com/v1/identity/me",
     );
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({
+      error: { code: "TENANT_HOST_MISMATCH" },
+      expectedHost: "savia.hefesoft.com",
+    });
   });
 
-  it("limits workspace and organization catalogs to the platform administrator's active host", async () => {
-    const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+  it("limits workspace and organization catalogs to the member's active tenant", async () => {
+    const app = createTestApp({ auth: agencyMemberAuthenticator() });
     const origin = "https://example-organization.savia.hefesoft.com";
     const workspaces = await app.request(`${origin}/v1/tenant-workspaces`);
     expect(workspaces.status).toBe(200);
@@ -196,7 +272,7 @@ describe("tenantHostGuard", () => {
     "/v1/access-control/effective?scope=tenant%3A202",
     "/v1/realtime/subscribe?room=tenant%3A202&ticket=fixture",
   ])("denies a conflicting workspace selection through %s", async (path) => {
-    const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+    const app = createTestApp({ auth: agencyAdministratorAuthenticator() });
     const response = await app.request(
       `https://example-organization.savia.hefesoft.com${path}`,
     );
@@ -227,20 +303,23 @@ describe("tenantHostGuard", () => {
       auth: platformAdministratorAuthenticator(),
       saviaRequestService: { fetch },
     });
-    const origin = "https://example-organization.savia.hefesoft.com";
+    // A single-origin installation can still forward a scoped workspace.
+    const origin = "http://127.0.0.1:8787";
+    const init = { headers: { "x-savia-tenant-slug": "example-organization" } };
     const resultPath =
       "/v1/request-results/flows/example/runs/f7a692c5-edba-4ec0-8130-a181f96f2b0e";
     expect(
-      (await app.request(`${origin}/v1/savia-request/api/flows`)).status,
+      (await app.request(`${origin}/v1/savia-request/api/flows`, init)).status,
     ).toBe(200);
-    expect((await app.request(origin + resultPath)).status).toBe(404);
+    expect((await app.request(origin + resultPath, init)).status).toBe(404);
     expect(
       fetch.mock.calls.map(([request]) =>
         request.headers.get("x-savia-tenant"),
       ),
     ).toEqual(["tenant:101", "tenant:101"]);
     expect(
-      (await app.request(`${origin}${resultPath}?tenant=tenant:202`)).status,
+      (await app.request(`${origin}${resultPath}?tenant=tenant:202`, init))
+        .status,
     ).toBe(403);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
@@ -286,7 +365,7 @@ describe("tenantHostGuard", () => {
   ] as const)(
     "denies another tenant in the request body for %s",
     async (path, method, body) => {
-      const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+      const app = createTestApp({ auth: agencyAdministratorAuthenticator() });
       const response = await app.request(
         `https://example-organization.savia.hefesoft.com${path}`,
         {
@@ -299,21 +378,53 @@ describe("tenantHostGuard", () => {
     },
   );
 
+  it("never lets a URL choose between conflicting active memberships", async () => {
+    const member = agencyMemberAuthenticator();
+    const app = createTestApp({
+      auth: {
+        async authenticate(request, database) {
+          const actor = await member.authenticate(request, database);
+          return {
+            ...actor,
+            memberships: [
+              ...actor.memberships,
+              {
+                ...actor.memberships[0],
+                id: "second",
+                agencyId: 202,
+                tenantId: 202,
+              },
+            ],
+          };
+        },
+      },
+    });
+    for (const prefix of ["", "example-organization.", "other-agency."]) {
+      const response = await app.request(
+        `https://${prefix}savia.hefesoft.com/v1/identity/me`,
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: { code: "TENANT_HOST_MISMATCH", message: expect.any(String) },
+      });
+    }
+  });
+
   it("closes the workspace when its tenant is inactive", async () => {
     await env.DB.prepare("UPDATE tenants SET is_active=0 WHERE id=?")
       .bind(101)
       .run();
-    const app = createTestApp({ auth: platformAdministratorAuthenticator() });
+    const app = createTestApp({ auth: agencyMemberAuthenticator() });
     const response = await app.request(
       "https://example-organization.savia.hefesoft.com/v1/tenant-workspaces",
     );
-    expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({
-      error: { code: "TENANT_NOT_FOUND" },
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: { code: "TENANT_HOST_MISMATCH", message: expect.any(String) },
     });
   });
 
-  it("allows requests on the canonical host without tenant restrictions", async () => {
+  it("returns the assigned tenant when a member signs in at the canonical host", async () => {
     const app = createTestApp({
       auth: agencyMemberAuthenticator(),
     });
@@ -321,7 +432,11 @@ describe("tenantHostGuard", () => {
     const response = await app.request(
       "https://savia.hefesoft.com/v1/identity/me",
     );
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: { code: "TENANT_HOST_MISMATCH" },
+      expectedHost: "example-organization.savia.hefesoft.com",
+    });
   });
 });
 
@@ -357,7 +472,6 @@ describe("notification workspace host", () => {
   });
 
   it.each([
-    { location: "the main site", host: canonicalHost, init: undefined },
     { location: "the member's workspace", host: ownHost, init: undefined },
     {
       location: "the member's workspace through the gateway",
@@ -375,7 +489,7 @@ describe("notification workspace host", () => {
     expect(await response.json()).toMatchObject({ data: { items: [] } });
   });
 
-  it("preserves platform administrator access on dedicated hosts", async () => {
+  it("does not expose platform administrator notifications on dedicated hosts", async () => {
     const app = createTestApp({
       auth: platformAdministratorAuthenticator(),
       oauthUrls,
@@ -385,15 +499,18 @@ describe("notification workspace host", () => {
       undefined,
       { DB: env.DB },
     );
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ data: { count: 0 } });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      error: { code: "TENANT_HOST_MISMATCH" },
+      expectedHost: canonicalHost,
+    });
   });
 });
 
 describe("GET /v1/tenants/current", () => {
   it("returns canonical platform info when requesting canonical host", async () => {
     const app = createTestApp({
-      auth: agencyMemberAuthenticator(),
+      auth: platformAdministratorAuthenticator(),
     });
 
     const response = await app.request(
@@ -429,7 +546,7 @@ describe("GET /v1/tenants/current", () => {
     });
   });
 
-  it("returns 404 when tenant slug does not exist", async () => {
+  it("does not let an administrator enumerate unknown tenant hosts", async () => {
     const app = createTestApp({
       auth: platformAdministratorAuthenticator(),
     });
@@ -437,11 +554,14 @@ describe("GET /v1/tenants/current", () => {
     const response = await app.request(
       "https://non-existent.savia.hefesoft.com/v1/tenants/current",
     );
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({
+      expectedHost: "savia.hefesoft.com",
+    });
   });
 });
 
-it("allows only the owner through a legacy alias and uses the canonical URL in mismatch responses", async () => {
+it("returns the member's canonical URL for both own and foreign legacy aliases", async () => {
   await env.DB.prepare(
     "INSERT INTO tenant_slug_aliases(slug,tenant_id) VALUES(?,?)",
   )
@@ -456,7 +576,10 @@ it("allows only the owner through a legacy alias and uses the canonical URL in m
   const own = await app.request(
     "https://legacy-example.savia-preview.hefesoft.com/v1/identity/me",
   );
-  expect(own.status).toBe(200);
+  expect(own.status).toBe(403);
+  expect(await own.json()).toMatchObject({
+    expectedHost: "example-organization.savia-preview.hefesoft.com",
+  });
   const other = await app.request(
     "https://legacy-other.savia-preview.hefesoft.com/v1/identity/me",
   );

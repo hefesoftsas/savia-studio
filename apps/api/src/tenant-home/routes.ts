@@ -1,7 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   DEFAULT_CANONICAL_HOST,
-  isCanonicalOrigin,
+  tenantDomainForHost,
   parseTenantSlugFromHostname,
 } from "@savia/tenant-host/tenant-host";
 import { resolveTenantSlug } from "../tenant-slugs";
@@ -38,12 +38,7 @@ export function registerTenantHomeRoutes(
     }
     const host = c.req.query("host")?.trim().toLowerCase().replace(/\.$/, "");
     const currentSlug = parseTenantSlugFromHostname(host, canonicalHost);
-    if (
-      host &&
-      (host === "workers.dev" ||
-        host.endsWith(".workers.dev") ||
-        (!currentSlug && !isCanonicalOrigin(`https://${host}`, canonicalHost)))
-    ) {
+    if (host && !tenantDomainForHost(host, canonicalHost)) {
       return c.json(
         { error: "Tenant subdomains are unavailable on this host" },
         404,
@@ -51,7 +46,7 @@ export function registerTenantHomeRoutes(
     }
     const row = await db
       .prepare(
-        "SELECT id_slug AS slug FROM tenants WHERE id=? AND kind='commercial' AND is_active=1 LIMIT 1",
+        "SELECT id_slug AS slug FROM tenants WHERE id=? AND kind='commercial' AND is_active=1 AND purge_token IS NULL LIMIT 1",
       )
       .bind(id)
       .first<{ slug: string }>();

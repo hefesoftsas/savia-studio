@@ -10,9 +10,11 @@ import {
   ensureBootstrapAdministrator,
   findPrincipalBySubject,
   grantMembership,
+  loadActor,
   setPrincipalActive,
   upsertPrincipal,
 } from "../src/auth/identity-repository";
+import { resolveTenantSlug } from "../src/tenant-slugs";
 import { acquireTenantDeletionLease } from "../src/routes/tenant-purge";
 const migrations = Object.entries(
   import.meta.glob<string>("../../../packages/db/migrations/*.sql", {
@@ -1239,15 +1241,31 @@ it("assigns a readable slug, resolves collisions and keeps it stable on rename",
   expect(((await renamed.json()) as any).data.idSlug).toBe("aguila-compania");
 });
 
-it("keeps old tenant slugs reserved and resolves them after a controlled URL change", async () => {
+it("keeps the old public alias reserved and sends private requests to the renamed workspace", async () => {
   const source = await tenant("Legacy slug source");
   const response = await app().request(`/v1/tenants/${source.id}`, {
     ...post({ idSlug: "friendly-legacy-source" }),
     method: "PATCH",
   });
   expect(response.status).toBe(200);
-  const current = await app().request(
+  expect(await resolveTenantSlug(env.DB, source.slug)).toMatchObject({
+    id: source.id,
+    idSlug: "friendly-legacy-source",
+  });
+  const principal = await member("renamed@example.test", source.id);
+  const workspace = createTestApp({
+    auth: { authenticate: async () => loadActor(env.DB, principal) },
+  });
+  const alias = await workspace.request(
     `https://${source.slug}.savia-preview.hefesoft.com/v1/tenants/current`,
+  );
+  expect(alias.status).toBe(403);
+  expect(await alias.json()).toMatchObject({
+    error: { code: "TENANT_HOST_MISMATCH" },
+    expectedHost: "friendly-legacy-source.savia-preview.hefesoft.com",
+  });
+  const current = await workspace.request(
+    "https://friendly-legacy-source.savia-preview.hefesoft.com/v1/tenants/current",
   );
   expect(current.status).toBe(200);
   expect(((await current.json()) as any).data.slug).toBe(

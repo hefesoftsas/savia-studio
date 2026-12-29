@@ -573,7 +573,21 @@ export function createApiShell(
   const canonicalHost =
     tenantHost?.canonicalHost ??
     canonicalHostForApi(oauthUrls?.authorizationUrl);
-  registerAdminOAuthRoutes(app, db, resolvedAuthService, canonicalHost);
+  const baseAuthenticator =
+    authenticator ??
+    betterAuthAuthenticator(
+      resolvedAuthService,
+      oauthResource,
+      new PersonalApiKeys(db, oauthUrls.personalApiKeyDeploymentId ?? null),
+      identityBridgeKey,
+    );
+  registerAdminOAuthRoutes(
+    app,
+    db,
+    baseAuthenticator,
+    resolvedAuthService,
+    canonicalHost,
+  );
   app.all("/api/auth/*", async (context) => {
     if (!resolvedAuthService) return authenticationUnavailableResponse();
     if (
@@ -746,14 +760,6 @@ export function createApiShell(
   const anonymousRegistration = (path: string) =>
     ["/v1/public/registration", "/v1/public/registration/challenge"].includes(
       path,
-    );
-  const baseAuthenticator =
-    authenticator ??
-    betterAuthAuthenticator(
-      resolvedAuthService,
-      oauthResource,
-      new PersonalApiKeys(db, oauthUrls.personalApiKeyDeploymentId ?? null),
-      identityBridgeKey,
     );
   const runnerAwareAuthenticator: Authenticator = {
     async recordSuccessfulUse(actor) {

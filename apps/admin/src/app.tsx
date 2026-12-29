@@ -1,3 +1,5 @@
+import { allowsBookingWorkspaceSelection } from "@/features/bookings/booking-organization-link";
+import { callbackWorkspaceOrigin } from "@/auth/workspace-navigation";
 import { localStudioWorkspaceEnabled } from "@/features/tenants/local-studio-workspace";
 import { useWorkspaceRoute } from "@/features/tenants/workspace-route";
 import {
@@ -298,9 +300,19 @@ function AuthenticatedLayout(props: CoreLayoutProps) {
     (isPending || tenant.isPlatformAdmin) &&
     !localStudioWorkspaceEnabled();
   const platformBookings =
-    platformConsole && matchPath("/bookings", pathname) !== null;
+    platformConsole &&
+    allowsBookingWorkspaceSelection(window.location.hostname) &&
+    matchPath("/bookings", pathname) !== null;
   let content = props.children;
+  const requestedTenants = new URLSearchParams(search).getAll("tenantId");
   if (
+    tenant.isDedicated &&
+    tenant.id !== null &&
+    requestedTenants.length > 0 &&
+    (requestedTenants.length !== 1 || requestedTenants[0] !== String(tenant.id))
+  ) {
+    content = <Navigate to="/my-day" replace />;
+  } else if (
     platformConsole &&
     !platformBookings &&
     !isPlatformConsoleRoute(pathname, search)
@@ -382,7 +394,9 @@ function AppContent({
   services: AppServices;
   queryClient: QueryClient;
 }) {
-  const currentTenant = useCurrentTenant();
+  // The page title is mounted before sign-in and during the OAuth callback.
+  // Only the authenticated layout may start the private workspace lookup.
+  const currentTenant = useCurrentTenant({ observeOnly: true });
   const pageTitle = currentTenant.isDedicated
     ? `${currentTenant.name} | Savia`
     : "Savia";
@@ -401,18 +415,15 @@ function AppContent({
         returnRoute === "studio" ? returnStudioQuery : returnBookingQuery,
       );
       const destination = resume ? adminResumeHref(resume) : undefined;
-      if (returnOrigin) {
-        try {
-          const target = new URL(returnOrigin);
-          if (target.origin !== window.location.origin) {
-            // Only a resume marker crosses origins; the draft stays on its host.
-            const route = destination ?? "?resume-share=1#/my-day";
-            window.location.replace(`${target.origin}/${route}`);
-            return;
-          }
-        } catch {
-          // Fall back to same-host routing
-        }
+      const target = callbackWorkspaceOrigin(
+        new URL(window.location.href),
+        returnOrigin,
+      );
+      if (target && target !== window.location.origin) {
+        // Only a resume marker crosses origins. The draft stays on its host.
+        const route = destination ?? "?resume-share=1#/my-day";
+        window.location.replace(`${target}/${route}`);
+        return;
       }
       window.history.replaceState(
         {},

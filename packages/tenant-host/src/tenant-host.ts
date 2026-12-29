@@ -187,3 +187,22 @@ export function cookieDomainForHost(
   }
   return undefined;
 }
+
+/** Deployment boundary for authenticated workspace navigation. Branch Workers
+ * and loopback installations serve every workspace on a single origin. */
+export function tenantDomainForHost(
+  hostname: string,
+  canonicalHost: string = DEFAULT_CANONICAL_HOST,
+): string | undefined {
+  const host = hostnameWithoutPort(hostname);
+  const domain = cookieDomainForHost(host, canonicalHost)?.slice(1);
+  if (
+    !domain ||
+    !domain.includes(".") ||
+    domain === "workers.dev" ||
+    domain.endsWith(".workers.dev") ||
+    (host !== domain && !parseTenantSlugFromHostname(host, domain))
+  )
+    return undefined;
+  return domain;
+}

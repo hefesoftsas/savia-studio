@@ -13,6 +13,7 @@ import { AuthenticationError, type AppActor } from "./types";
 
 export function authenticationErrorResponse(
   error: AuthenticationError,
+  headers?: Headers,
 ): Response {
   const status =
     error.code === "IDENTITY_EMAIL_CONFLICT"
@@ -28,7 +29,7 @@ export function authenticationErrorResponse(
           : 401;
   return Response.json(
     { error: { code: error.code, message: error.message } },
-    { status },
+    { status, headers },
   );
 }
 
@@ -40,54 +41,59 @@ export function authenticationMiddleware(
   return async (context, next) => {
     try {
       const realActor = await authenticator.authenticate(context.req.raw, d1);
-      let actor = realActor;
+      if (!realActor)
+        throw new AuthenticationError(
+          "AUTHENTICATION_REQUIRED",
+          "An active session is required",
+        );
       const isStoppingImpersonation =
         context.req.method.toUpperCase() === "DELETE" &&
         context.req.path === "/v1/identity/impersonation";
-      if (!isStoppingImpersonation) {
-        const resolved = await resolveImpersonatedActor(
-          d1,
-          context.req.raw,
-          realActor,
+      const resolved = await resolveImpersonatedActor(
+        d1,
+        context.req.raw,
+        realActor,
+      );
+      if (resolved.expired && !isStoppingImpersonation) {
+        const headers = new Headers({ "cache-control": "no-store" });
+        const domain = cookieDomainForHost(
+          new URL(context.req.url).hostname,
+          canonicalHost,
         );
-        if (resolved.expired) {
-          const headers = new Headers({ "cache-control": "no-store" });
-          const domain = cookieDomainForHost(
-            new URL(context.req.url).hostname,
-            canonicalHost,
-          );
-          for (const cookie of clearImpersonationCookies(
-            context.req.url,
-            domain,
-          )) {
-            headers.append("set-cookie", cookie);
-          }
-          return Response.json(
-            {
-              error: {
-                code: "IMPERSONATION_EXPIRED",
-                message: "The impersonation session has expired or ended.",
-              },
-            },
-            { status: 401, headers },
-          );
+        for (const cookie of clearImpersonationCookies(
+          context.req.url,
+          domain,
+        )) {
+          headers.append("set-cookie", cookie);
         }
-        actor = resolved.actor;
-        if (
-          actor?.impersonation &&
-          isBlockedWhileImpersonating(context.req.method, context.req.path)
-        ) {
-          return Response.json(
-            {
-              error: {
-                code: "AUTHORIZATION_FORBIDDEN",
-                message:
-                  "This action is disabled while impersonating another user.",
-              },
+        return Response.json(
+          {
+            error: {
+              code: "IMPERSONATION_EXPIRED",
+              message: "The impersonation session has expired or ended.",
             },
-            { status: 403, headers: { "cache-control": "no-store" } },
-          );
-        }
+          },
+          { status: 401, headers },
+        );
+      }
+      const actor = resolved.actor;
+      // The host guard must still see the target during exit. Only the
+      // stop handler needs the authenticated owner to end the session.
+      if (isStoppingImpersonation) context.set("impersonationOwner", realActor);
+      if (
+        actor?.impersonation &&
+        isBlockedWhileImpersonating(context.req.method, context.req.path)
+      ) {
+        return Response.json(
+          {
+            error: {
+              code: "AUTHORIZATION_FORBIDDEN",
+              message:
+                "This action is disabled while impersonating another user.",
+            },
+          },
+          { status: 403, headers: { "cache-control": "no-store" } },
+        );
       }
       (context as Context & { set(key: "actor", value: AppActor): void }).set(
         "actor",
@@ -110,6 +116,10 @@ export function actorFromContext(context: Context): AppActor {
   );
   if (!actor) throw new Error("Authentication middleware did not set an actor");
   return actor;
+}
+
+export function impersonationOwnerFromContext(context: Context): AppActor {
+  return context.get("impersonationOwner") ?? actorFromContext(context);
 }
 
 export function requirePlatformAdministrator(actor: AppActor): void {

@@ -109,7 +109,7 @@ import {
   type AuthPermissions,
   type SaviaUserIdentity,
 } from "@/auth/auth-session";
-import { rotateSessionScope } from "@/auth/session-scope";
+import { reloadAfterPrincipalChange } from "@/auth/session-generation";
 import { TenantUserCapacity } from "./tenant-user-capacity";
 import { TenantSignInSettingsLink } from "@/features/tenant-sso/tenant-sign-in-links";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
@@ -1914,9 +1914,7 @@ function UserAccountActions({ record }: { record: UserRecord }) {
       await dataProvider.startImpersonation(record.id, impersonatableTenantId);
       setConfirmImpersonate(false);
       broadcastImpersonationChange();
-      rotateSessionScope("principal-change");
-      window.location.hash = "/";
-      window.location.reload();
+      reloadAfterPrincipalChange("#/");
     } catch (error) {
       notify(
         error instanceof Error

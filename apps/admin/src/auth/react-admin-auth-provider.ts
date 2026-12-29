@@ -1,9 +1,13 @@
 import {
   beginLogout,
   getLogoutPending,
+  getSessionReadsPaused,
   resumeSessionReads,
 } from "./logout-progress";
-import { getSessionGeneration, rotateSessionScope } from "./session-scope";
+import {
+  getSessionGeneration,
+  reloadAfterPrincipalChange,
+} from "./session-generation";
 import type { AuthProvider } from "ra-core";
 import { isSaviaFlowsDisabled } from "@/features/savia-flows/availability";
 import { ApiClientError } from "../api/api-client";
@@ -57,10 +61,30 @@ export function createReactAdminAuthProvider(
     canAccessCrm?: () => Promise<boolean>;
   },
 ): AuthProvider {
+  // React Admin can remount its signed-out route while the first navigation
+  // is still loading. Only one OAuth transaction should own that return URL.
+  let automaticRedirectPending = false;
   return {
-    login: (params?: { destination?: Parameters<AuthSession["login"]>[0] }) =>
-      params?.destination ? session.login(params.destination) : session.login(),
+    login: async (params?: {
+      destination?: Parameters<AuthSession["login"]>[0];
+    }) => {
+      if (session.workspaceNavigationPending) return;
+      return params?.destination
+        ? session.login(params.destination)
+        : session.login();
+    },
     logout: async (params?: { logoutFromProvider?: boolean }) => {
+      // CoreAdminRoutes mounts LogoutOnMount after a rejected checkAuth,
+      // even if the error itself explicitly suppressed login redirection.
+      if (!params?.logoutFromProvider) {
+        if (
+          session.workspaceNavigationPending ||
+          getSessionReadsPaused() ||
+          automaticRedirectPending
+        )
+          return false;
+        automaticRedirectPending = true;
+      }
       const finishLogout = params?.logoutFromProvider
         ? beginLogout()
         : undefined;
@@ -80,7 +104,9 @@ export function createReactAdminAuthProvider(
           return redirect;
         }
         await session.clearSession();
-        return session.getAuthorizeUrl();
+        const redirect = session.getAuthorizeUrl();
+        completed = true;
+        return redirect;
       } finally {
         // Persisted API cache must not survive the session: no client data
         // stays on disk after logout. Never breaks logout itself.
@@ -89,6 +115,8 @@ export function createReactAdminAuthProvider(
         } catch {
           // ignore cleanup failures on the way out
         } finally {
+          if (!completed && !params?.logoutFromProvider)
+            automaticRedirectPending = false;
           finishLogout?.(completed);
         }
       }
@@ -97,31 +125,28 @@ export function createReactAdminAuthProvider(
       const generation = getSessionGeneration();
       const startedDuringLogout = getLogoutPending();
       await session.checkSession();
-      if (!startedDuringLogout && generation === getSessionGeneration())
+      if (!startedDuringLogout && generation === getSessionGeneration()) {
+        automaticRedirectPending = false;
         resumeSessionReads();
+      }
     },
     checkError: async (error: unknown) => {
+      if (session.workspaceNavigationPending) return;
       if (
         error instanceof ApiClientError &&
         error.status === 401 &&
         error.code === "IMPERSONATION_EXPIRED"
       ) {
         broadcastImpersonationChange();
-        rotateSessionScope("principal-change");
-        if (typeof window !== "undefined") window.location.reload();
+        reloadAfterPrincipalChange();
         return;
       }
       if (error instanceof ApiClientError && error.status === 401) {
         await session.clearSession();
         throw error;
       }
-      if (
-        error instanceof ApiClientError &&
-        error.status === 403 &&
-        error.code === "TENANT_HOST_MISMATCH"
-      ) {
-        throw error;
-      }
+      // A workspace mismatch is already handled by the session. Rejecting
+      // here would log out and overwrite the navigation to the assigned host.
     },
     getIdentity: () => session.getIdentity(),
     getPermissions: () => session.getPermissions(),
