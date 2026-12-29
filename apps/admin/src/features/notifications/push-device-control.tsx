@@ -31,6 +31,11 @@ const messages = {
     "Loading device settings",
     "Carregando ajustes do dispositivo",
   ],
+  "Preparing notifications": [
+    "Savia está preparando las notificaciones. Puedes seguir usando la aplicación.",
+    "Savia is preparing notifications. You can keep using the app.",
+    "O Savia está preparando as notificações. Você pode continuar usando o aplicativo.",
+  ],
   "Install on the home screen to enable notifications.": [
     "Instala Savia en la pantalla de inicio para activar las notificaciones.",
     "Install Savia on the home screen to enable notifications.",
@@ -82,6 +87,7 @@ type DeviceState =
   | {
       kind:
         | "loading"
+        | "preparing"
         | "unsupported"
         | "install"
         | "offline"
@@ -110,8 +116,6 @@ export function PushDeviceControl() {
   const [resetNeeded, setResetNeeded] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
-    const current = () => !cancelled && pushSessionCurrent(generation);
     if (paused) {
       setBusy(false);
       setState({ kind: "loading" });
@@ -126,10 +130,15 @@ export function PushDeviceControl() {
       setState({ kind: support });
       return;
     }
+    const controller = new AbortController();
+    const current = () =>
+      !controller.signal.aborted && pushSessionCurrent(generation);
     setState({ kind: "loading" });
     void (async () => {
       try {
-        const registration = await pushRegistration();
+        const registration = await pushRegistration(controller.signal, () => {
+          if (current()) setState({ kind: "preparing" });
+        });
         if (!current()) return;
         const subscription = await registration.pushManager.getSubscription();
         if (!current()) return;
@@ -154,9 +163,7 @@ export function PushDeviceControl() {
         if (current()) setState({ kind: "error" });
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [generation, online, paused, revision]);
 
   const refresh = () => setRevision((value) => value + 1);
@@ -240,6 +247,7 @@ export function PushDeviceControl() {
   } else {
     const descriptions = {
       loading: "Loading device settings",
+      preparing: "Preparing notifications",
       unsupported: "This browser does not support push notifications.",
       install: "Install on the home screen to enable notifications.",
       offline: "Connect to manage notifications on this device.",

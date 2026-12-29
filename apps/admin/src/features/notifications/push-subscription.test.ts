@@ -132,10 +132,27 @@ it("bounds service worker readiness", async () => {
   vi.stubGlobal("navigator", {
     serviceWorker: { ready: new Promise(() => {}) },
   });
-  const work = pushRegistration();
+  const slow = vi.fn();
+  const work = pushRegistration(new AbortController().signal, slow);
   const result = expect(work).rejects.toThrow("Service worker unavailable");
-  await vi.advanceTimersByTimeAsync(8001);
+  await vi.advanceTimersByTimeAsync(120_000);
   await result;
+  expect(slow).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("cancels the pending worker check when the user leaves the inbox", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("navigator", {
+    serviceWorker: { ready: new Promise(() => {}) },
+  });
+  const slow = vi.fn();
+  const controller = new AbortController();
+  const work = pushRegistration(controller.signal, slow);
+  controller.abort();
+  await expect(work).rejects.toBe(controller.signal.reason);
+  expect(slow).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("revokes and removes the device while logout has paused normal reads", async () => {
