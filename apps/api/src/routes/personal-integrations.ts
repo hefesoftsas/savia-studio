@@ -901,16 +901,8 @@ export function registerPersonalIntegrationRoutes(
   const actions = new PendingActionRepository(database);
   const nango = dependencies?.nango;
   const personalActionPayloadCipher = dependencies?.personalActionPayloadCipher;
-  const ticketSummaryCache = personalActionPayloadCipher
-    ? new PersonalTicketSummaryCache(database, personalActionPayloadCipher)
-    : undefined;
   const operations = nango
-    ? new PersonalIntegrationOperations(
-        repository,
-        nango,
-        database,
-        ticketSummaryCache,
-      )
+    ? new PersonalIntegrationOperations(repository, nango, database)
     : undefined;
 
   app.openapi(providerListRoute, (context) => {
@@ -1206,8 +1198,8 @@ export function registerPersonalIntegrationRoutes(
     const actor = actorFromContext(context);
     context.header("Cache-Control", "no-store");
     if (
-      !operations ||
-      !ticketSummaryCache ||
+      !nango ||
+      !personalActionPayloadCipher ||
       providers.jira.availability !== "enabled"
     )
       return context.json(
@@ -1218,7 +1210,15 @@ export function registerPersonalIntegrationRoutes(
         503,
       );
     try {
-      const summary = await operations.summarizeTickets({
+      // D1 stores reusable results. An in-flight provider request must stay
+      // inside the Worker invocation that started it.
+      const summaries = new PersonalIntegrationOperations(
+        repository,
+        nango,
+        database,
+        new PersonalTicketSummaryCache(database, personalActionPayloadCipher),
+      );
+      const summary = await summaries.summarizeTickets({
         principalId: actor.principal.id,
         config: context.req.valid("json"),
         githubEnabled: providers.github.availability === "enabled",

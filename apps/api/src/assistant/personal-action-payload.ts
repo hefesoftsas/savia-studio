@@ -1,3 +1,4 @@
+import { lazyCryptoKey } from "../lib/lazy-crypto-key";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -37,20 +38,22 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 export class PersonalActionPayloadCipher {
-  private readonly cryptoKey: Promise<CryptoKey>;
+  private readonly cryptoKey: () => Promise<CryptoKey>;
 
   constructor(secret: string) {
-    this.cryptoKey = crypto.subtle
-      .digest("SHA-256", encoder.encode(`savia/personal-action/${secret}`))
-      .then((keyMaterial) =>
-        crypto.subtle.importKey(
-          "raw",
-          keyMaterial,
-          { name: "AES-GCM" },
-          false,
-          ["encrypt", "decrypt"],
+    this.cryptoKey = lazyCryptoKey(() =>
+      crypto.subtle
+        .digest("SHA-256", encoder.encode(`savia/personal-action/${secret}`))
+        .then((keyMaterial) =>
+          crypto.subtle.importKey(
+            "raw",
+            keyMaterial,
+            { name: "AES-GCM" },
+            false,
+            ["encrypt", "decrypt"],
+          ),
         ),
-      );
+    );
   }
 
   async seal(input: {
@@ -65,7 +68,7 @@ export class PersonalActionPayloadCipher {
         iv,
         additionalData: actionAad(input.actionId, input.principalId),
       },
-      await this.cryptoKey,
+      await this.cryptoKey(),
       encoder.encode(JSON.stringify(input.payload)),
     );
     return `${encodeBase64(iv)}.${encodeBase64(new Uint8Array(ciphertext))}`;
@@ -89,7 +92,7 @@ export class PersonalActionPayloadCipher {
           iv: decodeBase64(iv),
           additionalData: actionAad(input.actionId, input.principalId),
         },
-        await this.cryptoKey,
+        await this.cryptoKey(),
         decodeBase64(ciphertext),
       );
       return record(JSON.parse(decoder.decode(cleartext)));

@@ -53,6 +53,17 @@ export type WhatsappSecrets = {
   SAVIA_PUBLIC_ORIGIN?: string;
 };
 
+export function whatsappWebhookSettings(
+  environment: WhatsappSecrets & { DB: D1Database },
+) {
+  return {
+    repository: new WhatsappInboundRepository(environment.DB),
+    appSecret: environment.WHATSAPP_META_APP_SECRET?.trim(),
+    verifyToken: environment.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim(),
+    deferProcessing: environment.WHATSAPP_PROCESSING_MODE === "scheduled",
+  };
+}
+
 export function whatsappInboundFromEnvironment(
   environment: WhatsappSecrets & {
     DB: D1Database;
@@ -62,7 +73,8 @@ export function whatsappInboundFromEnvironment(
   configuration: AssistantConfigurationRepository,
   channelOptions?: Omit<ChannelOperationDependencies, "repository">,
 ) {
-  const repository = new WhatsappInboundRepository(environment.DB);
+  const webhook = whatsappWebhookSettings(environment);
+  const { repository } = webhook;
   const nango = createWhatsappNangoClient(
     whatsappNangoConfigurationFromEnvironment(environment),
   );
@@ -163,7 +175,7 @@ export function whatsappInboundFromEnvironment(
   });
   const routed = createRoutedWhatsappGenerator(channelRepository, generate);
   return {
-    repository,
+    ...webhook,
     processActions: async (scope?: WhatsappQueueScope, dispatch = true) => {
       if (!operations?.actions)
         return { completed: 0, uncertain: 0, processed: 0, delivered: 0 };
@@ -246,9 +258,6 @@ export function whatsappInboundFromEnvironment(
       );
       return { ...report, delivered };
     },
-    appSecret: environment.WHATSAPP_META_APP_SECRET?.trim(),
-    verifyToken: environment.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim(),
-    deferProcessing: environment.WHATSAPP_PROCESSING_MODE === "scheduled",
     process: async (options?: {
       scheduled?: boolean;
       scope?: WhatsappQueueScope;

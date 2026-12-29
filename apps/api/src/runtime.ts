@@ -22,6 +22,7 @@ import {
 import { purgeStudioAudit } from "@savia/studio-server/audit-retention";
 import { purgeExpiredQuoteAuthorizations } from "./public-forms/agent-cleanup";
 import { createApp } from "./app";
+import { createRuntimeRouter } from "./runtime-router";
 import { createRealtimeHubClient } from "./realtime/hub-client";
 import { dispatchRealtimeOutbox, pruneRealtimeOutbox } from "./realtime/outbox";
 import { runPluginMonitors } from "./studio/plugin-monitors";
@@ -50,6 +51,7 @@ import {
   whatsappNangoConfigurationFromEnvironment,
   whatsappRoutesFromEnvironment,
   whatsappInboundFromEnvironment,
+  whatsappWebhookSettings,
   type WhatsappSecrets,
 } from "./whatsapp/runtime";
 import {
@@ -506,45 +508,14 @@ export async function processWhatsappEventBatch(
   );
 }
 
-const runtime = {
-  async fetch(
-    request: Request,
-    environment: RuntimeEnvironment,
-    overrides: RuntimeOverrides = {},
-    context?: ExecutionContext,
-  ): Promise<Response> {
-    if (environment.SAVIA_MAINTENANCE === "true") {
-      const path = new URL(request.url).pathname;
-      if (path === "/health") return Response.json({ status: "maintenance" });
-      if (path !== "/api/public/savia-flows/maintenance")
-        return Response.json(
-          {
-            error: {
-              code: "MAINTENANCE",
-              message: "Savia is paused for a persistence backup.",
-            },
-          },
-          { status: 503, headers: { "retry-after": "60" } },
-        );
-    }
-    return (
-      (await remoteMcpResponse(request, environment, (delegated) =>
-        runtime.application(delegated, environment, overrides, context),
-      )) ?? runtime.application(request, environment, overrides, context)
-    );
-  },
-  async application(
-    request: Request,
-    environment: RuntimeEnvironment,
-    overrides: RuntimeOverrides,
-    context?: ExecutionContext,
-  ): Promise<Response> {
+const resolveRuntimeRouter = createRuntimeRouter(
+  async (environment, overrides, urls) => {
     const assistant = assistantRuntimeFromEnvironment(environment);
     const identityBridgeKey = await identityAdministrationBridgeKey(
       environment.SAVIA_INTERNAL_BRIDGE_KEY,
       environment.SAVIA_MCP_SHARED_SECRET,
     );
-    const response = await createApp(
+    return createApp(
       environment.DB,
       environment.DOCUMENTS,
       overrides.signing ?? signingCredentials(environment),
@@ -554,7 +525,7 @@ const runtime = {
       environment.AUTH,
       oauthResourceAuthenticator(environment),
       undefined,
-      publicAuthUrls(request.url, environment.SAVIA_PUBLIC_ORIGIN),
+      urls,
       assistant.service,
       crmRoutesFromEnvironment(environment),
       assistant.configuration,
@@ -617,11 +588,14 @@ const runtime = {
       },
       whatsappRoutesFromEnvironment(environment),
       {
-        ...whatsappInboundFromEnvironment(
-          environment,
-          assistant.configuration,
-          whatsappChannelOptions(environment, assistant.configuration),
-        ),
+        ...whatsappWebhookSettings(environment),
+        // Per-delivery queues and progress pumps belong to the triggering request.
+        process: () =>
+          whatsappInboundFromEnvironment(
+            environment,
+            assistant.configuration,
+            whatsappChannelOptions(environment, assistant.configuration),
+          ).process(),
         ...(usesWhatsappEvents(environment)
           ? {
               deferProcessing: true,
@@ -645,7 +619,45 @@ const runtime = {
       },
       environment.REALTIME_OUTBOX_RECOVERY_ENABLED === "true" &&
         Boolean(environment.REALTIME_HUB),
-    ).fetch(request, environment, context);
+    );
+  },
+);
+
+const runtime = {
+  async fetch(
+    request: Request,
+    environment: RuntimeEnvironment,
+    overrides: RuntimeOverrides = {},
+    context?: ExecutionContext,
+  ): Promise<Response> {
+    if (environment.SAVIA_MAINTENANCE === "true") {
+      const path = new URL(request.url).pathname;
+      if (path === "/health") return Response.json({ status: "maintenance" });
+      if (path !== "/api/public/savia-flows/maintenance")
+        return Response.json(
+          {
+            error: {
+              code: "MAINTENANCE",
+              message: "Savia is paused for a persistence backup.",
+            },
+          },
+          { status: 503, headers: { "retry-after": "60" } },
+        );
+    }
+    return (
+      (await remoteMcpResponse(request, environment, (delegated) =>
+        runtime.application(delegated, environment, overrides, context),
+      )) ?? runtime.application(request, environment, overrides, context)
+    );
+  },
+  async application(
+    request: Request,
+    environment: RuntimeEnvironment,
+    overrides: RuntimeOverrides,
+    context?: ExecutionContext,
+  ): Promise<Response> {
+    const app = await resolveRuntimeRouter(request.url, environment, overrides);
+    const response = await app.fetch(request, environment, context);
     if (
       response.ok &&
       context?.waitUntil &&

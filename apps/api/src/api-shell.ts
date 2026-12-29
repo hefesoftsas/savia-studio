@@ -810,14 +810,33 @@ export function createApiShell(
     new URL(oauthUrls.authorizationUrl).origin,
   );
   registerHealthRoute(app, db);
-  app.doc31("/openapi.json", document);
+  // Generate only after the rest of the app has registered its routes. Keep
+  // the static contract as text, never a Response, stream or OAuth client.
+  let contract: { count: number; json: string } | undefined;
+  function openApiJson() {
+    const count = app.openAPIRegistry.definitions.length;
+    if (contract?.count !== count) {
+      const json = JSON.stringify(app.getOpenAPI31Document(document));
+      contract = { count, json };
+    }
+    return contract.json;
+  }
+  app.get("/openapi.json", (context) => {
+    try {
+      return context.body(openApiJson(), 200, {
+        "content-type": "application/json",
+      });
+    } catch (error) {
+      return context.json(error, 500);
+    }
+  });
   app.get("/docs", async (context) => {
     const client = await scalarOAuthClient(resolvedAuthService);
     if (!client) return authenticationUnavailableResponse();
     return Scalar(() =>
       scalarConfiguration(
         client,
-        app.getOpenAPI31Document(document),
+        JSON.parse(openApiJson()) as OpenApiDocument,
         oauthUrls,
       ),
     )(context, async () => {});
