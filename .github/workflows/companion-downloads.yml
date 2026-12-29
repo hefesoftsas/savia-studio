@@ -147,7 +147,15 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: pnpm --filter @savia/companion exec tauri build --target aarch64-apple-darwin --bundles dmg -- --locked
+        run: |
+          set -euo pipefail
+          # An empty identity causes a keychain lookup. Use an ad hoc signature
+          # to seal the app and preserve microphone access without Developer ID.
+          if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            unset APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            export APPLE_SIGNING_IDENTITY="-"
+          fi
+          pnpm --filter @savia/companion exec tauri build --target aarch64-apple-darwin --bundles dmg -- --locked
       - name: Verify Apple silicon bundle
         env:
           HAS_APPLE_SIGNING_IDENTITY: ${{ env.HAS_APPLE_SIGNING_IDENTITY }}
@@ -155,7 +163,6 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           dmgs=(apps/companion/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg)
-          apps=(apps/companion/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app)
           if [ "${#dmgs[@]}" -ne 1 ]; then
             echo "Expected one Apple silicon DMG; found ${#dmgs[@]}." >&2
             exit 1
@@ -168,14 +175,19 @@ jobs:
             echo "DMG is smaller than 1 MiB; the frontend bundle is probably missing." >&2
             exit 1
           fi
-          if [ "${#apps[@]}" -eq 1 ]; then
-            echo "codesign:"
-            codesign --verify --deep --strict "${apps[0]}" || true
-            echo "spctl:"
-            spctl -a -t exec -vv "${apps[0]}" || true
+          hdiutil verify "${dmgs[0]}"
+          mount_dir="$(mktemp -d "$RUNNER_TEMP/companion-check.XXXXXX")"
+          hdiutil attach "${dmgs[0]}" -readonly -nobrowse -noautoopen -mountpoint "$mount_dir"
+          trap 'hdiutil detach "$mount_dir" -quiet && rmdir "$mount_dir"' EXIT
+          app="$mount_dir/Savia Companion.app"
+          codesign --verify --deep --strict "$app"
+          codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/companion-entitlements.plist"
+          if [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$RUNNER_TEMP/companion-entitlements.plist")" != "true" ]]; then
+            echo "The packaged Companion app is missing its microphone entitlement." >&2
+            exit 1
           fi
-          if [ "$HAS_APPLE_SIGNING_IDENTITY" != "true" ]; then
-            echo "No APPLE_SIGNING_IDENTITY secret configured; the DMG is unsigned and macOS Gatekeeper will report it as damaged until it is signed and notarized. This is expected for preview artifacts."
+          if [[ "$HAS_APPLE_SIGNING_IDENTITY" != "true" ]]; then
+            echo "The preview app uses an ad hoc signature without an Apple Developer ID or notarization. Gatekeeper warnings are expected."
           fi
       - name: Stage download
         run: |
@@ -256,7 +268,7 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
           Savia Companion preview builds for Android, Windows x64, and macOS Apple silicon.
 
-          Android is a debug APK signed with a generated debug test key. The Windows installer is unsigned. The macOS build is signed and notarized only when Apple Developer ID secrets are configured; otherwise it is unsigned and macOS Gatekeeper reports it as damaged. These are test artifacts, not qualified or production releases. OS security warnings are expected. The desktop installers are small (a few MB) because Tauri uses the system WebView; that size alone does not mean the download is corrupt.
+          Android is a debug APK signed with a generated debug test key. The Windows installer is unsigned. Without Apple Developer ID credentials the macOS app uses an ad hoc signature and has no notarization. These are test builds. Expect operating system security warnings. The desktop installers are small (a few MB) because Tauri uses the system WebView; that size alone does not mean the download is corrupt.
           NOTES
           gh release create "$tag" \
             downloads/savia-companion-android.apk \

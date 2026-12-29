@@ -31,17 +31,17 @@ export const companionDownloadMessages = {
       "Record audio on your phone or computer and send it to Savia to generate summaries and ask questions.",
       "Grave áudio no telefone ou computador e envie ao Savia para gerar resumos e fazer perguntas.",
     ],
-  "Versiones de preview para pruebas. Android usa firma de prueba; los instaladores de escritorio pueden no tener firma de distribución ni notarización.":
+  "Estas versiones son para pruebas. El APK de Android usa una clave de depuración y el instalador de Windows se distribuye sin firma.":
     [
-      "Versiones de preview para pruebas. Android usa firma de prueba; los instaladores de escritorio pueden no tener firma de distribución ni notarización.",
-      "Preview builds for testing. Android uses a test signing key; desktop installers may lack distribution signing or notarization.",
-      "Versões de preview para testes. O Android usa assinatura de teste; os instaladores desktop podem não ter assinatura de distribuição nem notarização.",
+      "Estas versiones son para pruebas. El APK de Android usa una clave de depuración y el instalador de Windows se distribuye sin firma.",
+      "These builds are for testing. The Android APK uses a debug key and the Windows installer is unsigned.",
+      "Estas versões são para testes. O APK do Android usa uma chave de depuração e o instalador do Windows é distribuído sem assinatura.",
     ],
-  'En macOS, las previews sin firma muestran el aviso de app dañada. Si es tu caso, copia la app a Aplicaciones, haz Control + clic en ella y elige Abrir, o ejecuta xattr -cr "/Applications/Savia Companion.app" y vuelve a abrirla.':
+  "macOS puede bloquear Companion si no puede verificar al desarrollador. Consulta las notas de la versión antes de instalarlo.":
     [
-      'En macOS, las previews sin firma muestran el aviso de app dañada. Si es tu caso, copia la app a Aplicaciones, haz Control + clic en ella y elige Abrir, o ejecuta xattr -cr "/Applications/Savia Companion.app" y vuelve a abrirla.',
-      'On macOS, unsigned previews show the damaged-app warning. If that is your case, copy the app to Applications, Control-click it and choose Open, or run xattr -cr "/Applications/Savia Companion.app" and open it again.',
-      'No macOS, as previews sem assinatura mostram o aviso de app danificado. Se for o seu caso, copie o app para Aplicativos, clique com Control nele e escolha Abrir, ou execute xattr -cr "/Applications/Savia Companion.app" e abra novamente.',
+      "macOS puede bloquear Companion si no puede verificar al desarrollador. Consulta las notas de la versión antes de instalarlo.",
+      "macOS may block Companion if it cannot verify the developer. Check the release notes before installing it.",
+      "O macOS pode bloquear o Companion se não conseguir verificar o desenvolvedor. Consulte as notas da versão antes de instalar.",
     ],
   "Los instaladores de escritorio son pequeños (unos pocos MB) porque usan el WebView del sistema; ese tamaño no significa que la descarga esté incompleta.":
     [
@@ -71,7 +71,11 @@ export const companionDownloadMessages = {
     "Choose your device",
     "Escolha seu dispositivo",
   ],
-  Versión: ["Versión", "Version", "Versão"],
+  "Notas de la versión": [
+    "Notas de la versión",
+    "Release notes",
+    "Notas da versão",
+  ],
   "Después de instalar, conecta Companion con tu cuenta de Savia. El envío de grabaciones y su procesamiento requieren tu consentimiento.":
     [
       "Después de instalar, conecta Companion con tu cuenta de Savia. El envío de grabaciones y su procesamiento requieren tu consentimiento.",

@@ -72,12 +72,12 @@ describe("Companion downloads", () => {
     ).toHaveAttribute("href", release.assets[2].browser_download_url);
   });
   it.each([
-    ["es", "Descargar Android", "12,3 MB"],
-    ["en", "Download Android", "12.3 MB"],
-    ["pt", "Baixar Android", "12,3 MB"],
+    ["es", "Descargar Android", "12,3 MB", "Notas de la versión"],
+    ["en", "Download Android", "12.3 MB", "Release notes"],
+    ["pt", "Baixar Android", "12,3 MB", "Notas da versão"],
   ])(
     "localizes download actions and sizes in %s",
-    async (locale, action, size) => {
+    async (locale, action, size, notes) => {
       vi.stubGlobal(
         "fetch",
         vi.fn().mockResolvedValue({ ok: true, json: async () => [release] }),
@@ -92,6 +92,13 @@ describe("Companion downloads", () => {
       expect(
         await screen.findByRole("link", { name: new RegExp(`^${action}`) }),
       ).toHaveTextContent(size);
+      expect(
+        screen.getByRole("link", { name: `${notes} · ${tag}` }),
+      ).toHaveAttribute(
+        "href",
+        `https://github.com/hefesoftsas/savia-studio/releases/tag/${tag}`,
+      );
+      expect(screen.queryByText(/xattr/)).not.toBeInTheDocument();
     },
   );
   it("does not fabricate download links before a release exists", async () => {
@@ -105,9 +112,7 @@ describe("Companion downloads", () => {
         "Todavía no hay una versión de Companion publicada para descargar.",
       ),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("link", { name: /Descargar/ }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
   it("provides retry when release discovery fails", async () => {
     const request = vi
