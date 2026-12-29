@@ -5,6 +5,7 @@ import {
 } from "@savia/studio-server/services";
 import { decideRecord } from "@savia/studio-shared/access-evaluator";
 import type {
+  SolutionAction,
   SolutionContext,
   SolutionMcp,
   SolutionOperation,
@@ -23,6 +24,58 @@ export async function solutionMcp(plugin: string, version: string) {
   }
   const entry: SolutionMcp | undefined = module?.default;
   if (entry?.plugin === plugin && entry.version === version) return entry;
+}
+
+/** Never hand a model a dispatcher. Bind one trusted write to the host's
+ * fixed extension, action, tenant and OAuth principal. */
+export function bindSolutionAction(
+  context: SolutionContext,
+  plugin: string,
+  operation: Pick<SolutionOperation, "write" | "externalAction">,
+  action?: SolutionAction,
+): SolutionContext["executeAction"] {
+  if (
+    !operation.write ||
+    !operation.externalAction ||
+    !action ||
+    plugin !== action.extensionId ||
+    operation.externalAction !== action.actionId
+  )
+    return;
+  return (runId, input) =>
+    action.executor.execute(
+      {
+        tenantId: context.tenant,
+        principalId: context.principal,
+        extensionId: action.extensionId,
+        actionId: action.actionId,
+        connectionId: action.connectionId,
+        runId,
+      },
+      input,
+    );
+}
+
+export function bindSolutionTargets(
+  context: SolutionContext,
+  solution: SolutionMcp,
+  availableOperations: ReadonlySet<string>,
+  action?: SolutionAction,
+): SolutionContext["availableTargets"] {
+  if (
+    !action?.executor.availableTargets ||
+    action.extensionId !== solution.plugin ||
+    !solution.operations.some(
+      (op) =>
+        op.write &&
+        op.externalAction === action.actionId &&
+        availableOperations.has(op.id),
+    )
+  )
+    return;
+  const available = action.executor.availableTargets.bind(action.executor);
+  return () =>
+    available({ tenantId: context.tenant, principalId: context.principal });
 }
 
 export function canDiscoverOperation(
@@ -53,6 +106,8 @@ export async function executeSolutionOperation(
 ) {
   const { db, tenant, policy, manager } = context;
   if (!manager && !policy) throw new Error("Access denied");
+  if (operation.externalAction && (!operation.write || !context.executeAction))
+    throw Object.assign(new Error("Action unavailable"), { status: 403 });
   if (!operation.record) return operation.execute(context, input);
   const { collection, fields } = operation.record;
   const id = input[operation.record.key ?? "recordId"];

@@ -1,3 +1,4 @@
+import type { SolutionAction } from "../solutions/mcp/types";
 import { studioPluginHref } from "@savia/studio-shared/plugin-screens";
 import type { PluginMcpProfile } from "../studio/plugin-mcp-catalog";
 import type { readAvailability } from "../routes/workspace-options";
@@ -9,7 +10,11 @@ import { personalTools } from "./personal-tools";
 import { object } from "./tool-input";
 import { toolName } from "./tool-name";
 
-export type TenantMcpFeatures = { companion?: boolean };
+export type TenantMcpFeatures = {
+  companion?: boolean;
+  releaseAction?: SolutionAction;
+  waitUntil?: (job: Promise<void>) => void;
+};
 
 type PluginContext = {
   db: D1Database;

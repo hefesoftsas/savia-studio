@@ -218,7 +218,34 @@ const sharedInsurance: Operations = {
   ],
 };
 
+// These authenticated operations are separate from published form links and
+// the standalone illustrative calculators. Do not advertise a price on save.
+const privateInsurance: Operations = {
+  "prepare-auto-quote": [
+    "preparar_cotizacion_de_auto",
+    "Preparar una cotización de auto",
+    "Empieza aquí para cotizar un auto dentro del chat. Consulta los productos disponibles y qué datos faltan. Con quoteId reanuda un borrador. Pide solo los datos necesarios, de tres en tres. Nunca inventes datos, primas ni compañías. No guarda ni contacta aseguradoras.",
+  ],
+  "save-auto-quote-draft": [
+    "guardar_cotizacion_de_auto",
+    "Guardar cotización de auto",
+    "Registra o completa un borrador privado en Savia, incluso con datos parciales. Usa approved solo con autorización para guardar y example=true si algún dato es de ejemplo. Reutiliza requestKey al reintentar. Para editar usa quoteId y revision. No solicita ofertas ni genera precios.",
+  ],
+  "request-auto-quote": [
+    "solicitar_ofertas_de_seguro",
+    "Solicitar ofertas de seguro",
+    "Envía una cotización completa a los productos confirmados del cotizador. Muestra primero los destinatarios y pide autorización expresa para enviar los datos reales. Usa quoteId y confirmation de la preparación vigente. Nunca envíes ejemplos ni repitas una solicitud incierta. No compra ni emite pólizas.",
+  ],
+  "compare-auto-offers": [
+    "comparar_ofertas_de_seguro",
+    "Comparar ofertas de seguro",
+    "Compara las ofertas verificadas de una cotización privada por quoteId. Distingue productos de aseguradoras. Si faltan ofertas, dilo. Nunca inventes precios, coberturas ni compañías. No envía solicitudes.",
+  ],
+};
+
 const readOperations = new Set([
+  "prepare-auto-quote",
+  "compare-auto-offers",
   "search-lawyers",
   "appointment-slots",
   "calculate-estimate",
@@ -231,6 +258,7 @@ const readOperations = new Set([
 ]);
 
 const plugins: Record<string, Operations> = {
+  "insurance.quotes": privateInsurance,
   "custom.laborapp-cases": laborCases,
   "procurement.licitaciones": procurement,
   "procurement.licitaciones-mcp": Object.fromEntries(

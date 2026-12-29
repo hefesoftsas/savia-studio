@@ -492,7 +492,18 @@ export function registerTenantMcpRoutes(
         origin,
         allowed,
         undefined,
-        features,
+        {
+          ...features,
+          waitUntil(job) {
+            // Non-Worker hosts and request fixtures may lack an execution
+            // context. The handler still awaits the same promise in-band.
+            try {
+              c.executionCtx.waitUntil(job);
+            } catch {
+              // No background lifetime available on this host.
+            }
+          },
+        },
       );
       return serveTenantMcp(
         c.req.raw,

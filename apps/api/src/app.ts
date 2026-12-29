@@ -157,7 +157,10 @@ import { betterAuthAuthenticator } from "./auth/better-auth";
 
 import { createApiShell } from "./api-shell";
 import { runtimeReleaseCatalog } from "@savia/release-catalog/runtime";
-import { createPublicQuoteExecutor } from "@savia/release-catalog/public-forms";
+import {
+  createPublicQuoteExecutor,
+  publicQuoteContribution,
+} from "@savia/release-catalog/public-forms";
 export { openApiDocument } from "./api-shell";
 const localPublicAuthUrls = publicAuthUrls("http://127.0.0.1:8787");
 export function createApp(
@@ -200,6 +203,7 @@ export function createApp(
   const companionAvailable = Boolean(
     companion?.enabled && companion.configuration && companion.storage,
   );
+  const quoteExecutor = createPublicQuoteExecutor(saviaRequestService);
   const app = createApiShell(
     db,
     authenticator,
@@ -208,7 +212,19 @@ export function createApp(
     oauthUrls,
     undefined,
     undefined,
-    { tenantMcp: { companion: companionAvailable } },
+    {
+      tenantMcp: {
+        companion: companionAvailable,
+        releaseAction: quoteExecutor
+          ? {
+              extensionId: publicQuoteContribution.extensionId,
+              actionId: publicQuoteContribution.actionId,
+              connectionId: publicQuoteContribution.connectionId,
+              executor: quoteExecutor,
+            }
+          : undefined,
+      },
+    },
     identityBridgeKey,
     publicForms,
   );
@@ -387,7 +403,7 @@ export function createApp(
     quote:
       publicForms?.quote ??
       createPublicQuoteAdapter({
-        executor: createPublicQuoteExecutor(saviaRequestService),
+        executor: quoteExecutor,
         encryptionKey: extensionConnectionsEncryptionKey,
       }),
   });

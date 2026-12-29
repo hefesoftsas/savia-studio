@@ -17,6 +17,29 @@ function tool(
 }
 
 describe("shipped solution tool copy", () => {
+  it("separates private quotes, draft saves and actual provider requests", () => {
+    for (const [operation, write, callName] of [
+      ["prepare-auto-quote", false, "preparar_cotizacion_de_auto"],
+      ["save-auto-quote-draft", true, "guardar_cotizacion_de_auto"],
+      ["request-auto-quote", true, "solicitar_ofertas_de_seguro"],
+      ["compare-auto-offers", false, "comparar_ofertas_de_seguro"],
+    ] as const) {
+      const op = tool("insurance.quotes", operation, "solution", write);
+      expect(toolCallName(op)).toBe(callName);
+      expect(solutionToolDescription(op)).toMatch(/datos|ofertas/);
+      expect(
+        solutionToolDescription(
+          tool("insurance.quotes", operation, "public", write),
+        ),
+      ).toBeUndefined();
+      expect(
+        solutionToolDescription(
+          tool("insurance.quotes", operation, "solution", !write),
+        ),
+      ).toBeUndefined();
+    }
+  });
+
   it("distinguishes public templates from signed-in drafting and booking", () => {
     const publicDraft = tool(
       "custom.laborapp-contact",
