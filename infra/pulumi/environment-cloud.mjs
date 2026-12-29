@@ -1,5 +1,6 @@
 import { createRuntimeCloudClient } from "./runtime-cloud.mjs";
 import { listR2Buckets } from "./branch-preview-resources.mjs";
+import { resourcePolicy } from "./environments.mjs";
 import { assertAccountId } from "./naming.mjs";
 export async function listEnvironmentCloudResources({
   accountId,
@@ -25,8 +26,22 @@ export async function listEnvironmentCloudResources({
   const workers = native
     .filter((row) => /^savia(?:-|$)/.test(row.name))
     .map((row) => ({ name: row.name, cloudId: row.id }));
+  const nonPreviewPolicies = preview
+    ? ["production", "shared", "management"].map((id) => resourcePolicy(id))
+    : [];
+  const isOtherEnvironmentWorker = (worker) =>
+    preview &&
+    nonPreviewPolicies.some((policy) =>
+      policy.matches({ kind: "worker", name: worker.name }),
+    );
+  const inspectedWorkers = preview
+    ? workers.filter((worker) => !isOtherEnvironmentWorker(worker))
+    : workers;
+  const otherEnvironmentWorkers = preview
+    ? workers.filter((worker) => isOtherEnvironmentWorker(worker))
+    : [];
   const client = makeClient(
-    { accountId, workers, environment: "inventory" },
+    { accountId, workers: inspectedWorkers, environment: "inventory" },
     { env, readConcurrency },
   );
   const [snapshot, routes] = await Promise.all([
@@ -42,12 +57,12 @@ export async function listEnvironmentCloudResources({
   if (preview) {
     if (
       !Array.isArray(snapshot.workerDependencies) ||
-      snapshot.workerDependencies.length !== workers.length
+      snapshot.workerDependencies.length !== inspectedWorkers.length
     )
       throw new Error("Preview Worker dependencies are unavailable");
     for (const row of snapshot.workerDependencies) {
       if (
-        !workers.some((worker) => worker.name === row?.name) ||
+        !inspectedWorkers.some((worker) => worker.name === row?.name) ||
         previewDependencies.has(row.name) ||
         !Array.isArray(row.dependencies) ||
         row.dependencies.some((name) => typeof name !== "string") ||
@@ -58,7 +73,7 @@ export async function listEnvironmentCloudResources({
     }
   }
   const rows = [];
-  for (const worker of workers) {
+  for (const worker of inspectedWorkers) {
     let dependencies;
     if (preview) dependencies = previewDependencies.get(worker.name);
     else {
@@ -91,6 +106,11 @@ export async function listEnvironmentCloudResources({
     });
   }
   rows.push(
+    ...otherEnvironmentWorkers.map((worker) => ({
+      kind: "worker",
+      ...worker,
+      accountId,
+    })),
     ...snapshot.namespaceIds.map((row) => ({
       kind: "durableObject",
       name: `${row.workerName}_${row.className}`,

@@ -360,7 +360,7 @@ jobs:
       - name: Review the saved managed runtime plan
         if: ${{ success() && !cancelled() }}
         id: runtime_plan
-        run: node infra/pulumi/environment.mjs plan --environment preview --artifact "$RUNNER_TEMP/savia-release" --plan "$RUNNER_TEMP/savia-release-plan.json"
+        run: node infra/pulumi/environment.mjs plan --environment preview --artifact "$RUNNER_TEMP/savia-release" --plan "$RUNNER_TEMP/savia-release-plan.json" --snapshot "$RUNNER_TEMP/savia-release-snapshot.json"
         env:
           PULUMI_BACKEND_URL: ${{ secrets.PULUMI_BACKEND_URL }}
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
@@ -409,7 +409,7 @@ jobs:
       - name: Apply the exact managed runtime plan
         id: managed_runtime
         if: ${{ always() && !failure() && steps.runtime_plan.outcome == 'success' }}
-        run: node infra/pulumi/environment.mjs apply --environment preview --artifact "$RUNNER_TEMP/savia-release" --plan "$RUNNER_TEMP/savia-release-plan.json" --apply
+        run: node infra/pulumi/environment.mjs apply --environment preview --artifact "$RUNNER_TEMP/savia-release" --plan "$RUNNER_TEMP/savia-release-plan.json" --snapshot "$RUNNER_TEMP/savia-release-snapshot.json" --apply
         env:
           PULUMI_BACKEND_URL: ${{ secrets.PULUMI_BACKEND_URL }}
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}

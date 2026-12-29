@@ -1,16 +1,16 @@
-// Only known independent publications overlap. Auth initialization is a
-// barrier; Request needs Hook Executor, Connectors needs Request, and the
-// API and public gateway are published after their providers.
+// Only known independent publications overlap. Auth initialization only blocks
+// consumers bound to savia-auth (Flows, API, Gateway); Hook Executor, Plugin
+// Editor, MCP, Request, and Connectors can publish concurrently with it.
 const dependencies = {
   auth: [],
   "auth-init": ["auth"],
-  mcp: ["auth-init"],
-  hookExecutor: ["auth-init"],
-  pluginEditor: ["auth-init"],
+  hookExecutor: [],
+  pluginEditor: [],
   "editor-verify": ["pluginEditor"],
+  mcp: [],
+  request: ["hookExecutor"],
+  connectors: ["request"],
   flows: ["auth-init", "hookExecutor"],
-  request: ["auth-init", "hookExecutor"],
-  connectors: ["auth-init", "request"],
   api: [
     "auth-init",
     "mcp",

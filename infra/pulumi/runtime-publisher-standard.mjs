@@ -352,8 +352,7 @@ export async function createStandardPublisher(
   }
   const runtimeState = env.SAVIA_FLOWS_RUNTIME_STATE ?? "active";
   const flowsReleaseEnabled =
-    inputs.environment !== "preview" ||
-    env.SAVIA_CI_FLOWS_ENABLED !== "false";
+    inputs.environment !== "preview" || env.SAVIA_CI_FLOWS_ENABLED !== "false";
   const codeOnlyPlan = codeOnlyReleaseCommands({
     releaseSource,
     environment: inputs.environment,
@@ -400,12 +399,13 @@ export async function createStandardPublisher(
   for (const upload of uploads)
     if (!byName.has(upload.worker))
       throw new Error("Secret target missing from release profile");
-  const finalFlowsGeneration = configs.flows && flowsReleaseEnabled
-    ? Number(
-        JSON.parse(await readFile(configs.flows, "utf8")).vars
-          ?.SAVIA_FLOWS_POLICY_GENERATION,
-      )
-    : undefined;
+  const finalFlowsGeneration =
+    configs.flows && flowsReleaseEnabled
+      ? Number(
+          JSON.parse(await readFile(configs.flows, "utf8")).vars
+            ?.SAVIA_FLOWS_POLICY_GENERATION,
+        )
+      : undefined;
   const provisionedFlows = env.SAVIA_FLOWS_PROVISIONED === "true";
   const configuredPreviewWriteGate =
     inputs.environment === "preview" &&
@@ -556,11 +556,43 @@ export async function createStandardPublisher(
             );
         }
         const releasePlan = previewWriteGate ? commands(true) : plan;
+        let skipQuiesceAndMigrate = false;
+        if (
+          inputs.environment === "preview" &&
+          !backupEnabled &&
+          !flowsReleaseEnabled &&
+          runtimeState === "active" &&
+          releasePlan.migrate.length === 1 &&
+          releasePlan.migrate[0].kind === "node" &&
+          releasePlan.migrate[0].script === "scripts/apply-d1-migrations.mjs"
+        ) {
+          try {
+            await run(
+              "node",
+              [
+                join(root, "scripts/apply-d1-migrations.mjs"),
+                "--check",
+                "--migrations-dir",
+                migrationDirectory,
+              ],
+              {
+                cwd: root,
+                env: { ...env, CLOUDFLARE_DATABASE_ID: env.SAVIA_DOMAIN_D1_ID },
+              },
+            );
+            skipQuiesceAndMigrate = true;
+          } catch {
+            // Pending migrations or check errors fail closed to full quiesce + migrate.
+          }
+        }
         await mkdir(recoveryDirectory, { recursive: true, mode: 0o700 });
         return await publishRuntime(
           inputs,
           {
-            quiesce: () => stage(releasePlan.quiesce),
+            quiesce: () =>
+              skipQuiesceAndMigrate
+                ? Promise.resolve()
+                : stage(releasePlan.quiesce),
             backup: async () => {
               if (!previewWriteGate) return stage(releasePlan.backup);
               const [capture, ...remaining] = releasePlan.backup;
@@ -573,7 +605,10 @@ export async function createStandardPublisher(
               });
               return stage(remaining);
             },
-            migrate: () => stage(releasePlan.migrate),
+            migrate: () =>
+              skipQuiesceAndMigrate
+                ? Promise.resolve()
+                : stage(releasePlan.migrate),
             secrets: () =>
               runWorkerBatches(
                 uploads,
