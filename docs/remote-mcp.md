@@ -51,12 +51,35 @@ and technical names in the search field. Use **Show technical details** to
 inspect the identifier. Tools with the same title retain their descriptions
 in the editor so you can distinguish the resources they use.
 
-The display text is separate from the operation grant and the `name` used
-by `tools/call`. Existing links, OAuth scopes and calls continue to work.
-Refresh the client's tool list to pick up a new title. Clients can display
-`title` or `annotations.title`, and some interfaces still show the identifier.
-ChatGPT also receives short activity labels. Check the tool result for the
-outcome of an action.
+Some clients show the exact `name` from `tools/list` even when the server
+supplies a title. For example, the ChatGPT plugin details panel lists these
+names for a tenant server with the corresponding six grants.
+
+| Tool title                           | Name used by the client          |
+| ------------------------------------ | -------------------------------- |
+| Listar mis reuniones grabadas        | `listar_mis_reuniones_grabadas`  |
+| Consultar una reunión grabada        | `consultar_reunion_grabada`      |
+| Consultar las notas de una grabación | `consultar_notas_de_grabacion`   |
+| Ver mis citas                        | `ver_mis_citas`                  |
+| Consultar formularios públicos       | `consultar_formularios_publicos` |
+| Publicar un formulario               | `publicar_formulario`            |
+
+The tenant server advertises one name per operation. Calls using the
+previous name still work when that exact operation is available to the
+caller. The editor also finds these names. Both names resolve inside the
+current server's authorized catalog on each request. Changing a title never
+adds a grant. Resource-specific tools such as two forms with the same title
+keep a stable suffix to identify their target. A plugin upgrade still
+requires review of versioned grants. The general MCP endpoint and the agent
+operation directory have their own identifiers.
+
+In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Manage**, open
+the installed plugin and select **Refresh tools** under **Manage app**.
+Check the app under **View details**. Start a new chat to use the updated
+catalog. If ChatGPT requests sign-in, choose **Reconnect** beside the
+account under **Connected accounts** and verify the workspace before
+authorizing. You can keep the existing server URL. ChatGPT also receives
+short activity labels. Check the tool result for the outcome of an action.
 
 ### Connect a personal workspace plugin
 

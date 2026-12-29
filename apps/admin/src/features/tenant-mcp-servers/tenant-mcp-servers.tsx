@@ -650,6 +650,7 @@ function OperationPicker({
           entry.label,
           operation.id,
           operation.name,
+          operation.legacyName,
           operation.title,
           operation.description,
           operation.group,
@@ -873,9 +874,7 @@ function OperationPicker({
                                         : description}
                                     </span>
                                   )}
-                                  {operation.description && (
-                                    <span>{operation.name}</span>
-                                  )}
+                                  <span>{operation.name}</span>
                                 </span>
                               )}
                             </span>

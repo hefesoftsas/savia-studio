@@ -14,6 +14,7 @@ export type TenantMcpServer = {
 export type TenantMcpOperation = {
   id: string;
   name: string;
+  legacyName?: string;
   title?: string;
   description: string;
   group: string;

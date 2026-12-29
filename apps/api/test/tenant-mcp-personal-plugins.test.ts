@@ -12,13 +12,13 @@ import {
 
 const myDay = "custom.personal-my-day";
 const recordings = "custom.personal-companion-recordings";
-const dayNames = ["savia_read_my_day_widgets", "savia_save_my_day_widgets"];
+const dayNames = ["ver_mi_dia", "guardar_mi_dia"];
 const recordingNames = [
-  "savia_list_companion_sessions",
-  "savia_read_companion_session",
-  "savia_rename_companion_session",
-  "savia_list_companion_recordings",
-  "savia_read_companion_recording_notes",
+  "listar_mis_reuniones_grabadas",
+  "consultar_reunion_grabada",
+  "renombrar_reunion_grabada",
+  "listar_mis_grabaciones",
+  "consultar_notas_de_grabacion",
 ];
 const companion = {
   enabled: true,
@@ -35,6 +35,66 @@ beforeEach(async () => {
   await env.DB.exec(
     "DELETE FROM user_my_day_widgets WHERE principal_id IN ('admin','viewer')",
   );
+});
+
+it("advertises a single readable name for each grant on a mixed tenant server", async () => {
+  const client = fixture("admin", true, undefined, companion);
+  const names = new Map([
+    ["savia_get_public_forms_556e69a55b55", "consultar_formularios_publicos"],
+    ["savia_post_public_forms_72a4c0a3f4ac", "publicar_formulario"],
+    ["savia_list_my_day_bookings", "ver_mis_citas"],
+    ["savia_list_companion_sessions", "listar_mis_reuniones_grabadas"],
+    ["savia_read_companion_session", "consultar_reunion_grabada"],
+    ["savia_read_companion_recording_notes", "consultar_notas_de_grabacion"],
+  ]);
+  const { operations } = await catalog(client);
+  const selected = operations.filter(
+    (op) => op.legacyName && names.has(op.legacyName),
+  );
+  expect(selected).toHaveLength(names.size);
+  for (const op of selected) expect(op.name).toBe(names.get(op.legacyName!));
+  const created = await client.admin("POST", {
+    name: "Meetings, calendar and forms",
+    enabled: true,
+    operations: selected.map((op) => op.id),
+  });
+  expect(created.status).toBe(200);
+  const { data } = (await created.json()) as { data: { id: string } };
+  const url = base + "/mcp/" + data.id;
+  for (const modern of [false, true]) {
+    const listing = result(
+      (await client.mcp(url, "tools/list", {}, modern)).text,
+    );
+    const tools = listing.tools as {
+      name: string;
+      title: string;
+      description: string;
+      annotations: { title: string; readOnlyHint: boolean };
+    }[];
+    expect(tools.map((t) => t.name).sort()).toEqual([...names.values()].sort());
+    expect(
+      tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name),
+    ).toEqual(["publicar_formulario"]);
+    for (const tool of tools) {
+      expect(tool.annotations.title).toEqual(tool.title);
+      expect(tool.description).not.toMatch(/\/v1\/|savia_|companion/i);
+      expect(tool).not.toHaveProperty("legacyName");
+    }
+    const read = async (name: string) =>
+      result(
+        (
+          await client.mcp(
+            url,
+            "tools/call",
+            { name, arguments: { query: { objectName: "tickets" } } },
+            modern,
+          )
+        ).text,
+      );
+    const current = await read("consultar_formularios_publicos");
+    expect(current.isError).not.toBe(true);
+    expect(await read("savia_get_public_forms_556e69a55b55")).toEqual(current);
+  }
 });
 
 it("lists version-pinned personal plugin presets and serves only explicitly selected OAuth operations", async () => {
@@ -100,9 +160,12 @@ it("lists version-pinned personal plugin presets and serves only explicitly sele
     }[];
   const listed = await list();
   const names = listed.map((tool) => tool.name);
+  expect(listSessions.legacyName).toBe("savia_list_companion_sessions");
+  expect(JSON.stringify(listed)).not.toContain("savia_");
   expect(listed).toContainEqual(
     expect.objectContaining({
       name: listSessions.name,
+      description: expect.stringContaining("mis reuniones grabadas"),
       title: "Listar mis reuniones grabadas",
       _meta: expect.objectContaining({
         "openai/toolInvocation/invoking": "Buscando tus reuniones grabadas…",
@@ -131,6 +194,27 @@ it("lists version-pinned personal plugin presets and serves only explicitly sele
       .status,
   ).toBe(403);
   const read = await admin.mcp(url, "tools/call", { name: readDay.name });
+  const old = await admin.mcp(
+    url,
+    "tools/call",
+    { name: "savia_read_my_day_widgets" },
+    true,
+  );
+  expect(result(old.text).isError).not.toBe(true);
+  expect(result(old.text).content).toEqual(result(read.text).content);
+  const oldWrite = await fixture("admin", false, undefined, companion).mcp(
+    url,
+    "tools/call",
+    { name: "savia_save_my_day_widgets" },
+  );
+  expect(oldWrite.text).toContain("Tool unavailable");
+  expect(
+    (
+      await admin.mcp(url, "tools/call", {
+        name: "savia_read_companion_session",
+      })
+    ).text,
+  ).toContain("Tool unavailable");
   const layout = JSON.parse(result(read.text).content[0].text).data;
   const revision = JSON.parse(result(read.text).content[0].text).revision;
   expect(layout.version).toBe(1);
@@ -178,6 +262,10 @@ it("lists version-pinned personal plugin presets and serves only explicitly sele
   )
     .bind(myDay)
     .run();
+  expect(
+    (await admin.mcp(url, "tools/call", { name: "savia_read_my_day_widgets" }))
+      .text,
+  ).toContain("Tool unavailable");
   expect(
     (await admin.mcp(url, "tools/call", { name: readDay.name })).text,
   ).toContain("Tool unavailable");
@@ -242,6 +330,7 @@ it("keeps recording calls private and rejects stale releases or unavailable stor
     );
   const list = await call(find(recordingNames[0]).name);
   expect(list.isError).not.toBe(true);
+  expect(await call("savia_list_companion_sessions")).toEqual(list);
   expect(JSON.stringify(list)).not.toMatch(
     /Saved transcript|private-model|runId|audio|tenantId/i,
   );

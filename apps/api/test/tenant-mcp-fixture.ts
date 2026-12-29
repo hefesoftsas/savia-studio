@@ -226,6 +226,7 @@ export async function installPersonal(id: string) {
 export type Operation = {
   id: string;
   name: string;
+  legacyName?: string;
   title: string;
   plugin?: string;
   write: boolean;

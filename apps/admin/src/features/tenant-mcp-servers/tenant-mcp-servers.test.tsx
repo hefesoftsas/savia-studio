@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiClient } from "@/api/api-client";
 import { TenantMcpServersPanel } from "./tenant-mcp-servers";
+import { operationSummary } from "./operation-labels";
 import type { TenantMcpServer } from "./tenant-mcp-servers-client";
 
 const operations = [
@@ -446,10 +447,16 @@ it("finds tenant plugins in Spanish, adds only the requested reads and excludes 
     plugin: "custom.personal-" + screen,
     write,
   });
-  const day = personal("my-day", "read_my_day_widgets");
+  const day = {
+    ...personal("my-day", "read_my_day_widgets"),
+    name: "ver_mi_dia",
+    legacyName: "savia_read_my_day_widgets",
+  };
   const save = personal("my-day", "save_my_day_widgets", true);
   const sessions = {
     ...personal("companion-recordings", "list_companion_sessions"),
+    name: "listar_mis_reuniones_grabadas",
+    legacyName: "savia_list_companion_sessions",
     title: "Listar mis reuniones grabadas",
   };
   const detail = personal("companion-recordings", "read_companion_session");
@@ -505,6 +512,10 @@ it("finds tenant plugins in Spanish, adds only the requested reads and excludes 
   expect(headings[1]).toHaveTextContent("Grabaciones");
   expect(headings[2]).toHaveTextContent("Formularios públicos");
   const search = screen.getByLabelText("Buscar herramientas");
+  expect(operationSummary(day, (key) => key)).toBe("savia_read_my_day_widgets");
+  expect(operationSummary(detail, (key) => key)).toBe(
+    "savia_read_companion_session",
+  );
   await user.type(search, "reuniones grabadas");
   expect(
     screen.getByRole("checkbox", { name: /Listar mis reuniones grabadas/ }),
@@ -517,6 +528,16 @@ it("finds tenant plugins in Spanish, adds only the requested reads and excludes 
   await user.click(
     screen.getByRole("button", { name: "Ocultar detalles técnicos" }),
   );
+  await user.clear(search);
+  await user.type(search, "savia_list_companion_sessions");
+  expect(
+    screen.getByRole("checkbox", { name: /Listar mis reuniones grabadas/ }),
+  ).not.toBeChecked();
+  await user.clear(search);
+  await user.type(search, "listar_mis_reuniones_grabadas");
+  expect(
+    screen.getByRole("checkbox", { name: /Listar mis reuniones grabadas/ }),
+  ).not.toBeChecked();
   await user.clear(search);
   await user.type(search, "mi dia");
   expect(

@@ -159,11 +159,9 @@ export function operationSummary(
     key: keyof typeof personalOperations | "Inspect plugin",
   ) => string,
 ) {
-  if (
-    op.id.startsWith("personal:") &&
-    Object.hasOwn(personalOperations, op.name)
-  )
-    return translate(op.name as keyof typeof personalOperations);
+  const name = op.legacyName ?? op.name;
+  if (op.id.startsWith("personal:") && Object.hasOwn(personalOperations, name))
+    return translate(name as keyof typeof personalOperations);
   if (op.id.startsWith("plugin-info:")) return translate("Inspect plugin");
   return (op.description || op.name).replace(
     /\s+\((GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/[^)]*\)$/,
