@@ -7,14 +7,16 @@ import {
   reconcileSidebarNavigation,
   removeCustomSidebarSection,
   renameCustomSidebarSection,
-  resolveSectionDropTarget,
-  resolveSidebarDropTarget,
-  moveSidebarSection,
   sidebarBlockSortableId,
-  sidebarSectionEndDropId,
   isNavigationItemHidden,
   toggleNavigationItemVisibility,
 } from "./sidebar-navigation-layout";
+import {
+  resolveSectionDropTarget,
+  resolveSidebarDropTarget,
+  moveSidebarSection,
+  sidebarSectionEndDropId,
+} from "./sidebar-drag-events";
 
 describe("sidebar navigation layout", () => {
   it("recovers an empty sidebar without enabling hidden or unavailable entries", () => {

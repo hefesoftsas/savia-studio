@@ -25,12 +25,7 @@ import {
   useContext,
   type ReactNode,
 } from "react";
-import type {
-  DragCancelEvent,
-  DragEndEvent,
-  DragOverEvent,
-  DragStartEvent,
-} from "@dnd-kit/core";
+import type { SidebarDragState } from "./sidebar-drag-events";
 import type { DragBindings, FrameProps } from "./sidebar-drag";
 import {
   ChevronDown,
@@ -113,13 +108,8 @@ import {
   blockItems,
   isNavigationItemHidden,
   moveNavigationItem,
-  moveSidebarSection,
-  navigationBlockForItem,
-  parseSidebarBlockSortableId,
   removeCustomSidebarSection,
   renameCustomSidebarSection,
-  resolveSectionDropTarget,
-  resolveSidebarDropTarget,
   sidebarBlockSortableId,
   toggleNavigationItemVisibility,
   upgradeSidebarNavigationPreset,
@@ -580,18 +570,11 @@ export function AppSidebar() {
     savingOperation && savingOperation.client === preferences,
   );
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [activeDragId, setActiveDragId] =
-    useState<SidebarNavigationItemId | null>(null);
-  const [activeDragSectionId, setActiveDragSectionId] = useState<string | null>(
-    null,
-  );
-  const [dropTarget, setDropTarget] = useState<{
-    blockId: string;
-    index: number;
-  } | null>(null);
-  const [sectionDropTarget, setSectionDropTarget] = useState<{
-    beforeBlockId: string | null;
-  } | null>(null);
+  const [dragState, setDragState] = useState<SidebarDragState | null>(null);
+  const activeDragId = dragState?.activeDragId ?? null;
+  const activeDragSectionId = dragState?.activeDragSectionId ?? null;
+  const dropTarget = dragState?.dropTarget ?? null;
+  const sectionDropTarget = dragState?.sectionDropTarget ?? null;
   const [navigation, setNavigation] = useState<{
     client: typeof preferences;
     layout: SidebarNavigationLayout | null;
@@ -961,74 +944,8 @@ export function AppSidebar() {
     );
   };
 
-  const handleDragStart = (event: DragStartEvent) => {
-    if (!organizationMode || saving) return;
-    const activeId = String(event.active.id);
-    const sectionBlockId = parseSidebarBlockSortableId(activeId);
-    if (sectionBlockId) {
-      setActiveDragSectionId(sectionBlockId);
-      setActiveDragId(null);
-      setDropTarget(null);
-      setSectionDropTarget(null);
-      return;
-    }
-    setActiveDragSectionId(null);
-    setActiveDragId(activeId as SidebarNavigationItemId);
-    setSectionDropTarget(null);
-    setDropTarget(null);
-  };
-
-  const clearDragState = () => {
-    setActiveDragId(null);
-    setActiveDragSectionId(null);
-    setDropTarget(null);
-    setSectionDropTarget(null);
-  };
-
-  const handleDragOver = (event: DragOverEvent) => {
-    if (!organizationMode || saving || !event.over) {
-      setDropTarget(null);
-      setSectionDropTarget(null);
-      return;
-    }
-    const activeId = String(event.active.id);
-    const overId = String(event.over.id);
-    if (activeId === overId) {
-      setDropTarget(null);
-      setSectionDropTarget(null);
-      return;
-    }
-
-    const sectionBlockId = parseSidebarBlockSortableId(activeId);
-    if (sectionBlockId) {
-      setDropTarget(null);
-      setSectionDropTarget(
-        resolveSectionDropTarget(displayedLayout, sectionBlockId, overId),
-      );
-      return;
-    }
-
-    setSectionDropTarget(null);
-    setDropTarget(
-      resolveSidebarDropTarget(
-        displayedLayout,
-        activeId as SidebarNavigationItemId,
-        overId,
-      ),
-    );
-  };
-
-  const handleDragCancel = (_event: DragCancelEvent) => {
-    clearDragState();
-  };
-
   useEffect(() => {
-    if (!organizationMode) {
-      setActiveDragId(null);
-      setActiveDragSectionId(null);
-      setDropTarget(null);
-      setSectionDropTarget(null);
-    }
+    if (!organizationMode) setDragState(null);
   }, [organizationMode]);
 
   useEffect(() => {
@@ -1039,47 +956,6 @@ export function AppSidebar() {
     );
     return () => window.clearTimeout(timeout);
   }, [saveError]);
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const activeId = String(event.active.id);
-    const overId = event.over ? String(event.over.id) : null;
-    const draggingSectionId = parseSidebarBlockSortableId(activeId);
-    const resolvedSectionTarget =
-      draggingSectionId && overId
-        ? resolveSectionDropTarget(displayedLayout, draggingSectionId, overId)
-        : sectionDropTarget;
-    const resolvedItemTarget =
-      !draggingSectionId && overId
-        ? resolveSidebarDropTarget(
-            displayedLayout,
-            activeId as SidebarNavigationItemId,
-            overId,
-          )
-        : dropTarget;
-
-    clearDragState();
-
-    if (saving || !event.over || activeId === overId) return;
-
-    if (draggingSectionId && resolvedSectionTarget) {
-      void persistLayout(
-        moveSidebarSection(
-          layoutForSave(),
-          draggingSectionId,
-          resolvedSectionTarget.beforeBlockId ?? undefined,
-        ),
-      );
-      return;
-    }
-
-    const itemId = activeId as SidebarNavigationItemId;
-    if (!itemsById[itemId] || !resolvedItemTarget) return;
-    moveWithControls(
-      itemId,
-      resolvedItemTarget.blockId,
-      resolvedItemTarget.index,
-    );
-  };
 
   const sidebar = (
     <Sidebar variant="floating" collapsible="icon">
@@ -1344,10 +1220,14 @@ export function AppSidebar() {
           <OrganizationFrame
             tools={organizationMode ? dragTools : undefined}
             items={blockSortableIds}
-            onDragCancel={handleDragCancel}
-            onDragEnd={handleDragEnd}
-            onDragOver={handleDragOver}
-            onDragStart={handleDragStart}
+            layout={displayedLayout}
+            saving={saving}
+            setState={setDragState}
+            layoutForSave={layoutForSave}
+            persistLayout={persistLayout}
+            moveItem={(itemId, blockId, index) => {
+              if (itemsById[itemId]) moveWithControls(itemId, blockId, index);
+            }}
             endZone={activeDragSectionId ? <SidebarDropIndicator /> : null}
             endActive={sectionDropTarget?.beforeBlockId === null}
             overlay={

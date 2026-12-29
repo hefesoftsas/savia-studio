@@ -11,10 +11,8 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "./locale-test-render";
-import {
-  PendingRecordAttachments,
-  pendingRecordAttachmentsKey,
-} from "../pending-record-attachments";
+import { PendingRecordAttachments } from "../pending-record-attachments";
+import { pendingRecordAttachmentsKey } from "../pending-record-attachments-key";
 import { createStudioRequest } from "../api";
 import { getStudioRuntime } from "../runtime";
 

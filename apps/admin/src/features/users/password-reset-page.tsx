@@ -1,3 +1,4 @@
+import "@/i18n/locales/password-reset";
 import {
   useEffect,
   useLayoutEffect,

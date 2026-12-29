@@ -49,3 +49,40 @@ it("loads administration copy on demand for existing and new providers", async (
     }
   }
 });
+
+it("loads password and cookie settings copy with its own route in all locales", async () => {
+  const provider = createAppI18nProvider("es");
+  const password = "savia.passwordReset.newPassword";
+  const cookies = "savia.consent.categoryAnalytics";
+  expect(provider.translate(password, { _: "missing" })).toBe("missing");
+  expect(provider.translate(cookies, { _: "missing" })).toBe("missing");
+  expect(provider.translate("savia.consent.title")).toBe("Usamos cookies");
+
+  await import("./locales/password-reset");
+  expect(provider.translate(password)).toBe("Nueva contraseña");
+  expect(provider.translate(cookies, { _: "missing" })).toBe("missing");
+  await import("./locales/cookie-preferences");
+  expect(provider.translate(cookies)).toBe("Cookies analíticas");
+  await provider.changeLocale("pt");
+  expect(provider.translate(password)).toBe("Nova senha");
+  expect(provider.translate(cookies)).toBe("Cookies de análise");
+  const english = createAppI18nProvider("en");
+  expect(english.translate(password)).toBe("New password");
+  expect(english.translate(cookies)).toBe("Analytics cookies");
+});
+
+it("keeps the bell usable before the notification inbox loads", async () => {
+  const provider = createAppI18nProvider("es");
+  const key = "savia.notificationInbox.adminTitle";
+  expect(provider.translate("savia.notificationInbox.title")).toBe(
+    "Notificaciones",
+  );
+  expect(provider.translate(key, { _: "missing" })).toBe("missing");
+  await import("./locales/notification-inbox");
+  expect(provider.translate(key)).toBe("Enviar mensaje de administración");
+  await provider.changeLocale("pt");
+  expect(provider.translate(key)).toBe("Enviar mensagem administrativa");
+  expect(createAppI18nProvider("en").translate(key)).toBe(
+    "Send administrator message",
+  );
+});

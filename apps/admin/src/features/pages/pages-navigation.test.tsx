@@ -231,6 +231,11 @@ it("confirms sidebar deletion and removes the page only after confirmation", asy
   expect(screen.getByRole("dialog", { name: "Delete page" })).toBeVisible();
   expect(deletes).toEqual([]);
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Delete Launch notes" }),
+    ).toHaveFocus(),
+  );
   expect(screen.getByRole("link", { name: "Launch notes" })).toBeVisible();
   expect(deletes).toEqual([]);
   await userEvent.click(

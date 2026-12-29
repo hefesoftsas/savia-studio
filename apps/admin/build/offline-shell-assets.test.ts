@@ -252,3 +252,42 @@ it("precaches record routes and their static closure without traversing optional
     bundle["records.css"].source.byteLength,
   );
 });
+
+it("retains deferred editor and plugin controls, including shared chunks with no facade", () => {
+  const routes = [
+    "/pages/pages-delete-dialog.tsx",
+    "/studio-engine/screen-management-page.tsx",
+    "/studio-engine/compiled-extension-screen.tsx",
+    "/studio-engine/pending-record-attachments.tsx",
+    "/studio-engine/record-actions.tsx",
+    "/studio-engine/public-quote-action.tsx",
+  ];
+  const bundle = Object.fromEntries(
+    routes.map((route) => {
+      const fileName = route.slice(1) + ".js";
+      return [
+        fileName,
+        {
+          type: "chunk" as const,
+          fileName,
+          moduleIds: ["/src/features" + route],
+          imports: ["dependency.js"],
+          dynamicImports: ["optional.js"],
+        },
+      ];
+    }),
+  );
+  const shared = (fileName: string) => ({
+    type: "chunk" as const,
+    fileName,
+    moduleIds: [],
+  });
+  const assets = collectOfflineShellAssets({
+    ...bundle,
+    "dependency.js": shared("dependency.js"),
+    "optional.js": shared("optional.js"),
+  });
+  expect([...assets.keys()].sort()).toEqual(
+    [...Object.keys(bundle), "dependency.js"].sort(),
+  );
+});

@@ -7,8 +7,13 @@ const adminChunks = new Map([
   ["features/studio-engine/connector-action-presets.ts", "studio-api"],
   ["features/workspace-catalog/capabilities.ts", "record-helpers"],
   ["components/admin/use-loading-delay.ts", "ui-base"],
+  ["hooks/use-mobile.ts", "ui-base"],
+  ["hooks/create-media-query-hook.ts", "ui-base"],
+  // Public quotes and the private header share the same guide button.
+  // Keep auth and workspace hooks out of public visits.
+  ["components/tour/guided-tour.tsx", "boot-primitives"],
+  ["pwa/use-pwa-install-action.ts", "boot-primitives"],
   ["offline/connectivity-status.ts", "ui-base"],
-  ["features/studio-engine/compact-brand-icon-data.ts", "ui-base"],
   ["features/tenants/local-studio-workspace.ts", "session-hooks"],
   ["features/studio/studio-route.ts", "session-hooks"],
   ["features/workspace-catalog/metadata.ts", "session-hooks"],
@@ -22,11 +27,20 @@ const adminChunks = new Map([
   ["features/pages/page-listing.tsx", "pages-home"],
   ["features/tenant-pages-search/messages.ts", "pages-home"],
   ["components/ui/checkbox.tsx", "list-checkbox"],
-  ["components/ui/dialog.tsx", "boot-primitives"],
   ["i18n/locales/shell-ui.ts", "boot-primitives"],
   ["features/pages/use-pages-index.ts", "pages-home"],
+  // The home action menu is used only by the page route. Keep it out of
+  // the sidebar's shared pages-home group.
+  ["features/pages/pages-page.tsx", "pages-page"],
+  ["features/pages/pages-options.tsx", "pages-page"],
+  // The sidebar also loads on My Day. Keep the Pages route and search out of
+  // its startup graph while sharing the index and navigation helpers.
+  ["features/pages/pages-sidebar.tsx", "pages-home"],
+  ["features/tenant-pages-search/retire-local-search-cache.ts", "pages-page"],
   ["features/office-suite/storage-provider-icon.tsx", "office-storage-icons"],
   ["features/office/new-office-file.ts", "office-formats"],
+  ["features/office/office-api.ts", "office-formats"],
+  ["features/office-suite/messages.ts", "office-formats"],
   // The history client calls the same transport as the records list.
   // Keep history UI, the replica and the Studio runtime outside this group.
   ["features/studio-engine/api.ts", "studio-api"],
@@ -34,6 +48,7 @@ const adminChunks = new Map([
   ["features/studio-engine/record-history-client.ts", "studio-api"],
   // The Studio list includes both sets of captions on first render.
   ["i18n/locales/record-list.ts", "record-list"],
+  ["features/studio-engine/record-action-values.ts", "record-list"],
   ["i18n/locales/studio-screen-actions.ts", "record-list"],
   ["features/studio-engine/collection-capabilities.ts", "record-helpers"],
   ["features/studio-engine/table-scroll.ts", "record-helpers"],
@@ -43,7 +58,6 @@ const adminChunks = new Map([
   // cold Studio list load. Keep private session dependencies out.
   ["hooks/use-retry-blocked.ts", "entry-controls"],
   ["features/studio-engine/use-debounced-search.ts", "entry-controls"],
-  ["features/bookings/booking-access-messages.ts", "entry-controls"],
   ["features/pages/pages-sidebar-messages.ts", "entry-controls"],
   ["components/ui/input.tsx", "entry-controls"],
   ["components/ui/alert.tsx", "display-controls"],
@@ -73,6 +87,8 @@ const adminChunks = new Map([
   // Private entry dependencies shared by independently loaded workspaces.
   // Keep their transitive dependencies outside this group.
   ["api/api-client.ts", "session-hooks"],
+  ["api/embedded-transport.ts", "session-hooks"],
+  ["api/transport-path.ts", "session-hooks"],
   ["api/tenant-workspaces-client.ts", "session-hooks"],
   ["features/assistant/assistant-context.tsx", "session-hooks"],
 
@@ -127,6 +143,9 @@ const localeModules = new Set([
 const adminDist = "/node_modules/ra-core/dist/";
 
 export function adminModuleChunk(id: string) {
+  // Retry entries must remain separate from the normal Pages chunks. Vite
+  // instantiates these query variants separately after a failed import.
+  if (id.endsWith("?pages-retry")) return undefined;
   const clean = id.replaceAll("\\", "/").split("?")[0]!;
   const index = clean.lastIndexOf(adminDist);
   if (
@@ -155,11 +174,10 @@ export function adminModuleChunk(id: string) {
     )
   )
     return "office-storage-icons";
-  // The shell reads the extension registry and plugin contracts together.
-  // Let the bundler place the release catalog independently. Hosted catalogs
-  // import schemas and classes that depend on these session exports.
+  // The shell reads registry values and record contracts. Plugin execution
+  // belongs with its screens and widgets, so leave it to the bundler.
   if (
-    /\/packages\/studio-shared\/src\/(extension-registry-view|plugin-api|record-runtime)\.ts$/.test(
+    /\/packages\/studio-shared\/src\/(extension-registry-view|record-runtime|solution-version)\.ts$/.test(
       clean,
     )
   )
@@ -208,8 +226,9 @@ export function adminModuleChunk(id: string) {
     return "http-common";
   if (clean.endsWith("/packages/studio-shared/src/plugin-screens.ts"))
     return "tenant-host";
-  if (/\/packages\/release-catalog\/src\/(?:index|runtime)\.ts$/.test(clean))
-    return "workspace-registry";
+  // Release catalogs can contain optional plugin schemas and implementations.
+  // Let the bundler place them with their consumers, outside the eager
+  // workspace registry used by navigation.
   const root = "/apps/admin/src/";
   const start = clean.lastIndexOf(root);
   return start === -1
@@ -407,13 +426,7 @@ export const saviaCodeSplitting = {
 
 // These static imports already travel together on the records screen.
 // Leave the configurable copies lazy, including aliases resolved by Vite.
-const pagesIcons = new Set([
-  "bookmark",
-  "folder-plus",
-  "info",
-  "play",
-  "upload",
-]);
+const pagesIcons = new Set(["bookmark", "folder-plus", "info"]);
 const loadingIcons = new Set([
   "arrow-left",
   "arrow-right",
@@ -427,16 +440,12 @@ const loadingIcons = new Set([
 ]);
 const listIcons = new Set([
   "file-up",
-  "pencil",
   "panel-left-close",
   "arrow-down-a-z",
   "boxes",
-  "check",
   "circle-check",
-  "ellipsis",
   "file-spreadsheet",
-  "paperclip",
-  "save",
+  "minus",
   "table-2",
   "users",
 ]);
@@ -461,9 +470,6 @@ const deferredQuery = new Set([
 
 export function saviaManualChunk(id: string): string | undefined {
   const normalized = id.replaceAll("\0", "").replaceAll("\\", "/");
-  // Shared by optional catalogs and eager brand icons. Keep this factory out
-  // of the extension host when manual chunks collect transitive dependencies.
-  if (normalized.endsWith("/compact-brand-icon.ts")) return "icons";
   if (normalized === "virtual:savia-workspace-modules")
     return "workspace-registry";
   if (normalized.includes("savia-router-core")) return "router";
@@ -485,6 +491,15 @@ export function saviaManualChunk(id: string): string | undefined {
     publicContexts.has(pkgPath.slice("ra-core/dist/".length))
   )
     return "ui-base";
+  // Scalar pins its own Tailwind merger. Keep that copy with its optional
+  // consumer instead of adding a second merger to the shell.
+  if (
+    pkgPath.startsWith("tailwind-merge/") &&
+    /\/\.(?:bun|pnpm)\/tailwind-merge@3\.5\.0[^/]*\/node_modules\/tailwind-merge\//.test(
+      clean,
+    )
+  )
+    return undefined;
   if (
     /^(?:tailwind-merge|class-variance-authority|clsx|@radix-ui\/react-(?:slot|compose-refs))\//.test(
       pkgPath,
@@ -519,13 +534,54 @@ export function saviaManualChunk(id: string): string | undefined {
     !normalized.includes("?") &&
     (icon[1] === "arrow-up" || icon[1] === "arrow-down")
   )
-    return "sort-arrows";
+    return "icons";
   if (icon && !normalized.includes("?") && loadingIcons.has(icon[1]!))
     return "loading-ui";
   if (
     icon &&
     !normalized.includes("?") &&
-    ["copy", "share-2"].includes(icon[1]!)
+    [
+      "arrow-up-right",
+      "check",
+      "copy",
+      "ellipsis",
+      "paperclip",
+      "pencil",
+      "play",
+      "save",
+      "share-2",
+      "upload",
+    ].includes(icon[1]!)
+  )
+    return "icons";
+  // The shell uses these small navigation icons together. Keep configurable
+  // icon imports independent so the icon picker can still load them on demand.
+  if (
+    icon &&
+    !normalized.includes("?") &&
+    [
+      "audio-lines",
+      "bot",
+      "calendar-days",
+      "chevron-down",
+      "chevron-left",
+      "chevron-right",
+      "chevron-up",
+      "database",
+      "eye",
+      "file-text",
+      "folder",
+      "folder-open",
+      "globe",
+      "pause",
+      "puzzle",
+      "plus",
+      "refresh-cw",
+      "rotate-ccw-clock",
+      "search",
+      "trash-2",
+      "x",
+    ].includes(icon[1]!)
   )
     return "icons";
   if (icon && !normalized.includes("?") && listIcons.has(icon[1]!))

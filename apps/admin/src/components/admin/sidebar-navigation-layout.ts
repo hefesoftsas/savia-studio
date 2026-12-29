@@ -196,16 +196,6 @@ export function sidebarBlockSortableId(blockId: string): string {
   return `sidebar-block:${blockId}`;
 }
 
-export function parseSidebarBlockSortableId(id: string): string | null {
-  return id.startsWith("sidebar-block:")
-    ? id.slice("sidebar-block:".length)
-    : null;
-}
-
-export function sidebarSectionEndDropId(): string {
-  return "sidebar-section-end";
-}
-
 export function blockItems(
   block: SidebarNavigationBlock,
 ): SidebarNavigationItemId[] {
@@ -231,92 +221,6 @@ export function navigationBlockForItem(
   itemId: SidebarNavigationItemId,
 ): SidebarNavigationBlock | undefined {
   return layout.blocks.find((block) => block.items.includes(itemId));
-}
-
-export function resolveSidebarDropTarget(
-  layout: SidebarNavigationLayout,
-  activeId: SidebarNavigationItemId,
-  overId: string,
-): { blockId: string; index: number } | null {
-  const sourceBlock = navigationBlockForItem(layout, activeId);
-  if (!sourceBlock) return null;
-  const sourceKey = blockKey(sourceBlock);
-
-  if (overId.startsWith("sidebar-section:")) {
-    const targetBlockId = overId.slice("sidebar-section:".length);
-    const targetItems =
-      layout.blocks.find((block) => blockKey(block) === targetBlockId)?.items ??
-      [];
-    return { blockId: targetBlockId, index: targetItems.length };
-  }
-
-  const overItemId = overId as SidebarNavigationItemId;
-  const targetBlock = navigationBlockForItem(layout, overItemId);
-  if (!targetBlock) return null;
-  const targetBlockId = blockKey(targetBlock);
-  const targetIndex = targetBlock.items.indexOf(overItemId);
-  if (targetIndex < 0) return null;
-
-  const sourceIndex = sourceBlock.items.indexOf(activeId);
-  const adjustedIndex =
-    sourceKey === targetBlockId && sourceIndex < targetIndex
-      ? targetIndex - 1
-      : targetIndex;
-  return { blockId: targetBlockId, index: adjustedIndex };
-}
-
-export function resolveSectionDropTarget(
-  layout: SidebarNavigationLayout,
-  activeSectionBlockId: string,
-  overId: string,
-): { beforeBlockId: string | null } | null {
-  if (overId === sidebarSectionEndDropId()) {
-    return { beforeBlockId: null };
-  }
-
-  const overBlockId = parseSidebarBlockSortableId(overId);
-  if (overBlockId) {
-    if (overBlockId === activeSectionBlockId) return null;
-    return { beforeBlockId: overBlockId };
-  }
-
-  if (overId.startsWith("sidebar-section:")) {
-    const blockId = overId.slice("sidebar-section:".length);
-    if (blockId === activeSectionBlockId) return null;
-    return { beforeBlockId: blockId };
-  }
-
-  const itemBlock = navigationBlockForItem(
-    layout,
-    overId as SidebarNavigationItemId,
-  );
-  if (!itemBlock) return null;
-  const blockId = blockKey(itemBlock);
-  if (blockId === activeSectionBlockId) return null;
-  return { beforeBlockId: blockId };
-}
-
-export function moveSidebarSection(
-  layout: SidebarNavigationLayout,
-  sectionBlockId: string,
-  beforeBlockId?: string,
-): SidebarNavigationLayout {
-  const sourceIndex = layout.blocks.findIndex(
-    (block) => blockKey(block) === sectionBlockId,
-  );
-  if (sourceIndex < 0) return layout;
-  const moving = layout.blocks[sourceIndex];
-  const rest = layout.blocks.filter((_, index) => index !== sourceIndex);
-  let insertAt = rest.length;
-  if (beforeBlockId) {
-    const targetIndex = rest.findIndex(
-      (block) => blockKey(block) === beforeBlockId,
-    );
-    insertAt = targetIndex < 0 ? rest.length : targetIndex;
-  }
-  const blocks = [...rest];
-  blocks.splice(insertAt, 0, moving);
-  return { ...layout, version: 2, blocks };
 }
 
 export function moveNavigationItem(

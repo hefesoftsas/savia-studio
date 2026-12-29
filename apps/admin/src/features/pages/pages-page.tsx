@@ -9,7 +9,12 @@ import {
 import type { AppServices } from "@/app-services";
 import type { ApiClient } from "@/api/api-client";
 import { Button } from "@/components/ui/button";
-import { useMessages } from "@/i18n/core";
+import {
+  translateMessage,
+  useAppLocale,
+  useMessages,
+  type MessageParams,
+} from "@/i18n/core";
 import {
   Folder,
   MoreHorizontal,
@@ -85,6 +90,7 @@ export function PagesPage({
 }: {
   services: Pick<AppServices, "apiClient">;
 }) {
+  const locale = useAppLocale();
   const t = useMessages(pagesHomeMessages),
     navigate = useNavigate(),
     { pageId } = useParams();
@@ -131,6 +137,21 @@ export function PagesPage({
   const archiveRetry = useRef<"import" | "export">("export");
   async function loadArchiveTools() {
     return (archiveTools.current ??= await import("./page-archive"));
+  }
+  function archiveT(
+    key: keyof typeof import("./page-archive-messages").archiveMessages,
+    params?: MessageParams,
+  ) {
+    const messages = archiveTools.current?.archiveMessages;
+    if (messages) return translateMessage(messages, key, locale, params);
+    // The import itself can fail, so keep its immediate feedback available.
+    if (
+      key === "Could not export pages" ||
+      key === "Could not import pages" ||
+      key === "Exporting pages"
+    )
+      return t(key);
+    return t("Unavailable");
   }
   useEffect(() => {
     const clearArchive = () => {
@@ -370,16 +391,16 @@ export function PagesPage({
       const archive = await client.exportAll();
       if (!isCurrent()) return;
       if (!tools.downloadPagesArchive(archive)) {
-        setArchiveError(t("Archive too large"));
+        setArchiveError(archiveT("Archive too large"));
         return;
       }
-      setArchiveNotice(t("Pages exported"));
+      setArchiveNotice(archiveT("Pages exported"));
     } catch (failure) {
       if (!isCurrent()) return;
       setArchiveError(
         archiveTools.current?.archiveFailure(failure) === "too-large"
-          ? t("Archive too large")
-          : t("Could not export pages"),
+          ? archiveT("Archive too large")
+          : archiveT("Could not export pages"),
       );
     } finally {
       if (isCurrent()) {
@@ -393,13 +414,13 @@ export function PagesPage({
     if (!signal || signal.aborted) return;
     const file = archiveFile;
     if (!file) {
-      setArchiveError(t("Select archive first"));
+      setArchiveError(archiveT("Select archive first"));
       return;
     }
     const tools = archiveTools.current;
     if (!tools) return;
     if (file.size > tools.MAX_PAGES_ARCHIVE_BYTES) {
-      setArchiveError(t("Archive too large"));
+      setArchiveError(archiveT("Archive too large"));
       if (archiveInput.current) archiveInput.current.value = "";
       return;
     }
@@ -416,19 +437,19 @@ export function PagesPage({
         parsed = JSON.parse(contents);
       } catch {
         if (!isCurrent()) return;
-        setArchiveError(t("Invalid archive JSON"));
+        setArchiveError(archiveT("Invalid archive JSON"));
         if (archiveInput.current) archiveInput.current.value = "";
         return;
       }
       if (!tools.isPagesArchive(parsed)) {
-        setArchiveError(t("Invalid archive format"));
+        setArchiveError(archiveT("Invalid archive format"));
         if (archiveInput.current) archiveInput.current.value = "";
         return;
       }
       const result = await client.importArchive(parsed);
       if (!isCurrent()) return;
       setArchiveNotice(
-        t("Pages imported", {
+        archiveT("Pages imported", {
           pages: result.pages,
           folders: result.folders,
           files: result.files,
@@ -443,15 +464,15 @@ export function PagesPage({
       if (!isCurrent()) return;
       const kind = tools.archiveFailure(failure, "import");
       if (kind === "unconfirmed") {
-        setArchiveError(t("Pages import unconfirmed"));
+        setArchiveError(archiveT("Pages import unconfirmed"));
         publishPageChange({ api: services.apiClient });
       } else {
         setArchiveError(
           kind === "too-large"
-            ? t("Archive too large")
+            ? archiveT("Archive too large")
             : kind === "invalid"
-              ? t("Invalid archive format")
-              : t("Could not import pages"),
+              ? archiveT("Invalid archive format")
+              : archiveT("Could not import pages"),
         );
       }
       if (archiveInput.current) archiveInput.current.value = "";
@@ -483,7 +504,7 @@ export function PagesPage({
       archiveDialogScope.current = signal;
       setArchiveDialogOpen(true);
     } catch {
-      if (isCurrent()) setArchiveError(t("Could not import pages"));
+      if (isCurrent()) setArchiveError(archiveT("Could not import pages"));
     } finally {
       if (isCurrent()) {
         setArchiveBusy(false);
@@ -629,7 +650,7 @@ export function PagesPage({
                 role="status"
                 aria-live="polite"
               >
-                {t("Exporting pages")}
+                {archiveT("Exporting pages")}
               </p>
             )}
             {archiveError && !archiveDialogOpen && (

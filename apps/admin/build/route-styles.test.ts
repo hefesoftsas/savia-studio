@@ -13,14 +13,27 @@ it("keeps the initial utility sheet and lazy features in sync across environment
   const css = transform(root + "styles/globals.css", '@import "tailwindcss";');
   expect(css).toContain('@import "tailwindcss" source(none);');
   expect(css).toContain("pages/pages-page.tsx");
-  expect(css).toContain("office-suite");
+  expect(css).not.toContain("office-suite");
   for (const file of [
     "pages/pages-page.tsx",
     "pages/pages-sidebar.tsx",
-    "office-suite/office-suite-page.tsx",
+    "office-settings/office-availability.tsx",
     "studio-engine/records.tsx",
+    "companion/meeting-host.tsx",
+    "webmcp/bridge.tsx",
+    "studio-engine/public-quote-launcher.tsx",
+    "studio-engine/mobile-record-list.tsx",
   ]) {
     expect(transform(root + "features/" + file)).toBeUndefined();
+  }
+  for (const file of [
+    "office/office-page.tsx",
+    "office-suite/office-suite-page.tsx",
+    "office-settings/office-settings-panel.tsx",
+  ]) {
+    expect(transform(root + "features/" + file)).toBe(
+      'import "@/styles/office-utilities.css";\nexport {};',
+    );
   }
   for (const file of [
     "pages/page-archive.tsx",

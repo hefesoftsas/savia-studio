@@ -1,3 +1,4 @@
+import "@/i18n/locales/cookie-preferences";
 import type { Dispatch, SetStateAction } from "react";
 import { useTranslate } from "ra-core";
 import { Button } from "@/components/ui/button";

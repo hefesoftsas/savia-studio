@@ -2,6 +2,7 @@ import { getSessionGeneration } from "@/auth/session-generation";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
 import { ApiClientError, type ApiClient } from "./api-client";
 import type { paths } from "./generated/openapi";
+import { stopImpersonation } from "./stop-impersonation";
 
 type CurrentIdentityResponse =
   paths["/v1/identity/me"]["get"]["responses"][200]["content"]["application/json"];
@@ -234,11 +235,7 @@ export class IdentityClient {
   async stopImpersonation(): Promise<CurrentIdentityResponse["data"]> {
     this.invalidateMe();
     this.invalidateList();
-    const res = await this.client.request<CurrentIdentityResponse>(
-      "/v1/identity/impersonation",
-      { method: "DELETE" },
-    );
-    return res.data;
+    return stopImpersonation(this.client);
   }
 
   remove(principalId: string): Promise<void> {

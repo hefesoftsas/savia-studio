@@ -1,7 +1,7 @@
 import { JsonInspector } from "./json-inspector";
 import { useEffect, useState, type ReactNode } from "react";
 import type { RequestResult } from "../../../../api/src/request-results/contracts";
-import { releaseCatalog } from "@savia/release-catalog";
+import { releaseUi } from "../release-ui";
 
 const statusLabels = {
   success: "Resultado disponible",
@@ -28,7 +28,7 @@ export function StandardResult({
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const catalogRenderer = extensionId
-    ? releaseCatalog.extensionResultRenderers.find(
+    ? releaseUi.extensionResultRenderers.find(
         (item) => item.extensionId === extensionId,
       )
     : undefined;
