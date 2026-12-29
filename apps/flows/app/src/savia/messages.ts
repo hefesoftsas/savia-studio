@@ -1,69 +1,11 @@
-import { useCallback } from "react";
-import { translateFlowsMessage, useFlowsLocale } from "./locale";
+import { useFlowsMessages as useCatalog } from "./core-messages";
+import { usageFlowsMessages } from "./usage-messages";
 
 // Keep keys stable for navigation and API values. User-authored content is never translated.
 export const flowsMessages: Readonly<
   Record<string, readonly [string, string, string]>
 > = {
-  Dashboard: ["Inicio", "Dashboard", "Início"],
-  Workflows: ["Flujos", "Workflows", "Fluxos"],
-  Executions: ["Ejecuciones", "Executions", "Execuções"],
-  Feedback: ["Comentarios", "Feedback", "Comentários"],
-  Templates: ["Plantillas", "Templates", "Modelos"],
-  Playground: ["Entorno de pruebas", "Playground", "Ambiente de testes"],
-  Resources: ["Recursos", "Resources", "Recursos"],
-  Schemas: ["Esquemas", "Schemas", "Esquemas"],
-  Databases: ["Bases de datos", "Databases", "Bancos de dados"],
-  Datasets: ["Conjuntos de datos", "Datasets", "Conjuntos de dados"],
-  Integrations: ["Integraciones", "Integrations", "Integrações"],
-  Secrets: ["Credenciales", "Secrets", "Credenciais"],
-  Emails: ["Correos", "Emails", "E-mails"],
-  Queues: ["Colas", "Queues", "Filas"],
-  Bots: ["Bots", "Bots", "Bots"],
-  Settings: ["Configuración", "Settings", "Configurações"],
-  "API Keys": ["Claves de API", "API Keys", "Chaves de API"],
-  Navigation: ["Navegación", "Navigation", "Navegação"],
-  "Choose a section of Savia Flows.": [
-    "Elige una sección de Savia Flows.",
-    "Choose a section of Savia Flows.",
-    "Escolha uma seção do Savia Flows.",
-  ],
-  Close: ["Cerrar", "Close", "Fechar"],
-  Menu: ["Menú", "Menu", "Menu"],
-  "Open navigation": ["Abrir navegación", "Open navigation", "Abrir navegação"],
-  "Toggle sidebar": [
-    "Alternar barra lateral",
-    "Toggle sidebar",
-    "Alternar barra lateral",
-  ],
-  Collapse: ["Contraer", "Collapse", "Recolher"],
-  "Getting Started": ["Primeros pasos", "Getting Started", "Primeiros passos"],
-  "Create your first workflow or explore templates": [
-    "Crea tu primer flujo o explora las plantillas.",
-    "Create your first workflow or explore templates",
-    "Crie seu primeiro fluxo ou explore os modelos.",
-  ],
-  "Take a Tour": ["Ver recorrido", "Take a Tour", "Ver apresentação"],
-  "Create Workflow": ["Crear flujo", "Create Workflow", "Criar fluxo"],
-  "Create workflow": ["Crear flujo", "Create workflow", "Criar fluxo"],
-  "Browse Templates": ["Ver plantillas", "Browse Templates", "Ver modelos"],
-  "Number of workflows": [
-    "Cantidad de flujos",
-    "Number of workflows",
-    "Quantidade de fluxos",
-  ],
-  "Number of executions": [
-    "Cantidad de ejecuciones",
-    "Number of executions",
-    "Quantidade de execuções",
-  ],
-  "View Workflows": ["Ver flujos", "View Workflows", "Ver fluxos"],
-  "View Executions": ["Ver ejecuciones", "View Executions", "Ver execuções"],
-  "No dashboard data available.": [
-    "No hay datos de inicio disponibles.",
-    "No dashboard data available.",
-    "Não há dados de início disponíveis.",
-  ],
+  ...usageFlowsMessages,
   "Build and test your workflows.": [
     "Crea y prueba tus flujos.",
     "Build and test your workflows.",
@@ -238,7 +180,6 @@ export const flowsMessages: Readonly<
     "Workflow node types could not be loaded.",
     "Não foi possível carregar os tipos de etapas do fluxo.",
   ],
-  Retry: ["Reintentar", "Retry", "Tentar novamente"],
   "Loading workflow node types...": [
     "Cargando tipos de pasos…",
     "Loading workflow node types...",
@@ -373,7 +314,6 @@ export const flowsMessages: Readonly<
     "Create general workflow",
     "Criar fluxo geral",
   ],
-
   "Run the workflow yourself from the editor whenever you need it.": [
     "Ejecuta el flujo desde el editor cuando lo necesites.",
     "Run the workflow yourself from the editor whenever you need it.",
@@ -451,108 +391,6 @@ export const flowsMessages: Readonly<
       "Execução imediata. Útil para fluxos de menos de 30 segundos.",
     ],
   "Workflow name": ["Nombre del flujo", "Workflow name", "Nome do fluxo"],
-  "Execution budget": [
-    "Límites de ejecución",
-    "Execution budget",
-    "Limites de execução",
-  ],
-  "Usage and alerts for the current UTC day and month. Quotas are shared across Savia Flows.":
-    [
-      "Uso y alertas del día y mes actuales en UTC. Las cuotas se comparten en Savia Flows.",
-      "Usage and alerts for the current UTC day and month. Quotas are shared across Savia Flows.",
-      "Uso e alertas do dia e mês atuais em UTC. As cotas são compartilhadas no Savia Flows.",
-    ],
-  "Loading execution usage…": [
-    "Cargando uso de ejecuciones…",
-    "Loading execution usage…",
-    "Carregando uso de execuções…",
-  ],
-  "Execution usage is unavailable.": [
-    "El uso de ejecuciones no está disponible.",
-    "Execution usage is unavailable.",
-    "O uso de execuções está indisponível.",
-  ],
-  "Executions enabled": [
-    "Ejecuciones habilitadas",
-    "Executions enabled",
-    "Execuções habilitadas",
-  ],
-  "Executions paused": [
-    "Ejecuciones en pausa",
-    "Executions paused",
-    "Execuções pausadas",
-  ],
-  "Quota tracking is disabled": [
-    "Seguimiento de cuotas desactivado",
-    "Quota tracking is disabled",
-    "Acompanhamento de cotas desativado",
-  ],
-  "Your runs this month": [
-    "Tus ejecuciones este mes",
-    "Your runs this month",
-    "Suas execuções neste mês",
-  ],
-  "Steps in those runs": [
-    "Pasos de esas ejecuciones",
-    "Steps in those runs",
-    "Etapas dessas execuções",
-  ],
-  "Active runs across Flows": [
-    "Ejecuciones activas en Flows",
-    "Active runs across Flows",
-    "Execuções ativas no Flows",
-  ],
-  "Shared daily quota": [
-    "Cuota diaria compartida",
-    "Shared daily quota",
-    "Cota diária compartilhada",
-  ],
-  "Shared monthly quota": [
-    "Cuota mensual compartida",
-    "Shared monthly quota",
-    "Cota mensal compartilhada",
-  ],
-  "Daily quota exhausted": [
-    "Cuota diaria agotada",
-    "Daily quota exhausted",
-    "Cota diária esgotada",
-  ],
-  "Monthly quota exhausted": [
-    "Cuota mensual agotada",
-    "Monthly quota exhausted",
-    "Cota mensal esgotada",
-  ],
-  "Daily quota nearly exhausted": [
-    "Cuota diaria casi agotada",
-    "Daily quota nearly exhausted",
-    "Cota diária quase esgotada",
-  ],
-  "Monthly quota nearly exhausted": [
-    "Cuota mensual casi agotada",
-    "Monthly quota nearly exhausted",
-    "Cota mensal quase esgotada",
-  ],
-  "New runs cannot start until the quota resets.": [
-    "No se pueden iniciar nuevas ejecuciones hasta que se restablezca la cuota.",
-    "New runs cannot start until the quota resets.",
-    "Novas execuções não podem começar até a renovação da cota.",
-  ],
-  "Review frequent triggers and batch collection changes.": [
-    "Revisa los inicios frecuentes y agrupa los cambios de colecciones.",
-    "Review frequent triggers and batch collection changes.",
-    "Revise os gatilhos frequentes e agrupe as alterações de coleções.",
-  ],
-  "These are operational limits, not a Cloudflare invoice or a guaranteed spending cap. CPU, storage and other Savia services also affect billing.":
-    [
-      "Estos límites son operativos. La factura y el gasto final también dependen de CPU, almacenamiento y otros servicios de Savia.",
-      "These are operational limits, not a Cloudflare invoice or a guaranteed spending cap. CPU, storage and other Savia services also affect billing.",
-      "Estes são limites operacionais. A fatura e o gasto final também dependem de CPU, armazenamento e outros serviços do Savia.",
-    ],
-  "No execution usage available.": [
-    "No hay datos de uso de ejecuciones.",
-    "No execution usage available.",
-    "Não há dados de uso de execuções.",
-  ],
   All: ["Todos", "All", "Todos"],
   "Record created": ["Registro creado", "Record created", "Registro criado"],
   "Record updated": [
@@ -601,7 +439,6 @@ export const flowsMessages: Readonly<
     "%{count} of %{total} templates",
     "%{count} de %{total} modelos",
   ],
-  "Loading...": ["Cargando…", "Loading...", "Carregando…"],
   Loading: ["Cargando", "Loading", "Carregando"],
   Criterion: ["Criterio", "Criterion", "Critério"],
   Execution: ["Ejecución", "Execution", "Execução"],
@@ -922,10 +759,5 @@ export const flowsMessages: Readonly<
 };
 
 export function useFlowsMessages() {
-  const locale = useFlowsLocale();
-  return useCallback(
-    (key: string, params: Record<string, string | number> = {}) =>
-      translateFlowsMessage(flowsMessages, locale, key, params),
-    [locale],
-  );
+  return useCatalog(flowsMessages);
 }

@@ -1,16 +1,19 @@
 import type { ReactNode } from "react";
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useMemo,
   useState,
 } from "react";
 
-import { TourSpotlight } from "./tour-spotlight";
-import { TourStepPopover } from "./tour-step";
+import { useFlowsMessages } from "@/savia/core-messages";
 import type { TourStep } from "./tour-steps";
 import { TOUR_STEPS } from "./tour-steps";
+
+const TourOverlay = lazy(() => import("./tour-overlay"));
 
 interface TourContextType {
   isActive: boolean;
@@ -48,6 +51,7 @@ interface TourProviderProps {
  * waits behind the "Take a Tour" button until then.
  */
 export function TourProvider({ children }: TourProviderProps) {
+  const t = useFlowsMessages();
   const [isActive, setIsActive] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
 
@@ -109,11 +113,16 @@ export function TourProvider({ children }: TourProviderProps) {
     <TourContext.Provider value={value}>
       {children}
       {isActive && currentStepData && (
-        <TourSpotlight
-          targetSelector={currentStepData.targetSelector}
-          padding={currentStepData.spotlightPadding}
+        <Suspense
+          fallback={
+            <div role="status" className="fixed bottom-4 right-4 z-60">
+              <button type="button" onClick={skip}>
+                {t("Cancel tour")}
+              </button>
+            </div>
+          }
         >
-          <TourStepPopover
+          <TourOverlay
             step={currentStepData}
             stepNumber={currentStep + 1}
             totalSteps={totalSteps}
@@ -123,7 +132,7 @@ export function TourProvider({ children }: TourProviderProps) {
             isFirst={currentStep === 0}
             isLast={currentStep === totalSteps - 1}
           />
-        </TourSpotlight>
+        </Suspense>
       )}
     </TourContext.Provider>
   );

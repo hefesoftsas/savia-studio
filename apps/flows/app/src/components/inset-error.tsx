@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router";
 
 import { InsetLayout } from "@/components/layouts/inset-layout";
-import { useFlowsMessages } from "@/savia/messages";
+import { useFlowsMessages } from "@/savia/core-messages";
 
 import { Button } from "./ui/button";
 
