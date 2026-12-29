@@ -207,10 +207,9 @@ export function createApp(
     oauthUrls,
     undefined,
     undefined,
-    undefined,
+    { tenantMcp: { companion: companionAvailable } },
     identityBridgeKey,
     publicForms,
-    { companion: companionAvailable },
   );
   installSaviaCollectionEventDelivery(app, db, saviaFlows);
   const documentRunnerOptions = documents

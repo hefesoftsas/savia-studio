@@ -406,10 +406,9 @@ export function createApiShell(
   oauthUrls: PublicAuthUrls = localPublicAuthUrls,
   document = openApiDocument,
   configureMiddleware?: (app: OpenAPIHono) => void,
-  tenantHost?: { canonicalHost?: string },
+  options?: { canonicalHost?: string; tenantMcp?: TenantMcpFeatures },
   identityBridgeKey?: string,
   registrationCaptcha?: CaptchaOptions,
-  tenantMcpFeatures?: TenantMcpFeatures,
 ): OpenAPIHono {
   const app = new OpenAPIHono({
     defaultHook: (result, context) => {
@@ -573,7 +572,7 @@ export function createApiShell(
     );
   });
   const canonicalHost =
-    tenantHost?.canonicalHost ??
+    options?.canonicalHost ??
     canonicalHostForApi(oauthUrls?.authorizationUrl);
   const baseAuthenticator =
     authenticator ??
@@ -804,7 +803,7 @@ export function createApiShell(
     resolvedAuthService,
     new URL(oauthUrls.authorizationUrl).origin,
     oauthResource?.configuration.resource,
-    tenantMcpFeatures,
+    options?.tenantMcp,
   );
   registerPersonalApiKeyRoutes(
     app,
