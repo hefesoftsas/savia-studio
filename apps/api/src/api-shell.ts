@@ -1,5 +1,6 @@
 import { scopeMcpActor } from "./tenant-mcp/scope";
 import { registerTenantMcpRoutes } from "./tenant-mcp/routes";
+import type { TenantMcpFeatures } from "./tenant-mcp/plugin-tools";
 import { registerPersonalApiKeyRoutes } from "./auth/personal-api-key-routes";
 import { PersonalApiKeys } from "./auth/personal-api-keys";
 import {
@@ -408,6 +409,7 @@ export function createApiShell(
   tenantHost?: { canonicalHost?: string },
   identityBridgeKey?: string,
   registrationCaptcha?: CaptchaOptions,
+  tenantMcpFeatures?: TenantMcpFeatures,
 ): OpenAPIHono {
   const app = new OpenAPIHono({
     defaultHook: (result, context) => {
@@ -802,6 +804,7 @@ export function createApiShell(
     resolvedAuthService,
     new URL(oauthUrls.authorizationUrl).origin,
     oauthResource?.configuration.resource,
+    tenantMcpFeatures,
   );
   registerPersonalApiKeyRoutes(
     app,

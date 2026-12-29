@@ -199,6 +199,8 @@ test("materialized Compose discards shared names and tolerates omitted profiles"
   };
   const isolated = isolateCompose(base, "savia-mcp-e2e-abc", 18080, 18333);
   assert.equal(isolated.name, "savia-mcp-e2e-abc");
+  assert.equal(isolated.services.savia.environment.COMPANION_ENABLED, "true");
+  assert.equal(base.services.savia.environment, undefined);
   assert.deepEqual(isolated.volumes.database, {});
   assert.deepEqual(isolated.networks.default, {});
   assert.equal(base.volumes.database.name, "savia-self-hosted_database");

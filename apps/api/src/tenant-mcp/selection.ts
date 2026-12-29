@@ -7,7 +7,7 @@ export function catalogSources(allowed?: ReadonlySet<string>) {
   if (ids && plugins) {
     for (const id of ids) {
       const plugin =
-        /^(?:plugin|solution|template|public):([a-z][a-z0-9.-]{0,99})(?:\/[^:]+)?:/.exec(
+        /^(?:plugin|solution|template|public|personal|plugin-record|plugin-info):([a-z][a-z0-9.-]{0,99})(?:\/[^:]+)?:/.exec(
           id,
         )?.[1];
       if (plugin) plugins.add(plugin);
@@ -15,8 +15,10 @@ export function catalogSources(allowed?: ReadonlySet<string>) {
   }
   return {
     plugins,
-    studio: needs(/^[A-Z]+ \/v1\/studio\//),
-    core: needs(/^[A-Z]+ \/(?:v1\/(?!studio\/)|api\/tenants\/)/),
+    studio: needs(/^(?:[A-Z]+ \/v1\/studio\/|plugin-record:)/),
+    pluginRecords: needs(/^plugin-record:/),
+    pluginInfo: needs(/^plugin-info:/),
+    core: needs(/^(?:personal:|[A-Z]+ \/(?:v1\/(?!studio\/)|api\/tenants\/))/),
     forms: needs(/^(?:POST|DELETE) \/v1\/public-forms\//),
     employees: needs(/^(?:employee:|GET \/api\/assistant\/mcp\/employees$)/),
     publicCore: needs(/^public:(?:form|quotes):/),

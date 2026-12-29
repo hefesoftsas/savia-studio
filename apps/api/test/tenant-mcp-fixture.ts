@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, vi } from "vitest";
 import { createApp } from "../src/app";
+import type { CompanionOptions } from "../src/companion/routes";
 import { remoteMcpResponse } from "../src/mcp-gateway";
 import { VirtualEmployeesRepository } from "../src/assistant/virtual-employees";
 import type { AppActor } from "../src/auth/types";
@@ -66,7 +67,12 @@ const AUTH = {
       : new Response(null, { status: 204 }),
   ),
 };
-function fixture(id = "admin", write = false, additionalTenant?: number) {
+function fixture(
+  id = "admin",
+  write = false,
+  additionalTenant?: number,
+  companion?: CompanionOptions,
+) {
   const actor = {
     principal: { id, isActive: true },
     credential: {
@@ -85,7 +91,7 @@ function fixture(id = "admin", write = false, additionalTenant?: number) {
         : []),
     ],
   } as AppActor;
-  const app = createApp(
+  const args: Parameters<typeof createApp> = [
     env.DB,
     env.DOCUMENTS,
     undefined,
@@ -100,7 +106,9 @@ function fixture(id = "admin", write = false, additionalTenant?: number) {
     undefined,
     undefined,
     { chat, confirmAction: vi.fn(), cancelAction: vi.fn() },
-  );
+  ];
+  if (companion) args[25] = companion;
+  const app = createApp(...args);
   const admin = (method = "GET", body?: unknown, suffix = "") =>
     app.request(base + path + suffix, {
       method,

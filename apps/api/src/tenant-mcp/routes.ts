@@ -13,6 +13,8 @@ import type { Authenticator } from "../auth/types";
 import type { AuthService } from "../auth/better-auth";
 import { delegatedMcpServers } from "../mcp-gateway";
 import { operationCatalog } from "./catalog";
+import type { TenantMcpFeatures } from "./plugin-tools";
+import { mcpWorkspaceActor } from "./scope";
 import { serveTenantMcp } from "./server";
 
 const config = z
@@ -60,6 +62,7 @@ export function registerTenantMcpRoutes(
   auth: AuthService | undefined,
   origin: string,
   resource?: string,
+  features: TenantMcpFeatures = {},
 ) {
   const base = (resource ?? origin).replace(/\/$/, "");
   for (const method of ["get", "post", "put", "delete"] as const) {
@@ -226,6 +229,9 @@ export function registerTenantMcpRoutes(
         actor,
         true,
         origin,
+        undefined,
+        undefined,
+        features,
       );
       const rows = await db
         .prepare(
@@ -304,7 +310,17 @@ export function registerTenantMcpRoutes(
       const { tools } =
         access === "public"
           ? await publicCatalog(db, scope, origin)
-          : await operationCatalog(app, db, tenantId, actor, true, origin);
+          : await operationCatalog(
+              app,
+              db,
+              tenantId,
+              actor,
+              true,
+              origin,
+              new Set(operations),
+              undefined,
+              features,
+            );
       const available = new Map(tools.map((t) => [t.id, t] as const));
       writeAccess = operations.some((key) => available.get(key)?.write);
       if (operations.some((key) => !available.has(key)))
@@ -395,9 +411,10 @@ export function registerTenantMcpRoutes(
         return c.json({ error: "OAuth required." }, 403);
       const row = await activeMcpServer(db, address);
       if (row?.access_mode !== "oauth") return c.notFound();
+      const scoped = mcpWorkspaceActor(actor, row.tenant_id);
       const authority = await accessAuthority(
         db,
-        actor,
+        scoped,
         `tenant:${row.tenant_id}`,
       );
       const allowed = new Set<string>(JSON.parse(row.operations));
@@ -406,10 +423,12 @@ export function registerTenantMcpRoutes(
         app,
         db,
         row.tenant_id,
-        actor,
+        scoped,
         authority.manager,
         origin,
         allowed,
+        undefined,
+        features,
       );
       return serveTenantMcp(
         c.req.raw,
