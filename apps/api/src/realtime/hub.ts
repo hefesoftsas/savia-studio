@@ -1,4 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
+import { guardStorageEnvironment } from "../../../../packages/backup-gate/index.mjs";
+import {
+  studioIntegrationKeyFromEnvironment,
+  type RuntimeEnvironment,
+} from "../runtime";
+import {
+  pushRoom,
+  runWebPushAlarm,
+  scheduleWebPush,
+} from "../web-push/background";
 import {
   TICKET_TTL_MS,
   isRealtimeTopic,
@@ -16,8 +26,8 @@ const ticketKey = (ticket: string) => `ticket:${ticket}`;
 const topicTag = (topic: string) => `topic:${topic}`;
 
 /** Hibernating push hub, one instance per authorized room. */
-export class RealtimeHub extends DurableObject {
-  constructor(ctx: DurableObjectState, env: Env) {
+export class RealtimeHub extends DurableObject<RuntimeEnvironment> {
+  constructor(ctx: DurableObjectState, env: RuntimeEnvironment) {
     super(ctx, env);
     ctx.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair("ping", "pong"),
@@ -48,8 +58,38 @@ export class RealtimeHub extends DurableObject {
     );
   }
 
+  private isPushCoordinator() {
+    return this.env.REALTIME_HUB?.idFromName(pushRoom).equals(this.ctx.id);
+  }
+
+  async alarm(): Promise<void> {
+    if (!this.isPushCoordinator() || !this.env.REALTIME_HUB) return;
+    if (this.env.SAVIA_MAINTENANCE === "true") {
+      await scheduleWebPush(this.ctx.storage, Date.now() + 60_000);
+      return;
+    }
+    try {
+      const { DB } = guardStorageEnvironment(this.env);
+      await runWebPushAlarm(DB, this.env.REALTIME_HUB, this.ctx.storage, {
+        secret: studioIntegrationKeyFromEnvironment(this.env),
+        publicOrigin: this.env.SAVIA_PUBLIC_ORIGIN,
+      });
+    } catch {
+      // Allow the runtime to retry the alarm without exposing sensitive data.
+      throw new Error("Device notification dispatch failed");
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (
+      url.pathname === "/wake-notifications" &&
+      request.method === "POST" &&
+      this.isPushCoordinator()
+    ) {
+      await scheduleWebPush(this.ctx.storage);
+      return new Response(null, { status: 204 });
+    }
     if (request.method === "POST" && url.pathname.endsWith("/issue")) {
       return this.issueTicket(await request.json().catch(() => undefined));
     }

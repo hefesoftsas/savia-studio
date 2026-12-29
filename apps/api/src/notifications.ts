@@ -146,22 +146,26 @@ export function createNotificationPolicy(db: D1Database): NotificationPolicy {
   };
 }
 
-export async function runScheduledNotifications(
+export async function dispatchInbox(
   db: D1Database,
   realtime?: RealtimeHubClient,
+  createdSince?: number,
 ): Promise<DispatchReport> {
-  const startedAt = Date.now();
-  const report = await processNotifications(
+  const background = createdSince !== undefined;
+  return processNotifications(
     db,
     createNotificationPolicy(db),
     {
       now: () => Date.now(),
       random: () => Math.random(),
-      workerId: `scheduled-${startedAt}`,
-      maxEvents: notificationDefaults.maxEvents,
-      maxRecipients: notificationDefaults.maxRecipients,
-      maxRecipientAttempts: notificationDefaults.maxRecipientAttempts,
-      softBudgetMs: notificationDefaults.softBudgetMs,
+      workerId: `inbox-${crypto.randomUUID()}`,
+      createdSince,
+      maxEvents: background ? 8 : notificationDefaults.maxEvents,
+      maxRecipients: background ? 20 : notificationDefaults.maxRecipients,
+      maxRecipientAttempts: background
+        ? 40
+        : notificationDefaults.maxRecipientAttempts,
+      softBudgetMs: background ? 5000 : notificationDefaults.softBudgetMs,
       leaseMs: notificationDefaults.leaseMs,
     },
     {
@@ -182,6 +186,14 @@ export async function runScheduledNotifications(
       },
     },
   );
+}
+
+export async function runScheduledNotifications(
+  db: D1Database,
+  realtime?: RealtimeHubClient,
+): Promise<DispatchReport> {
+  const startedAt = Date.now();
+  const report = await dispatchInbox(db, realtime);
   const backlog = await db
     .prepare(
       "SELECT COUNT(*) AS n FROM notification_events WHERE status='pending'",

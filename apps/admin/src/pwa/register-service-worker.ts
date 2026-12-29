@@ -64,6 +64,15 @@ export async function retireAdministrativeWorkerForPublicRoute(
       registration.active?.scriptURL !== controller.scriptURL
     )
       return;
+    // A push subscription belongs to this registration. The push-capable
+    // worker already bypasses public pages, so opening a public link must
+    // not silently disable delivery on an enrolled device.
+    if (
+      registration.pushManager &&
+      (await registration.pushManager.getSubscription())
+    )
+      return;
+    if (timedOut) return;
     unregisterStarted = true;
     retired = await registration.unregister();
     if (retired && timedOut) reloadOnce();

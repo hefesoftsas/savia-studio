@@ -61,7 +61,7 @@ function readEvent(due: EventRow): NoticeEventInput | undefined {
 export async function processNotifications(
   db: D1Database,
   policy: NotificationPolicy,
-  rawOptions: DispatchOptions,
+  rawOptions: DispatchOptions & { createdSince?: number },
   callbacks: {
     onDelivery?: (principalId: string) => void;
     onEventStatus?: (principalId: string, eventId: string) => void;
@@ -101,16 +101,18 @@ export async function processNotifications(
     const exclusion = seen.size
       ? ` AND id NOT IN (${[...seen].map(() => "?").join(",")})`
       : "";
+    const since = rawOptions.createdSince;
+    const recent = since === undefined ? "" : " AND created_at>=?";
     const due = (
       await db
         .prepare(
           `SELECT id,scope_kind,scope_id,payload,cursor,audience_complete,attempts,lease_token,lease_until,status
            FROM notification_events
-           WHERE status IN ('pending','processing') AND next_retry<=? AND lease_until<=?${exclusion}
+           WHERE status IN ('pending','processing') AND next_retry<=? AND lease_until<=?${recent}${exclusion}
            ORDER BY CASE WHEN next_retry=0 THEN created_at ELSE next_retry END,created_at,id
            LIMIT 1`,
         )
-        .bind(now(), now(), ...seen)
+        .bind(now(), now(), ...(since === undefined ? [] : [since]), ...seen)
         .all<EventRow & { status: string }>()
     ).results[0];
     if (!due) return report;

@@ -13,6 +13,27 @@ import {
   type AuthSession,
 } from "./auth-session";
 
+async function disconnectPushForLogout() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const generation = getSessionGeneration();
+  try {
+    // An offline browser or a pending permission prompt must not block logout.
+    await Promise.race([
+      import("@/features/notifications/push-subscription").then((push) => {
+        if (generation === getSessionGeneration() && getLogoutPending())
+          return push.disableNotificationPushForLogout();
+      }),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 2000);
+      }),
+    ]);
+  } catch {
+    // A missing optional chunk must never interfere with clearing credentials.
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 function hasAnyRole(
   permissions: AuthPermissions,
   roles: readonly string[],
@@ -46,6 +67,12 @@ export function createReactAdminAuthProvider(
       let completed = false;
       try {
         if (params?.logoutFromProvider) {
+          if (
+            typeof window !== "undefined" &&
+            "PushManager" in window &&
+            "serviceWorker" in navigator
+          )
+            await disconnectPushForLogout();
           // Keep mounted auth queries intact until the server clears its cookies.
           // Returning the promise without awaiting it runs finally too early.
           const redirect = await session.logout();

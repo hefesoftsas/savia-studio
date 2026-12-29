@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslate } from "ra-core";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { getSessionReadsPaused } from "@/auth/logout-progress";
 import { getOnlineStatus } from "@/offline/connectivity-status";
 import { useOnlineStatus } from "@/offline/use-online-status";
@@ -35,7 +35,12 @@ import {
   type NoticeItem,
   type NotificationClient,
 } from "./client";
-import { notificationReadKey, useNotificationInbox } from "./queries";
+import {
+  notificationReadKey,
+  useLinkedNotice,
+  useNotificationInbox,
+} from "./queries";
+import { PushDeviceControl } from "./push-device-control";
 
 const filterIds: InboxFilter[] = ["all", "unread", "pending"];
 
@@ -81,6 +86,17 @@ export function NotificationInbox({
   const sessionGeneration = useSessionGeneration();
   const online = useOnlineStatus();
   const inbox = useNotificationInbox(filter, client);
+  const location = useLocation();
+  const requested = new URLSearchParams(location.search).get("noticeId");
+  const noticeId =
+    requested && /^ntf_(?:[a-f0-9]{16}){1,2}$/.test(requested)
+      ? requested
+      : undefined;
+  useEffect(() => {
+    if (noticeId) setFilter("all");
+  }, [noticeId]);
+  const focusedNotice = useRef<string | null>(null);
+  const noticeElement = useRef<HTMLLIElement>(null);
   const isCurrentSession = () => sessionGeneration === getSessionGeneration();
   const hasInboxAccess = () =>
     isCurrentSession() &&
@@ -160,6 +176,41 @@ export function NotificationInbox({
 
   const items: NoticeItem[] =
     inbox.data?.pages.flatMap((page) => page.items) ?? [];
+  // Only an event identifier travels in the push. Resolve it against this
+  // session's deliveries, keeping the recipient identifier out of the URL.
+  const loadedId = noticeId
+    ? items.find(
+        (item) =>
+          item.id.startsWith(`dlv_${noticeId}_`) &&
+          item.source.kind !== "unavailable",
+      )?.id
+    : undefined;
+  const linked = useLinkedNotice(
+    !loadedId && filter === "all" && inbox.isSuccess ? noticeId : undefined,
+    client,
+  );
+  if (
+    noticeId &&
+    !loadedId &&
+    filter === "all" &&
+    linked.data &&
+    inbox.isSuccess
+  )
+    items.unshift(linked.data);
+  const targetId = loadedId ?? (filter === "all" ? linked.data?.id : undefined);
+  useEffect(() => {
+    if (focusedNotice.current !== noticeId || !targetId)
+      focusedNotice.current = null;
+    if (
+      noticeId &&
+      targetId &&
+      focusedNotice.current !== noticeId &&
+      noticeElement.current
+    ) {
+      noticeElement.current.focus();
+      focusedNotice.current = noticeId;
+    }
+  }, [noticeId, targetId]);
   const busyIds = busy.get(sessionGeneration) ?? new Set<string>();
   const showEmpty =
     !inbox.isPending &&
@@ -197,6 +248,8 @@ export function NotificationInbox({
           <span>{t("markAllRead")}</span>
         </Button>
       </header>
+
+      <PushDeviceControl key={sessionGeneration} />
 
       <div
         role="tablist"
@@ -318,8 +371,12 @@ export function NotificationInbox({
               <li
                 key={item.id}
                 aria-label={item.title}
+                ref={item.id === targetId ? noticeElement : undefined}
+                tabIndex={item.id === targetId ? -1 : undefined}
+                aria-current={item.id === targetId ? "true" : undefined}
                 className={cn(
                   "rounded-2xl border bg-card p-4 shadow-sm transition-colors",
+                  item.id === targetId && "ring-2 ring-ring outline-none",
                   unread
                     ? "border-primary/30 bg-primary/[0.03]"
                     : "border-border/60",

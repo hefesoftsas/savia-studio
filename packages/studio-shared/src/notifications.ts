@@ -35,7 +35,7 @@ export const noticeEventSchema = z.strictObject(noticeEventShape).superRefine((e
  if(event.expiresAt!==null && event.expiresAt<=event.createdAt)
   ctx.addIssue({code:'custom',message:'Expiry must follow creation'});
 });
-export const inboxQuerySchema = z.strictObject({cursor:z.string().max(2048).optional(),limit:z.coerce.number().int().min(1).max(100).default(30),filter:z.enum(['all','unread','pending']).default('all')});
+export const inboxQuerySchema = z.strictObject({eventId:z.string().regex(/^ntf_(?:[a-f0-9]{16}){1,2}$/).optional(),cursor:z.string().max(2048).optional(),limit:z.coerce.number().int().min(1).max(100).default(30),filter:z.enum(['all','unread','pending']).default('all')});
 export const adminNoticeSchema = z.strictObject({title:z.string().trim().min(1).max(200),body:z.string().max(4000).default(''),audience:z.discriminatedUnion('kind',[
  z.strictObject({kind:z.literal('explicit'),principals}),z.strictObject({kind:z.literal('workspace-members')}),
 ]),requireAcknowledgement:z.boolean().default(false)}).refine(v=>new TextEncoder().encode(JSON.stringify(v)).length<=16384,'Message exceeds 16 KiB');

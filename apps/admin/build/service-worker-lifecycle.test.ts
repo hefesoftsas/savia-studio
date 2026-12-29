@@ -22,6 +22,20 @@ it("activates the generated replacement worker without waiting for old tabs to c
 
     const skipWaiting = vi.fn();
     const clientsClaim = vi.fn();
+    const listeners = new Map<string, unknown>();
+    const self = {
+      skipWaiting,
+      addEventListener: (name: string, callback: unknown) =>
+        listeners.set(name, callback),
+    };
+    const pushScript = await readFile(
+      join(import.meta.dirname, "../public/savia-notifications-v1.js"),
+      "utf8",
+    );
+    const importScripts = vi.fn((url: string) => {
+      expect(url).toBe("/savia-notifications-v1.js");
+      runInNewContext(pushScript, { self, URL });
+    });
     const navigationDenylist: RegExp[] = [];
     const matchesCache: Array<
       (context: { url: URL; sameOrigin: boolean }) => boolean
@@ -29,7 +43,8 @@ it("activates the generated replacement worker without waiting for old tabs to c
     // Execute the emitted worker, rather than checking the requested plugin
     // options: autoUpdate alone is ignored when injectRegister is false.
     runInNewContext(await readFile(join(output, "sw.js"), "utf8"), {
-      self: { skipWaiting, addEventListener: vi.fn() },
+      self,
+      importScripts,
       define: (
         _dependencies: string[],
         initialize: (workbox: object) => void,
@@ -53,6 +68,9 @@ it("activates the generated replacement worker without waiting for old tabs to c
           CacheableResponsePlugin: class {},
         }),
     });
+    expect(importScripts).toHaveBeenCalledOnce();
+    expect(typeof listeners.get("push")).toBe("function");
+    expect(typeof listeners.get("notificationclick")).toBe("function");
     expect(skipWaiting).toHaveBeenCalledOnce();
     expect(clientsClaim).toHaveBeenCalledOnce();
     expect(pwa!.api.registerSWData()).toBeUndefined();

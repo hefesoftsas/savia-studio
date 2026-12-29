@@ -99,6 +99,7 @@ export function registerNotifications(
   app.get("/api/notifications", async (c) => {
     const { principalId, scopes, repository } = session(c, options);
     const query = inboxQuerySchema.parse({
+      eventId: c.req.query("eventId"),
       cursor: c.req.query("cursor"),
       limit: c.req.query("limit"),
       filter: c.req.query("filter"),

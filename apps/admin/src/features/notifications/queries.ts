@@ -79,3 +79,42 @@ export function useNotificationInbox(
     refetchOnWindowFocus: true,
   });
 }
+
+// A push can be opened after the notice has moved beyond the first page.
+// Resolve only that event through the normal authenticated inbox scope.
+export function useLinkedNotice(
+  eventId: string | undefined,
+  client: NotificationClient,
+) {
+  const sessionGeneration = useSessionGeneration();
+  const enabled = useNotificationReadsEnabled() && Boolean(eventId);
+  const queryKey = notificationReadKey(
+    sessionGeneration,
+    "inbox",
+    "linked",
+    eventId ?? "",
+  );
+  useRealtimeQuery({
+    topics: ["notifications"],
+    queryKeys: [queryKey],
+    enabled,
+  });
+  return useQuery({
+    queryKey,
+    enabled,
+    meta: inboxReadMeta(sessionGeneration),
+    queryFn: async ({ signal }) => {
+      if (!eventId) return null;
+      const page = await client.inbox("all", undefined, signal, eventId);
+      return (
+        page.items.find(
+          (item) =>
+            item.id.startsWith(`dlv_${eventId}_`) &&
+            item.source.kind !== "unavailable",
+        ) ?? null
+      );
+    },
+    retry: false,
+    gcTime: 0,
+  });
+}

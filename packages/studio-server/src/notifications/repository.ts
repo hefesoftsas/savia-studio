@@ -118,6 +118,7 @@ export class NotificationRepository {
       query.filter,
       query.limit + 1,
       cursor,
+      query.eventId,
     )) {
       for (const item of await this.inboxItems(principal, rows)) {
         // Validate stored content and task state after the database filter.
@@ -141,6 +142,7 @@ export class NotificationRepository {
     filter: "all" | "unread" | "pending",
     batchSize: number,
     cursor: ReturnType<typeof decodeCursor> = null,
+    eventId?: string,
   ) {
     const scopeWhere = scopes
       .map(() => "(d.scope_kind=? AND d.scope_id=?)")
@@ -153,6 +155,7 @@ export class NotificationRepository {
         ? "d.archived_at IS NULL AND d.read_at IS NULL"
         : "d.archived_at IS NULL");
     while (true) {
+      const eventWhere = eventId ? "AND d.event_id=?" : "";
       const cursorWhere = cursor ? "AND (d.created_at, d.id) < (?, ?)" : "";
       const { results: rows } = await this.db
         .prepare(
@@ -161,10 +164,16 @@ export class NotificationRepository {
            FROM notification_deliveries d
            JOIN notification_events e ON e.id=d.event_id
            ${pending?.join ?? ""}
-           WHERE d.recipient_id=? AND (${scopeWhere}) AND ${filterWhere} ${cursorWhere}
+           WHERE d.recipient_id=? AND (${scopeWhere}) AND ${filterWhere} ${eventWhere} ${cursorWhere}
            ORDER BY d.created_at DESC, d.id DESC LIMIT ?`,
         )
-        .bind(principal, ...scopeArgs, ...(cursor ?? []), batchSize)
+        .bind(
+          principal,
+          ...scopeArgs,
+          ...(eventId ? [eventId] : []),
+          ...(cursor ?? []),
+          batchSize,
+        )
         .all<InboxRow>();
       if (rows.length) yield rows;
       if (rows.length < batchSize) break;

@@ -25,7 +25,11 @@ import { createApp } from "./app";
 import { createRealtimeHubClient } from "./realtime/hub-client";
 import { dispatchRealtimeOutbox, pruneRealtimeOutbox } from "./realtime/outbox";
 import { runPluginMonitors } from "./studio/plugin-monitors";
-import { runScheduledNotifications } from "./notifications";
+import {
+  mayCreateNotices,
+  runScheduledInboxAndPush,
+  wakeWebPush,
+} from "./web-push/background";
 import {
   nativeExecutionPolicyFromEnvironment,
   runScheduledWorkflows,
@@ -459,6 +463,7 @@ export async function runCompanionSessionJobs(
 export type RuntimeOverrides = {
   workflowFetch?: typeof fetch;
   monitorFetch?: typeof fetch;
+  pushFetch?: typeof fetch;
   jiraPrivacyFetch?: typeof fetch;
   realtime?: import("./realtime/hub-client").RealtimeHubClient;
   publicForms?: import("./public-forms/routes").PublicFormsOptions;
@@ -641,6 +646,19 @@ const runtime = {
       environment.REALTIME_OUTBOX_RECOVERY_ENABLED === "true" &&
         Boolean(environment.REALTIME_HUB),
     ).fetch(request, environment, context);
+    if (
+      response.ok &&
+      context?.waitUntil &&
+      environment.REALTIME_HUB &&
+      environment.SAVIA_PUBLIC_ORIGIN?.startsWith("https://") &&
+      mayCreateNotices(request)
+    ) {
+      context.waitUntil(
+        wakeWebPush(environment.DB, environment.REALTIME_HUB).catch(() => {
+          console.warn("Unable to wake device notifications");
+        }),
+      );
+    }
     return response;
   },
   async scheduled(
@@ -671,6 +689,12 @@ const runtime = {
         bridgeSecret: environment.SAVIA_FLOWS_BRIDGE_SECRET,
       });
     const realtime = createRealtimeHubClient(environment.REALTIME_HUB);
+    const runInbox = () =>
+      runScheduledInboxAndPush(environment.DB, realtime, {
+        secret: studioIntegrationKeyFromEnvironment(environment),
+        publicOrigin: environment.SAVIA_PUBLIC_ORIGIN,
+        fetcher: overrides.pushFetch,
+      });
     const runAuthNotices = async () => {
       if (!environment.AUTH) return;
       const bridgeKey = await identityAdministrationBridgeKey(
@@ -863,7 +887,7 @@ const runtime = {
           );
         }),
         runAuthNotices(),
-        runScheduledNotifications(environment.DB, realtime),
+        runInbox(),
         runScheduledAuditRetention(environment.DB),
         purgeExpiredQuoteAuthorizations(environment.DB),
         runAttachmentCleanup(),
@@ -907,7 +931,7 @@ const runtime = {
         );
       }),
       runAuthNotices(),
-      runScheduledNotifications(environment.DB, realtime),
+      runInbox(),
       runScheduledAuditRetention(environment.DB),
       purgeExpiredQuoteAuthorizations(environment.DB),
       runAttachmentCleanup(),

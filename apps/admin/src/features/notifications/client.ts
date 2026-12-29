@@ -52,6 +52,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   );
 }
 
+export { request as notificationRequest };
+
 export function createCollectionFollowClient(tenantId?: number) {
   const query = tenantId === undefined ? "" : `?tenantId=${tenantId}`;
   return {
@@ -83,9 +85,11 @@ export const notificationClient = {
     filter: InboxFilter,
     cursor?: string,
     signal?: AbortSignal,
+    eventId?: string,
   ): Promise<InboxPage> {
     const params = new URLSearchParams({ filter });
     if (cursor) params.set("cursor", cursor);
+    if (eventId) params.set("eventId", eventId);
     const { data } = await request<{ data: InboxPage }>(
       `/notifications?${params}`,
       { signal },
