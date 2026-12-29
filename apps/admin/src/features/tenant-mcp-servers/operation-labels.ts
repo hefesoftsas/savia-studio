@@ -82,6 +82,11 @@ export const personalOperations = {
 
 export const coreGroups = {
   Collections: ["Colecciones", "Collections", "Coleções"],
+  "Record bundles": [
+    "Registros relacionados",
+    "Record bundles",
+    "Registros relacionados",
+  ],
   Notifications: ["Notificaciones", "Notifications", "Notificações"],
   Workflows: ["Automatizaciones", "Workflows", "Automações"],
   Documents: ["Documentos", "Documents", "Documentos"],

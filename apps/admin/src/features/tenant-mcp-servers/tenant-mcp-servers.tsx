@@ -576,6 +576,16 @@ function OperationPicker({
   const [hiddenMatches, setHiddenMatches] = useState<string[]>([]);
   const [technical, setTechnical] = useState(false);
   const searching = Boolean(search.trim());
+  const selectedIds = useMemo(() => new Set(selected), [selected]);
+  const { aliases, availableIds } = useMemo(() => {
+    const aliases = new Set<string>();
+    const availableIds = new Set<string>();
+    for (const operation of operations) {
+      availableIds.add(operation.id);
+      if (operation.coreOperationId) aliases.add(operation.coreOperationId);
+    }
+    return { aliases, availableIds };
+  }, [operations]);
   const groups = useMemo(() => {
     const query = searchText(search);
     const grouped = new Map<
@@ -588,6 +598,14 @@ function OperationPicker({
       }
     >();
     for (const operation of operations) {
+      // Prefer the installed plugin's versioned grant. Keep existing Core
+      // grants visible and let administrators inspect both in technical mode.
+      if (
+        !technical &&
+        aliases.has(operation.id) &&
+        !selectedIds.has(operation.id)
+      )
+        continue;
       const { plugin, group } = operation;
       const key = plugin ? "plugin:" + plugin : "core:" + group;
       const entry = grouped.get(key) ?? {
@@ -628,14 +646,21 @@ function OperationPicker({
       );
       return items.length ? [{ ...entry, items }] : [];
     });
-  }, [operations, search, t]);
-  const unavailable = selected.filter(
-    (value) => !operations.some((op) => op.id === value),
-  );
+  }, [operations, search, t, aliases, technical, selectedIds]);
+  const unavailable = selected.filter((value) => !availableIds.has(value));
+  const duplicateLabels = useMemo(() => {
+    const labels = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const { label } of groups) {
+      if (labels.has(label)) duplicates.add(label);
+      labels.add(label);
+    }
+    return duplicates;
+  }, [groups]);
   const toggle = (value: string, checked: boolean) =>
     onChange(
       checked
-        ? selected.includes(value)
+        ? selectedIds.has(value)
           ? selected
           : [...selected, value]
         : selected.filter((item) => item !== value),
@@ -692,13 +717,13 @@ function OperationPicker({
               index === 0 ||
               Boolean(plugin) !== Boolean(groups[index - 1].plugin);
             const reads = items.filter(
-              (item) => !item.write && !selected.includes(item.id),
+              (item) => !item.write && !selectedIds.has(item.id),
             );
             const open = searching
               ? !hiddenMatches.includes(group)
               : expanded === group;
             const count = items.filter((item) =>
-              selected.includes(item.id),
+              selectedIds.has(item.id),
             ).length;
             const panelId = `${id}-group-${index}`;
             return (
@@ -729,16 +754,11 @@ function OperationPicker({
                   />
                   <span className="min-w-0 flex-1 break-words">
                     {label}
-                    {plugin &&
-                      (technical ||
-                        groups.some(
-                          (other) =>
-                            other.key !== group && other.label === label,
-                        )) && (
-                        <span className="block break-all font-mono text-xs font-normal text-muted-foreground">
-                          {plugin}
-                        </span>
-                      )}
+                    {plugin && (technical || duplicateLabels.has(label)) && (
+                      <span className="block break-all font-mono text-xs font-normal text-muted-foreground">
+                        {plugin}
+                      </span>
+                    )}
                   </span>
                   <Badge
                     variant={count ? "secondary" : "outline"}
@@ -792,7 +812,7 @@ function OperationPicker({
                             <input
                               type="checkbox"
                               className="mt-0.5 size-4 shrink-0 accent-primary"
-                              checked={selected.includes(operation.id)}
+                              checked={selectedIds.has(operation.id)}
                               disabled={disabled}
                               onChange={(event) =>
                                 toggle(operation.id, event.target.checked)

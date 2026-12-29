@@ -125,7 +125,9 @@ it("binds only visible tenant collections to selected versioned OAuth operations
   const write = operations.find((op) =>
     op.id.endsWith("POST /v1/studio/9471/api/records/projects"),
   )!;
-  expect(read).toBeDefined();
+  expect(read).toMatchObject({
+    coreOperationId: "GET /v1/studio/9471/api/records/projects",
+  });
   expect(write).toBeDefined();
   const preset = data.presets.find((p) => p.plugin === plugin)!;
   expect(preset.operations).toContain(read.id);

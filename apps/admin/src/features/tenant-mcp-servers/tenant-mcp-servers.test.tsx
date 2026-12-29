@@ -537,3 +537,49 @@ it("finds tenant plugins in Spanish, adds only the requested reads and excludes 
   expect(screen.queryByText("Mi día")).toBeNull();
   expect(screen.getByText("0 seleccionadas")).toBeInTheDocument();
 });
+
+it("offers the plugin grant first while keeping existing Core selections reviewable", async () => {
+  const user = userEvent.setup();
+  const core = {
+    ...operations[0],
+    group: "Tasks",
+    id: "GET /v1/studio/12/api/records/tasks",
+  };
+  const versioned = {
+    ...core,
+    plugin: "custom.project",
+    group: "Projects",
+    id: "plugin-record:custom.project:1.0.0:" + core.id,
+    coreOperationId: core.id,
+  };
+  const api = new ApiClient({
+    baseUrl: "https://preview.test",
+    tokenSource: {
+      async getAccessToken() {
+        return "jwt";
+      },
+    },
+    fetcher: async () =>
+      Response.json({
+        data: { operations: [core, versioned], servers: [], presets: [] },
+      }),
+  });
+  render(panel(api, 12));
+  await user.click(await screen.findByRole("button", { name: "New server" }));
+  expect(screen.getByRole("button", { name: /^Projects/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Tasks/ })).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: "Show technical details" }),
+  );
+  await user.click(screen.getByRole("button", { name: /^Tasks/ }));
+  await user.click(screen.getByRole("checkbox", { name: /Search records/ }));
+  await user.click(
+    screen.getByRole("button", { name: "Hide technical details" }),
+  );
+  expect(
+    screen.getByRole("button", { name: /Tasks.*1 of 1 selected/ }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: /Projects.*0 of 1 selected/ }),
+  ).toBeVisible();
+});

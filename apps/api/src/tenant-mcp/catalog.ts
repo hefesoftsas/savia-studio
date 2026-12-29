@@ -58,6 +58,7 @@ export type Tool = {
   description: string;
   group: string;
   plugin?: string;
+  coreOperationId?: string;
   pluginRecord?: true;
   collection?: string;
   write: boolean;
@@ -370,6 +371,10 @@ export async function operationCatalog(
         );
         if (!tool) continue;
         if (boundCollection) tool.collection = boundCollection;
+        if (!agent && boundCollection && !collection) {
+          tool.group = "Record bundles";
+          tool.description = boundCollection + " · " + tool.description;
+        }
         if (agent && (collection || route.startsWith("/record-links/"))) {
           const path = tool.inputSchema.properties.path as Schema | undefined;
           if (path?.properties.id) path.properties.id = recordId;

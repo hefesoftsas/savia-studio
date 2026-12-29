@@ -60,7 +60,10 @@ export function tenantPluginTools(core: Tool[], context: PluginContext) {
     );
     for (const tool of pluginRecords(records, installed, screenObjects)) {
       if (tool.plugin && !tool.plugin.startsWith("custom.personal-"))
-        add(tool.plugin, tool);
+        add(tool.plugin, {
+          ...tool,
+          description: tool.collection + " · " + tool.description,
+        });
     }
   }
 
@@ -78,6 +81,7 @@ export function tenantPluginTools(core: Tool[], context: PluginContext) {
           plugin,
           ...(alias
             ? {
+                coreOperationId: tool.id,
                 name: toolName(
                   tool.name.replace(/^savia_|_[a-f0-9]{12}$/g, ""),
                   id,

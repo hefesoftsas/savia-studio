@@ -44,6 +44,7 @@ const listSchema = z.object({
       write: z.boolean(),
       public: z.boolean(),
       plugin: z.string().optional(),
+      coreOperationId: z.string().optional(),
     }),
   ),
   presets: z.array(
@@ -259,6 +260,7 @@ export function registerTenantMcpRoutes(
               group,
               write,
               plugin,
+              coreOperationId,
               public: anonymous,
             }) => ({
               id,
@@ -267,6 +269,7 @@ export function registerTenantMcpRoutes(
               group,
               write,
               plugin,
+              coreOperationId,
               public: anonymous === true,
             }),
           ),

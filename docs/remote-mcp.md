@@ -20,7 +20,9 @@ A connection to the general `/mcp` endpoint has its own tool set and audience.
    Search by collection, operation or translated plugin name. For example,
    in Spanish, `mi dia` finds **Mi día** and `transcripciones` finds the
    session reader under **Grabaciones**. Check the write badges and
-   **Show technical details** before enabling. Each public tool must be
+   **Show technical details** before enabling. The editor shows versioned
+   plugin tools first. Technical details also reveal equivalent Core tools.
+   Previously selected Core grants remain visible. Each public tool must be
    explicitly selected. Adding a plugin never expands a live server.
 4. Save and copy the complete URL. It ends in `/mcp/<alias>/<uuid>` or
    `/mcp/<uuid>`. The unique ID, tenant, access mode and address are fixed.
