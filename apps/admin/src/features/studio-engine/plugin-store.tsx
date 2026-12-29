@@ -903,7 +903,7 @@ function PluginCatalog({
         </div>
       ) : null}
 
-      <div className="savia-surface-card overflow-hidden">
+      <div className="savia-surface-card @container overflow-hidden">
         <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
           <h2 className="text-xl font-semibold tracking-tight text-foreground">
             {t("Mis plugins")}
@@ -916,7 +916,7 @@ function PluginCatalog({
               "Sube un .zip con savia-extension.json y dist/plugin.js compilado. Solo es visible en este espacio.",
             )}
           </StudioHelpTooltip>
-          <span className="ms-auto flex flex-wrap gap-2">
+          <span className="ms-auto flex flex-wrap gap-2 @max-[32rem]:grid @max-[32rem]:w-full @max-[32rem]:grid-cols-2">
             <Button
               size="sm"
               variant="outline"
@@ -1084,7 +1084,7 @@ function PluginCatalog({
         </div>
 
         {!loading && grouped.length > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-6 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-2 @min-[32rem]:px-6 @min-[32rem]:py-3">
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2">
                 <Checkbox
@@ -1295,13 +1295,15 @@ function PluginCatalog({
                 hostPath ??
                 personalPluginPath(group.id, item.declarations?.personalScreen);
               const open = !hostPath && openPluginId === item.manifest.id;
+              const compactActions =
+                item.installed && !configurable && !updateAvailable;
               const selected = selectedSet.has(group.id);
               const Icon = pluginIcons.get(group.id) ?? Puzzle;
               return (
                 <article
                   key={group.id}
                   role="listitem"
-                  className={`grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 px-3 @min-[48rem]:grid-cols-[auto_minmax(0,1fr)_auto] ${selected ? "bg-secondary/40" : ""}`}
+                  className={`relative grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 px-3 @min-[48rem]:grid-cols-[auto_minmax(0,1fr)_auto] ${selected ? "bg-secondary/40" : ""}`}
                 >
                   <div className="flex h-16 items-center">
                     <Checkbox
@@ -1320,25 +1322,25 @@ function PluginCatalog({
                     <details className="group/row">
                       <summary
                         aria-label={moduleT("details", { label })}
-                        className="flex min-h-16 cursor-pointer list-none items-center gap-2 rounded-md py-3 text-start outline-offset-2 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+                        className={`flex min-h-16 cursor-pointer list-none items-center gap-2 rounded-md py-3 text-start outline-offset-2 hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden ${compactActions ? (active ? "@max-[48rem]:pe-24" : "@max-[48rem]:pe-12") : ""}`}
                       >
                         <ChevronDown
                           aria-hidden="true"
                           className="size-4 shrink-0 -rotate-90 text-muted-foreground group-open/row:rotate-0"
                         />
-                        <span className="flex size-9 @max-[20rem]:hidden shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
+                        <span className="flex size-9 @max-[24rem]:hidden shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
                           <Icon aria-hidden="true" className="size-5" />
                         </span>
-                        <span className="min-w-0 flex-1">
+                        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 @min-[48rem]:grid @min-[48rem]:grid-cols-[minmax(0,1fr)_auto]">
                           <span
-                            className="block break-words text-sm font-semibold"
+                            className="min-w-0 wrap-anywhere text-sm font-semibold"
                             role="heading"
                             aria-level={3}
                             title={label}
                           >
                             {label}
                           </span>
-                          <span className="block wrap-anywhere text-xs text-muted-foreground">
+                          <span className="order-last w-full wrap-anywhere text-xs text-muted-foreground">
                             v
                             <span>
                               {item.installed?.version ?? item.version}
@@ -1348,25 +1350,25 @@ function PluginCatalog({
                               ? t("Actualización disponible")
                               : formatBytes(item.sizeBytes)}
                           </span>
+                          <Badge
+                            className="gap-1.5 @max-[48rem]:border-0 @max-[48rem]:bg-transparent @max-[48rem]:p-0 @max-[48rem]:text-muted-foreground @min-[48rem]:row-span-2"
+                            variant={active ? "secondary" : "outline"}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={
+                                active
+                                  ? "size-1.5 rounded-full bg-primary"
+                                  : "size-1.5 rounded-full bg-muted-foreground"
+                              }
+                            />
+                            {active
+                              ? t("Activa")
+                              : item.installed
+                                ? t("Inactiva")
+                                : t("Disponible")}
+                          </Badge>
                         </span>
-                        <Badge
-                          className="gap-1.5 @max-[21rem]:sr-only"
-                          variant={active ? "secondary" : "outline"}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={
-                              active
-                                ? "size-1.5 rounded-full bg-primary"
-                                : "size-1.5 rounded-full bg-muted-foreground"
-                            }
-                          />
-                          {active
-                            ? t("Activa")
-                            : item.installed
-                              ? t("Inactiva")
-                              : t("Disponible")}
-                        </Badge>
                       </summary>
                       <div className="mb-3 rounded-lg bg-muted/35 px-3 py-3 @min-[32rem]:ms-6 @min-[32rem]:px-4">
                         <p
@@ -1545,7 +1547,9 @@ function PluginCatalog({
                       </div>
                     </details>
                   </div>
-                  <div className="col-span-full flex min-w-0 flex-wrap items-center gap-1.5 pb-3 @min-[48rem]:col-span-1 @min-[48rem]:max-w-[30rem] @min-[48rem]:justify-end @min-[48rem]:pt-2.5">
+                  <div
+                    className={`col-span-full flex min-w-0 flex-wrap items-center gap-1.5 pb-3 @min-[48rem]:col-span-1 @min-[48rem]:max-w-[30rem] @min-[48rem]:justify-end @min-[48rem]:pt-2.5 ${compactActions ? "@max-[48rem]:absolute @max-[48rem]:end-3 @max-[48rem]:top-2.5 @max-[48rem]:gap-0 @max-[48rem]:pb-0 @max-[48rem]:[&>button]:w-11" : ""}`}
+                  >
                     {configurable && installed ? (
                       <Button
                         size="sm"
@@ -1632,9 +1636,17 @@ function PluginCatalog({
                                 : "text-muted-foreground"
                             }
                           />
-                          {item.installed.enabled
-                            ? t("Desactivar")
-                            : t("Activar")}
+                          <span
+                            className={
+                              compactActions
+                                ? "@max-[48rem]:sr-only"
+                                : undefined
+                            }
+                          >
+                            {item.installed.enabled
+                              ? t("Desactivar")
+                              : t("Activar")}
+                          </span>
                         </Button>
                       </>
                     )}
@@ -1660,7 +1672,13 @@ function PluginCatalog({
                         ) : (
                           <Eye aria-hidden="true" />
                         )}
-                        {open ? t("Ocultar") : t("Ver")}
+                        <span
+                          className={
+                            compactActions ? "@max-[48rem]:sr-only" : undefined
+                          }
+                        >
+                          {open ? t("Ocultar") : t("Ver")}
+                        </span>
                       </Button>
                     ) : null}
                   </div>
