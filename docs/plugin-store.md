@@ -25,6 +25,19 @@ dedicated category, it also uses the localized navigation sections declared
 in `store.json`. Plugins with no category information appear under
 **Uncategorized**. The filters do not change installation or activation.
 
+## Updating an application dependency
+
+In the target workspace, choose **My plugins → Updates**. An active plugin
+included in an application appears here only when a newer ZIP is available.
+Review both versions and choose **Update**. The server checks the selected
+version and package digest against the workspace inventory and rejects the
+update if the plugin is no longer enabled. Application dependencies stay
+outside bulk selection, deactivation and deletion.
+
+After updating a plugin with versioned MCP operations, review the tenant's
+server selection and aliases. Reconnect clients when adding write access.
+See [private auto quotes in chat](remote-mcp.md#private-auto-quotes-in-chat).
+
 ## Personal screen plugins
 
 Under **Manage screens → Packages and extensions → Mis plugins**, each commercial

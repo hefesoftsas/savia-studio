@@ -559,6 +559,140 @@ it("omits plugins already included in application activation from the unified ca
   ).not.toBeInTheDocument();
 });
 
+it("updates only the reviewed active application dependency and refreshes the catalog", async () => {
+  const sha256 = "b".repeat(64);
+  const route = "/extensions/custom.demo/install?update=enabled";
+  const onChanged = vi.fn();
+  let installed = { enabled: true, version: "1.0.0" };
+  const updated = Promise.withResolvers<void>();
+  vi.mocked(api).mockImplementation(async (path, method) => {
+    if (path === "/solutions")
+      return {
+        data: [{ manifest: { requires: ["custom.demo", "custom.off"] } }],
+      };
+    if (path === "/plugin-store")
+      return {
+        data: [
+          {
+            ...item,
+            version: "1.2.0",
+            manifest: { ...item.manifest, version: "1.2.0" },
+            sha256,
+            installed,
+          },
+          { ...item, installed },
+          {
+            ...item,
+            manifest: { ...item.manifest, id: "custom.off", label: "Off" },
+            installed: { enabled: false, version: "0.9.0" },
+          },
+        ],
+      };
+    if (path === route && method === "POST") {
+      await updated.promise;
+      installed = { enabled: true, version: "1.2.0" };
+      return { data: { id: "custom.demo", ...installed } };
+    }
+    throw new Error("Unexpected request");
+  });
+  renderStore({ hideBundledPlugins: true, onChanged });
+  const action = await screen.findByRole("button", {
+    name: "Actualizar Demo a 1.2.0",
+  });
+  expect(screen.getByText(/v1\.0\.0 → v1\.2\.0/)).toBeVisible();
+  expect(screen.queryByText("Off")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Eliminar todos" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Desactivar Demo" })).toBeNull();
+  expect(screen.queryByLabelText("Seleccionar Demo")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Actualizaciones (1)" }));
+  fireEvent.click(action);
+  expect(action).toBeDisabled();
+  expect(api).toHaveBeenCalledWith(route, "POST", { version: "1.2.0", sha256 });
+  updated.resolve();
+  await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+  expect(
+    await screen.findByText("No hay actualizaciones pendientes."),
+  ).toBeVisible();
+  expect(screen.queryByText("Demo")).toBeNull();
+});
+
+it.each([
+  { locale: "en", name: "Update Demo to 1.0.0", label: "Update" },
+  { locale: "pt", name: "Atualizar Demo para 1.0.0", label: "Atualizar" },
+] as const)(
+  "matches the visible and accessible update action in $locale",
+  async ({ locale, name, label }) => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === "/solutions")
+        return { data: [{ manifest: { requires: ["custom.demo"] } }] };
+      if (path === "/plugin-store")
+        return {
+          data: [
+            {
+              ...item,
+              sha256: "a".repeat(64),
+              installed: { enabled: true, version: "0.9.0" },
+            },
+          ],
+        };
+      throw new Error("Unexpected request");
+    });
+    render(
+      <MemoryRouter>
+        <PluginStoreManager hideBundledPlugins onChanged={vi.fn()} />
+      </MemoryRouter>,
+      { locale },
+    );
+    const update = await screen.findByRole("button", { name });
+    expect(update).toHaveTextContent(label);
+    update.focus();
+    expect(update).toHaveFocus();
+  },
+);
+
+it("keeps bundled updates out of bulk selection and deletion", async () => {
+  vi.mocked(api).mockImplementation(async (path, method) => {
+    if (path === "/solutions")
+      return { data: [{ manifest: { requires: ["custom.demo"] } }] };
+    if (path === "/plugin-store")
+      return {
+        data: [
+          {
+            ...item,
+            sha256: "a".repeat(64),
+            installed: { enabled: true, version: "0.9.0" },
+          },
+          {
+            ...item,
+            manifest: { ...item.manifest, id: "custom.other", label: "Other" },
+          },
+        ],
+      };
+    if (path === "/plugin-store/bulk" && method === "POST")
+      return {
+        data: {
+          action: "delete",
+          deleted: ["custom.other"],
+          deletedObjects: [],
+        },
+      };
+    throw new Error("Unexpected request");
+  });
+  renderStore({ hideBundledPlugins: true, onChanged: vi.fn() });
+  await screen.findByRole("button", { name: "Actualizar Demo a 1.0.0" });
+  fireEvent.click(screen.getByLabelText("Seleccionar todos"));
+  expect(screen.getByText("1 seleccionados")).toBeVisible();
+  fireEvent.click(screen.getByLabelText("Seleccionar todos"));
+  fireEvent.click(screen.getByRole("button", { name: "Eliminar todos" }));
+  fireEvent.click(screen.getByRole("button", { name: "Eliminar del espacio" }));
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith("/plugin-store/bulk", "POST", {
+      action: "delete",
+      ids: ["custom.other"],
+    }),
+  );
+});
+
 it("opens the dedicated plugin studio for new and source-backed projects", async () => {
   vi.mocked(api).mockResolvedValue({ data: [item] });
   renderStore({ onChanged: vi.fn() });

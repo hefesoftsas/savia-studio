@@ -758,11 +758,18 @@ function PluginCatalog({
 
   const grouped = useMemo(
     () =>
-      groupById(
-        items.filter((item) => !bundled.has(item.manifest.id)),
-        locale,
+      groupById(items, locale).filter(
+        ({ id, latest }) =>
+          !bundled.has(id) || (isActive(latest) && hasUpdate(latest)),
       ),
     [items, bundled, locale],
+  );
+
+  // Applications own the lifecycle of their dependencies. Expose a pinned
+  // update for an active installation, never independent or bulk management.
+  const standalone = useMemo(
+    () => grouped.filter(({ id }) => !bundled.has(id)),
+    [grouped, bundled],
   );
 
   const matching = useMemo(() => {
@@ -819,8 +826,8 @@ function PluginCatalog({
     hasCategoryFilter || query.trim() !== "" || statusFilter !== "all";
 
   const groupIds = useMemo(
-    () => new Set(grouped.map((group) => group.id)),
-    [grouped],
+    () => new Set(standalone.map((group) => group.id)),
+    [standalone],
   );
   const validSelectedIds = useMemo(
     () => selectedIds.filter((id) => groupIds.has(id)),
@@ -831,8 +838,8 @@ function PluginCatalog({
     [validSelectedIds],
   );
   const filteredIds = useMemo(
-    () => filtered.map((group) => group.id),
-    [filtered],
+    () => filtered.map((group) => group.id).filter((id) => groupIds.has(id)),
+    [filtered, groupIds],
   );
   const unselectedFilteredIds = filteredIds.filter(
     (id) => !selectedSet.has(id),
@@ -841,15 +848,15 @@ function PluginCatalog({
     filteredIds.length > 0 && unselectedFilteredIds.length === 0;
   const someFilteredSelected =
     unselectedFilteredIds.length < filteredIds.length;
-  const exceedsBulkLimit = grouped.length > PLUGIN_STORE_MAX_BULK_PLUGINS;
+  const exceedsBulkLimit = standalone.length > PLUGIN_STORE_MAX_BULK_PLUGINS;
   const selectionAtLimit =
     validSelectedIds.length >= PLUGIN_STORE_MAX_BULK_PLUGINS;
   const canSelectFiltered =
     validSelectedIds.length + unselectedFilteredIds.length <=
     PLUGIN_STORE_MAX_BULK_PLUGINS;
   const selectedGroups = useMemo(
-    () => grouped.filter((group) => selectedSet.has(group.id)),
-    [grouped, selectedSet],
+    () => standalone.filter((group) => selectedSet.has(group.id)),
+    [standalone, selectedSet],
   );
   const selectedActiveIds = useMemo(
     () =>
@@ -1167,7 +1174,7 @@ function PluginCatalog({
           )}
         </div>
 
-        {!loading && grouped.length > 0 ? (
+        {!loading && standalone.length > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-2 @min-[32rem]:px-6 @min-[32rem]:py-3">
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2">
@@ -1295,7 +1302,8 @@ function PluginCatalog({
             <PwaSplash contained message={t("Cargando…")} />
           </div>
         ) : grouped.length === 0 &&
-          needsInventoryRefresh ? null : grouped.length === 0 ? (
+          needsInventoryRefresh ? null : grouped.length === 0 &&
+          !updatesComplete ? (
           <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
             <span className="flex size-11 items-center justify-center rounded-full bg-muted">
               <PackageOpen
@@ -1351,6 +1359,49 @@ function PluginCatalog({
           <div className="@container divide-y border-t" role="list">
             {filtered.map((group) => {
               const { latest: item, label, description, categories } = group;
+              if (bundled.has(group.id)) {
+                if (!item.installed?.enabled || !hasUpdate(item)) return null;
+                return (
+                  <div
+                    key={group.id}
+                    role="listitem"
+                    className="flex min-h-16 flex-wrap items-center justify-between gap-3 px-4 py-2"
+                  >
+                    <div className="min-w-0 flex-1 basis-44 wrap-anywhere">
+                      <h3 className="text-sm font-semibold">{label}</h3>
+                      <p className="text-xs text-muted-foreground">
+                        {settingsT("Incluido en una aplicación")} · v
+                        {item.installed.version} → v{item.version}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="min-h-11 @max-[24rem]:w-full"
+                      disabled={writesBlocked}
+                      aria-label={settingsT(
+                        "Actualizar %{label} a %{version}",
+                        {
+                          label,
+                          version: item.version,
+                        },
+                      )}
+                      onClick={() =>
+                        void run(() =>
+                          api(
+                            `/extensions/${encodeURIComponent(group.id)}/install?update=enabled`,
+                            "POST",
+                            { version: item.version, sha256: item.sha256 },
+                          ),
+                        )
+                      }
+                    >
+                      <ArrowUpCircle aria-hidden="true" />
+                      {settingsT("Actualizar")}
+                    </Button>
+                  </div>
+                );
+              }
               const categoryNames = categories
                 .filter(({ id }) => id !== "uncategorized")
                 .map(({ label }) => label)
@@ -1358,7 +1409,7 @@ function PluginCatalog({
               const active = isActive(item);
               const updateAvailable = hasUpdate(item);
               const updateLabel = active
-                ? t("Actualizar")
+                ? settingsT("Actualizar")
                 : settingsT("Actualizar y activar");
               const installed = group.versions.find(
                 (version) => version.version === item.installed?.version,
@@ -1792,7 +1843,7 @@ function PluginCatalog({
           </div>
         )}
         {!loading &&
-        grouped.length > 0 &&
+        standalone.length > 0 &&
         !isFiltering &&
         validSelectedIds.length === 0 ? (
           <div className="flex justify-end border-t px-3 py-3">
@@ -1803,7 +1854,7 @@ function PluginCatalog({
               className="min-h-11 text-destructive hover:text-destructive"
               disabled={writesBlocked || exceedsBulkLimit}
               aria-describedby={exceedsBulkLimit ? selectionLimitId : undefined}
-              onClick={() => confirmBulkDeletion(grouped)}
+              onClick={() => confirmBulkDeletion(standalone)}
             >
               <Trash2 aria-hidden="true" className="size-4" />
               {bulkT("deleteAll")}
