@@ -572,8 +572,7 @@ export function createApiShell(
     );
   });
   const canonicalHost =
-    options?.canonicalHost ??
-    canonicalHostForApi(oauthUrls?.authorizationUrl);
+    options?.canonicalHost ?? canonicalHostForApi(oauthUrls?.authorizationUrl);
   const baseAuthenticator =
     authenticator ??
     betterAuthAuthenticator(

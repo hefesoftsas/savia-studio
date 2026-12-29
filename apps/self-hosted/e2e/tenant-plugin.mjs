@@ -3,7 +3,7 @@ import {
   verifyDelegatedWrite,
   verifyWebMcp,
 } from "./agent-tools.mjs";
-import { verifyNativeMcp } from "./native-mcp-client.mjs";
+import { verifyNativeMcp, withNativeMcpClient } from "./native-mcp-client.mjs";
 import { openMemberSession } from "./chrome-devtools.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -361,6 +361,28 @@ export async function verifyTenantPlugin({
     ).toBe(401);
     console.log(
       "Verified My Day and Recordings with a separate OAuth grant and a tenant-created URL.",
+    );
+    await withNativeMcpClient(
+      { member, origin, endpoint: personal.pathname, publicPath },
+      async ({ privateTools, authenticated }) => {
+        expect(privateTools.sort()).toEqual(
+          personalTools.tools.map((tool) => tool.name).sort(),
+        );
+        for (const name of [
+          "savia_read_my_day_widgets",
+          "savia_list_companion_sessions",
+        ]) {
+          const result = await authenticated(name, {});
+          expect(result.isError, name).not.toBe(true);
+          const data = JSON.parse(result.content[0].text);
+          if (name === "savia_read_my_day_widgets")
+            expect(data.data.version).toBe(1);
+          else expect(data.sessions).toEqual([]);
+        }
+        console.log(
+          "Native client read My Day and Recordings using its own OAuth session.",
+        );
+      },
     );
     await verifyDelegatedWrite({
       member,

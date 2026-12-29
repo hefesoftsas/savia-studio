@@ -2,7 +2,13 @@ import { env } from "cloudflare:workers";
 import { beforeEach, expect, it, vi } from "vitest";
 import { CompanionRecordings } from "../src/companion/recordings";
 import { CompanionSessions } from "../src/companion/sessions";
-import { fixture, base } from "./tenant-mcp-fixture";
+import {
+  fixture,
+  base,
+  catalog,
+  installPersonal,
+  mcpResult as result,
+} from "./tenant-mcp-fixture";
 
 const myDay = "custom.personal-my-day";
 const recordings = "custom.personal-companion-recordings";
@@ -20,23 +26,6 @@ const companion = {
   configuration: { effectiveConfigurationFor: vi.fn() },
 } as unknown as NonNullable<Parameters<typeof fixture>[3]>;
 
-async function installPersonal(id: string) {
-  await env.DB.batch([
-    env.DB.prepare(
-      "DELETE FROM studio_extension_installations WHERE tenant_id='tenant:9471' AND id=?",
-    ).bind(id),
-    env.DB.prepare(
-      "DELETE FROM plugin_store_artifacts WHERE tenant_id='tenant:9471' AND id=?",
-    ).bind(id),
-    env.DB.prepare(
-      "INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,store_json,entry_js,sha256,size_bytes) SELECT 'tenant:9471',id,version,manifest,store_json,entry_js,sha256,size_bytes FROM personal_screen_defaults WHERE id=?",
-    ).bind(id),
-    env.DB.prepare(
-      "INSERT INTO studio_extension_installations(tenant_id,id,version,manifest,enabled) SELECT 'tenant:9471',id,version,manifest,1 FROM personal_screen_defaults WHERE id=?",
-    ).bind(id),
-  ]);
-}
-
 beforeEach(async () => {
   await installPersonal(myDay);
   await installPersonal(recordings);
@@ -47,30 +36,6 @@ beforeEach(async () => {
     "DELETE FROM user_my_day_widgets WHERE principal_id IN ('admin','viewer')",
   );
 });
-
-type Operation = {
-  id: string;
-  name: string;
-  plugin?: string;
-  write: boolean;
-  public: boolean;
-};
-type Preset = { plugin: string; operations: string[] };
-async function catalog(client = fixture("admin", true, undefined, companion)) {
-  const response = await client.admin();
-  expect(response.status, await response.clone().text()).toBe(200);
-  return (
-    (await response.json()) as {
-      data: { operations: Operation[]; presets: Preset[] };
-    }
-  ).data;
-}
-
-function result(text: string) {
-  const message = JSON.parse(text.match(/^data: (.+)$/m)?.[1] ?? text);
-  expect(message.error).toBeUndefined();
-  return message.result;
-}
 
 it("lists version-pinned personal plugin presets and serves only explicitly selected OAuth operations", async () => {
   const admin = fixture("admin", true, undefined, companion);

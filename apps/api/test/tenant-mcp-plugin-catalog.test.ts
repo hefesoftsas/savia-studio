@@ -1,21 +1,10 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, expect, it } from "vitest";
 import { makeConfig } from "@savia/studio-shared/metadata";
-import { fixture, base } from "./tenant-mcp-fixture";
+import { fixture, base, catalog, mcpResult as rpc } from "./tenant-mcp-fixture";
 
 const plugin = "custom.projects";
 const uiPlugin = "custom.dashboard";
-type Operation = {
-  id: string;
-  name: string;
-  plugin?: string;
-  write: boolean;
-  public: boolean;
-};
-type Catalog = {
-  operations: Operation[];
-  presets: { plugin: string; operations: string[] }[];
-};
 const manifest = (id: string, version: string) =>
   JSON.stringify({
     format: "savia.extension",
@@ -95,16 +84,6 @@ beforeAll(async () => {
   });
 });
 
-async function catalog(client = fixture("admin", true)): Promise<Catalog> {
-  const response = await client.admin();
-  expect(response.status, await response.clone().text()).toBe(200);
-  return ((await response.json()) as { data: Catalog }).data;
-}
-function rpc(text: string) {
-  const message = JSON.parse(text.match(/^data: (.+)$/m)?.[1] ?? text);
-  expect(message.error).toBeUndefined();
-  return message.result;
-}
 async function create(operations: string[], handle: string) {
   const client = fixture("admin", true);
   const response = await client.admin("POST", {

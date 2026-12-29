@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, vi } from "vitest";
+import { beforeAll, expect, vi } from "vitest";
 import { createApp } from "../src/app";
 import type { CompanionOptions } from "../src/companion/routes";
 import { remoteMcpResponse } from "../src/mcp-gateway";
@@ -194,3 +194,44 @@ const publicMcp = (
   modern = false,
 ) => fixture().publicMcp(url, method, params, modern);
 export { fixture, base, chat, AUTH, publicMcp, testLimiter };
+
+export async function installPersonal(id: string) {
+  await env.DB.batch([
+    env.DB.prepare(
+      "DELETE FROM studio_extension_installations WHERE tenant_id='tenant:9471' AND id=?",
+    ).bind(id),
+    env.DB.prepare(
+      "DELETE FROM plugin_store_artifacts WHERE tenant_id='tenant:9471' AND id=?",
+    ).bind(id),
+    env.DB.prepare(
+      "INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,store_json,entry_js,sha256,size_bytes) SELECT 'tenant:9471',id,version,manifest,store_json,entry_js,sha256,size_bytes FROM personal_screen_defaults WHERE id=?",
+    ).bind(id),
+    env.DB.prepare(
+      "INSERT INTO studio_extension_installations(tenant_id,id,version,manifest,enabled) SELECT 'tenant:9471',id,version,manifest,1 FROM personal_screen_defaults WHERE id=?",
+    ).bind(id),
+  ]);
+}
+
+export type Operation = {
+  id: string;
+  name: string;
+  plugin?: string;
+  write: boolean;
+  public: boolean;
+};
+type Catalog = {
+  operations: Operation[];
+  presets: { plugin: string; operations: string[] }[];
+};
+export async function catalog(
+  client = fixture("admin", true),
+): Promise<Catalog> {
+  const response = await client.admin();
+  expect(response.status, await response.clone().text()).toBe(200);
+  return ((await response.json()) as { data: Catalog }).data;
+}
+export function mcpResult(text: string) {
+  const message = JSON.parse(text.match(/^data: (.+)$/m)?.[1] ?? text);
+  expect(message.error).toBeUndefined();
+  return message.result;
+}

@@ -1,6 +1,13 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, expect, it } from "vitest";
-import { base, fixture } from "./tenant-mcp-fixture";
+import {
+  fixture,
+  base,
+  catalog,
+  installPersonal,
+  mcpResult as result,
+  type Operation,
+} from "./tenant-mcp-fixture";
 
 const pages = "custom.personal-pages";
 const bookings = "custom.personal-bookings";
@@ -8,54 +15,15 @@ const office = "custom.personal-office-suite";
 const myDay = "custom.personal-my-day";
 const plugins = [pages, bookings, office, myDay];
 
-async function install(id: string) {
-  await env.DB.batch([
-    env.DB.prepare(
-      "DELETE FROM studio_extension_installations WHERE tenant_id='tenant:9471' AND id=?",
-    ).bind(id),
-    env.DB.prepare(
-      "DELETE FROM plugin_store_artifacts WHERE tenant_id='tenant:9471' AND id=?",
-    ).bind(id),
-    env.DB.prepare(
-      "INSERT INTO plugin_store_artifacts(tenant_id,id,version,manifest,store_json,entry_js,sha256,size_bytes) SELECT 'tenant:9471',id,version,manifest,store_json,entry_js,sha256,size_bytes FROM personal_screen_defaults WHERE id=?",
-    ).bind(id),
-    env.DB.prepare(
-      "INSERT INTO studio_extension_installations(tenant_id,id,version,manifest,enabled) SELECT 'tenant:9471',id,version,manifest,1 FROM personal_screen_defaults WHERE id=?",
-    ).bind(id),
-  ]);
-}
-
 beforeEach(async () => {
-  for (const plugin of plugins) await install(plugin);
+  for (const plugin of plugins) await installPersonal(plugin);
   await env.DB.exec(
     "DELETE FROM workspace_options WHERE tenant_id=9471 AND option_id IN ('pages','bookings','my-day')",
   );
   await env.DB.exec("DELETE FROM office_settings WHERE tenant_id=9471");
 });
 
-type Operation = {
-  id: string;
-  name: string;
-  plugin?: string;
-  write: boolean;
-  public: boolean;
-};
-type Preset = { plugin: string; operations: string[] };
 const admin = () => fixture("admin", true);
-async function catalog(client = admin()) {
-  const response = await client.admin();
-  expect(response.status, await response.clone().text()).toBe(200);
-  return (
-    (await response.json()) as {
-      data: { operations: Operation[]; presets: Preset[] };
-    }
-  ).data;
-}
-function result(text: string) {
-  const message = JSON.parse(text.match(/^data: (.+)$/m)?.[1] ?? text);
-  expect(message.error).toBeUndefined();
-  return message.result;
-}
 function operation(ops: Operation[], plugin: string, suffix: string) {
   const found = ops.find(
     (op) => op.plugin === plugin && op.id.endsWith(suffix),

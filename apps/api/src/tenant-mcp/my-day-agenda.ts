@@ -57,8 +57,8 @@ export function myDayAgendaTool(
       const to = new Date(parsed.data.to).toISOString();
       const rows = await db
         .prepare(
-          `SELECT b.service_name AS service, b.starts_at AS startsAt,
-                  b.ends_at AS endsAt, b.status
+          `SELECT b.service_name AS service, b.starts_at AS "startsAt",
+                  b.ends_at AS "endsAt", b.status
            FROM tenant_bookings b
            JOIN tenants t ON t.id = b.tenant_id
            WHERE b.tenant_id = ? AND b.principal_id = ?
