@@ -6,7 +6,7 @@ import {
   deleteTenantFiles,
   tenantCompanionKeys,
 } from "./tenant-purge";
-import { resolveTenantSlug, tenantSlugExists } from "../tenant-slugs";
+import { tenantSlugExists } from "../tenant-slugs";
 import {
   TenantSlugConflictError,
   tenantSlugCandidate,
@@ -33,7 +33,7 @@ import {
   actorFromContext,
   requirePlatformAdministrator,
 } from "../auth/middleware";
-import { tenantSlugFromApiRequest } from "../auth/tenant-host-guard";
+import { RESOLVED_TENANT_HOST_ID } from "../auth/tenant-host-guard";
 import type { IdentityUserAdministrator } from "../auth/better-auth";
 import {
   hasIdentityAccessChangeInTenant,
@@ -784,8 +784,12 @@ export function registerTenantRoutes(
     );
   });
   app.openapi(currentTenantRoute, async (c) => {
-    const slug = tenantSlugFromApiRequest(c.req.raw);
-    if (!slug) {
+    // The guard has verified the browser or gateway host against the actor,
+    // including deployments where the API has a separate hostname.
+    const tenantId: number | undefined = (c as Context).get(
+      RESOLVED_TENANT_HOST_ID,
+    );
+    if (tenantId === undefined) {
       return c.json(
         {
           data: {
@@ -799,7 +803,12 @@ export function registerTenantRoutes(
         200,
       );
     }
-    const row = await resolveTenantSlug(db, slug);
+    const row = await db
+      .prepare(
+        `${select} WHERE t.id=? AND t.kind='commercial' AND t.is_active=1 AND t.purge_token IS NULL`,
+      )
+      .bind(tenantId)
+      .first<TenantRow>();
     if (!row) return c.json(missing, 404);
     return c.json(
       {

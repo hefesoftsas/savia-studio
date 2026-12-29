@@ -50,6 +50,9 @@ it("shows a read-only assigned URL and copies the selected organization's previe
   const field = await screen.findByRole("textbox", { name: "Tu URL de Savia" });
   expect(field).toHaveAttribute("readonly");
   expect(field).toHaveValue("https://one.savia-preview.hefesoft.com");
+  expect(
+    screen.queryByRole("link", { name: "Abrir en nueva ventana" }),
+  ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Copiar enlace" }));
   await screen.findByText("Enlace copiado.");
   expect(writeText).toHaveBeenCalledWith(
@@ -61,6 +64,9 @@ it("shows a read-only assigned URL and copies the selected organization's previe
   expect(screen.getByRole("textbox", { name: "Tu URL de Savia" })).toHaveValue(
     "https://two.savia-preview.hefesoft.com",
   );
+  expect(
+    screen.queryByRole("link", { name: "Abrir en nueva ventana" }),
+  ).toBeNull();
   expect(screen.queryByText("Enlace copiado.")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Compartir enlace" }));
   await screen.findByText("Enlace copiado.");

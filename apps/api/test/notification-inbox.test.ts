@@ -274,10 +274,18 @@ describe("notification inbox routes", () => {
       id: `tenant:${second}`,
     });
     const app = createTestApp({
-      auth: authenticator(principal, [first, second]),
+      auth: authenticator(principal, [second]),
       oauthUrls: publicAuthUrls(`https://${canonicalHost}`),
     });
-    const inbox = `https://legacy-notice-second.${canonicalHost}/api/notifications`;
+    const inbox = `https://notice-second.${canonicalHost}/api/notifications`;
+    const legacy = await request(
+      app,
+      `https://legacy-notice-second.${canonicalHost}/api/notifications`,
+    );
+    expect(legacy.status).toBe(403);
+    expect(await legacy.json()).toMatchObject({
+      expectedHost: `notice-second.${canonicalHost}`,
+    });
     const gateway = `https://${canonicalHost}/api/notifications`;
     const tenantHeaders = { "x-savia-tenant-slug": "notice-second" };
 
@@ -297,9 +305,9 @@ describe("notification inbox routes", () => {
         })
       ).json(),
     ).resolves.toEqual({ data: { count: 2 } });
-    await expect(
-      (await request(app, `${gateway}/count?filter=unread`)).json(),
-    ).resolves.toEqual({ data: { count: 3 } });
+    expect((await request(app, `${gateway}/count?filter=unread`)).status).toBe(
+      403,
+    );
 
     await expect(
       (
@@ -312,12 +320,19 @@ describe("notification inbox routes", () => {
     await expect(
       (await request(app, `${inbox}/count?filter=unread`)).json(),
     ).resolves.toEqual({ data: { count: 0 } });
+    // Reading this workspace did not mark the first tenant's notices as read.
+    const other = appFor(principal, [first]);
     await expect(
-      (await request(app, `${gateway}/count?filter=unread`)).json(),
+      (
+        await request(
+          other,
+          `https://notice-first.${canonicalHost}/api/notifications/count?filter=unread`,
+        )
+      ).json(),
     ).resolves.toEqual({ data: { count: 2 } });
   });
 
-  it("uses the verified workspace URL for platform administrators without a membership", async () => {
+  it("keeps platform administrator notifications on the canonical host", async () => {
     const tenantId = 880043;
     const principal = "principal-inbox";
     const canonicalHost = "savia-preview.hefesoft.com";
@@ -344,12 +359,13 @@ describe("notification inbox routes", () => {
       app,
       `https://${canonicalHost}/api/notifications/count?filter=unread`,
     );
-    expect(used.status).toBe(200);
-    await expect(used.json()).resolves.toEqual({ data: { count: 2 } });
-    expect(unknown.status).toBe(404);
-    await expect(unknown.json()).resolves.toMatchObject({
-      error: { code: "TENANT_NOT_FOUND" },
-    });
+    for (const response of [used, unknown]) {
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({
+        error: { code: "TENANT_HOST_MISMATCH" },
+        expectedHost: canonicalHost,
+      });
+    }
     expect(platform.status).toBe(200);
     await expect(platform.json()).resolves.toEqual({ data: { count: 1 } });
   });
@@ -372,9 +388,19 @@ describe("notification inbox routes", () => {
     }
     await seedPrincipal(principal);
     const multiTenantMember = appFor(principal, [firstTenant, secondTenant]);
-    const followSecond = await request(
+    const crossHost = await request(
       multiTenantMember,
       `https://follow-first.savia.hefesoft.com/api/notifications/follow?tenantId=${secondTenant}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ collection }),
+      },
+    );
+    expect(crossHost.status).toBe(403);
+    const followSecond = await request(
+      multiTenantMember,
+      `https://savia.test/api/notifications/follow?tenantId=${secondTenant}`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },

@@ -67,17 +67,19 @@ export function TenantAccessUrl({ slug }: { slug?: string | null }) {
           onFocus={(event) => event.currentTarget.select()}
         />
         <div className="tenant-branding-actions">
-          <Button asChild variant="outline">
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={t("Open in new window")}
-            >
-              <ExternalLink aria-hidden="true" />
-              <span>{t("Open in new window")}</span>
-            </a>
-          </Button>
+          {new URL(url).hostname === window.location.hostname && (
+            <Button asChild variant="outline">
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t("Open in new window")}
+              >
+                <ExternalLink aria-hidden="true" />
+                <span>{t("Open in new window")}</span>
+              </a>
+            </Button>
+          )}
           <Button
             type="button"
             variant="secondary"

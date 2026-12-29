@@ -35,7 +35,7 @@ import { TenantMcpServersPanel } from "@/features/tenant-mcp-servers/tenant-mcp-
 import { TenantSignInLinks } from "@/features/tenant-sso/tenant-sign-in-links";
 import { useFormContext, useWatch } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, ExternalLink, Trash2 } from "lucide-react";
+import { CircleAlert, Trash2 } from "lucide-react";
 import {
   AutocompleteInput,
   BooleanInput,
@@ -83,7 +83,6 @@ import { studioHref } from "@/features/studio/studio-navigation";
 import { saviaRequestHref } from "@/features/savia-request/savia-request-route";
 import { usePlatformConsole } from "./platform-console";
 import { useCurrentTenant } from "./use-current-tenant";
-import { tenantWorkspaceUrl } from "./tenant-workspace-url";
 
 const tenantDeletionResultUnknown =
   "The server did not confirm the deletion. Check the tenant status before retrying.";
@@ -497,11 +496,8 @@ export function TenantList() {
   const translate = useTranslate();
   const mobile = useIsMobile();
   const createPath = useCreatePath();
-  const { permissions } = usePermissions<AuthPermissions>();
   const workspace = useCurrentTenant();
   const platformActions = !workspace.isDedicated;
-  const canOpenWorkspace =
-    platformActions && permissions?.canManageIdentity === true;
   const usersPath = createPath({ resource: "users", type: "list" });
 
   return (
@@ -513,15 +509,9 @@ export function TenantList() {
       }
     >
       {mobile ? (
-        <TenantMobileList
-          usersPath={usersPath}
-          canOpenWorkspace={canOpenWorkspace}
-        />
+        <TenantMobileList usersPath={usersPath} />
       ) : (
-        <TenantTable
-          usersPath={usersPath}
-          canOpenWorkspace={canOpenWorkspace}
-        />
+        <TenantTable usersPath={usersPath} />
       )}
     </List>
   );
@@ -529,36 +519,9 @@ export function TenantList() {
 
 type TenantListViewProps = {
   usersPath: string;
-  canOpenWorkspace: boolean;
 };
 
-function TenantWorkspaceAction({ record }: { record: TenantRecord }) {
-  const t = useMessages(tenantSettingsMessages);
-  const href =
-    record.kind === "commercial" && record.isActive
-      ? tenantWorkspaceUrl(record.idSlug, window.location.hostname)
-      : undefined;
-  if (!href) return null;
-  return (
-    <Button asChild variant="outline" size="sm" className="min-h-11 sm:min-h-8">
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={t("Open workspace for %{name}", { name: record.name })}
-        onClick={(event) => event.stopPropagation()}
-      >
-        {t("Open workspace")}
-        <ExternalLink aria-hidden="true" />
-      </a>
-    </Button>
-  );
-}
-
-function TenantMobileList({
-  usersPath,
-  canOpenWorkspace,
-}: TenantListViewProps) {
+function TenantMobileList({ usersPath }: TenantListViewProps) {
   const { data, isPending } = useListContext<TenantRecord>();
   const translate = useTranslate();
   const t = useMessages(settingsMessages);
@@ -607,11 +570,6 @@ function TenantMobileList({
               <TenantKindBadge record={record} />
               <TenantStatusBadge record={record} />
             </div>
-            {canOpenWorkspace && (
-              <div className="mt-2 empty:hidden">
-                <TenantWorkspaceAction record={record} />
-              </div>
-            )}
           </div>
           {record.kind === "commercial" && (
             <div className="shrink-0 [&_a]:size-11">
@@ -624,7 +582,7 @@ function TenantMobileList({
   );
 }
 
-function TenantTable({ usersPath, canOpenWorkspace }: TenantListViewProps) {
+function TenantTable({ usersPath }: TenantListViewProps) {
   const translate = useTranslate();
 
   return (
@@ -659,7 +617,6 @@ function TenantTable({ usersPath, canOpenWorkspace }: TenantListViewProps) {
         render={(record) =>
           record.kind === "commercial" ? (
             <div className="flex items-center gap-2">
-              {canOpenWorkspace && <TenantWorkspaceAction record={record} />}
               <EditButton iconOnly />
             </div>
           ) : null

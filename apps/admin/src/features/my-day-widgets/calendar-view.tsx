@@ -34,8 +34,6 @@ import type {
 import type { BookingAgendaEntry } from "@savia/studio-shared/booking-agenda-contracts";
 import { bookingDateInZone } from "@/lib/calendar-date";
 import {
-  buildTenantOrigin,
-  KNOWN_CANONICAL_HOSTS,
   normalizeTenantSlug,
   parseTenantSlugFromHostname,
 } from "@savia/tenant-host";
@@ -109,19 +107,17 @@ export function tenantBookingsLink(
   timeZone: string,
 ): string | null {
   const normalizedSlug = normalizeTenantSlug(slug);
-  if (!normalizedSlug) return null;
-  const canonical = KNOWN_CANONICAL_HOSTS.find(
-    (host) =>
-      hostname === host ||
-      (hostname.endsWith(`.${host}`) &&
-        parseTenantSlugFromHostname(hostname, host) !== null),
-  );
+  if (
+    !normalizedSlug ||
+    parseTenantSlugFromHostname(hostname) !== normalizedSlug
+  )
+    return null;
   const start = new Date(startsAt);
   const date = Number.isNaN(start.getTime())
     ? ""
     : bookingDateInZone(start, timeZone);
-  return canonical && date
-    ? `${buildTenantOrigin(normalizedSlug, canonical)}/#/bookings?tab=reservations&date=${encodeURIComponent(date)}`
+  return date
+    ? `/#/bookings?tab=reservations&date=${encodeURIComponent(date)}`
     : null;
 }
 type AgendaOccurrence = CalendarOccurrence & {

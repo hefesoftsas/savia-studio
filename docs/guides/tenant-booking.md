@@ -6,27 +6,26 @@ Booking is a native, optional tenant capability. It starts disabled and unpublis
 
 ## Set up and publish
 
-Open **Bookings** from the commercial tenant's workspace. Platform
-administrators can find the tenant workspace link under **Tenants → Access**.
-Opening a Bookings link from the hosted platform console shows the organization
-picker. Each choice opens Bookings on the organization's dedicated hostname.
-When the organization picker appears, it lists active commercial organizations
-you can access. If the list is empty, ask an administrator for access.
-If a background refresh fails temporarily, the selector keeps the last
-confirmed organization list for the current session and offers a retry.
-When the server denies access, the selector clears the list.
+Open **Bookings** from your commercial tenant's workspace. Sign-in takes
+you to your assigned hostname. A link for another tenant cannot switch the
+workspace. Hosted platform administrators can open an eligible member in
+**Users** and choose **View as user** to access that member's Bookings.
+A direct Bookings link in the hosted platform console returns to **Tenants**.
+
 If a temporary workspace options error interrupts an open editor, the draft
 stays in memory and editing pauses. Retry the access check to resume with the
 same draft. An access denial closes the editor and clears the draft.
 The sign-in return also works for links with a trailing slash or a
 case-insensitive match of the Bookings route.
-Signing in from a commercial workspace or local Admin also resumes Bookings on
-the configured callback origin, including any requested tab and date.
+Signing in from the assigned commercial workspace or local Admin resumes
+Bookings with the requested tab and date.
 Local development and branch Previews without dedicated workspace domains
 support direct Bookings links with a same-origin organization picker. Selecting
 an accessible commercial organization opens its Bookings on that origin. The
 selection survives signing in again, and the API checks access to the selected
-organization on every Bookings request.
+organization on every Bookings request. The picker lists only accessible,
+active commercial organizations. A temporary refresh failure keeps the last
+confirmed list and offers a retry. An access denial clears the list.
 Changing the reservations date or leaving its tab cancels the pending list
 request so its response cannot replace the current view.
 When the date changes, the agenda hides the previous day's reservations and
@@ -68,13 +67,8 @@ reports that the workspace is missing or inaccessible, **Retry** resolves it
 again from the current tab and date. A missing workspace stays unavailable
 until the server confirms a valid workspace, even if a later lookup fails
 temporarily.
-On a Savia workspace hostname, **Choose another organization** opens the
-Bookings picker for the same environment and keeps the requested tab and date.
-This option is also available if the server rejects access while loading
-booking settings or reservations after the workspace initially resolved. On a
-custom dedicated hostname, use **Retry** when the workspace is unavailable.
-Installations that support same-host selection offer **Choose another
-organization**.
+On dedicated hosts, **Retry** checks the same workspace. Only installations
+that support same-origin selection offer **Choose another organization**.
 If the identity provider returns an error during authorization or during the
 code exchange for a valid Bookings transaction, **Sign in again** starts a new
 transaction for the same workspace, tab, and date.
@@ -284,8 +278,8 @@ Confirmed appointments also appear in the assigned professional's **My Day**
 agenda, in day, week and month views, even without Google Calendar or Outlook.
 My Day shows only the signed-in user's assignments across their current commercial
 workspace memberships; administrators use **Bookings → Reservations** for team
-history. Appointment details link to authenticated workspace reservations where
-tenant hostnames are supported, opening the appointment date in the workspace's
+history. Appointment details link to reservations only on the assigned tenant hostname,
+opening the appointment date in the workspace's
 configured booking time zone. The date filter uses that same time zone.
 **Show upcoming reservations** clears that date. Details never expose the customer's private
 management token. Rescheduling and cancellation are reflected when My Day

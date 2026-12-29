@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { getSessionGeneration } from "./session-scope";
+import { reloadAfterPrincipalChange } from "./session-generation";
 import {
   BetterAuthOAuthSession,
   normalizeAvatarUrl,
@@ -281,10 +282,6 @@ describe("BetterAuthOAuthSession", () => {
     const fetcher = vi.fn().mockResolvedValueOnce(
       new Response(
         JSON.stringify({
-          access_token: "better-auth-access-token",
-          token_type: "Bearer",
-          expires_in: 300,
-          scope: "openid savia.api.read savia.api.write",
           returnOrigin:
             "https://example-organization.savia-preview.hefesoft.com",
           returnRoute: "bookings",
@@ -294,10 +291,10 @@ describe("BetterAuthOAuthSession", () => {
       ),
     );
     const session = new BetterAuthOAuthSession({
-      apiUrl: "http://127.0.0.1:8787",
+      apiUrl: "https://savia-preview.hefesoft.com",
       navigation: {
         currentUrl: () =>
-          "http://127.0.0.1:5173/auth/callback?code=code-1&state=state-1",
+          "https://savia-preview.hefesoft.com/auth/callback?code=code-1&state=state-1",
         redirect: vi.fn(),
       },
       fetcher,
@@ -305,6 +302,8 @@ describe("BetterAuthOAuthSession", () => {
 
     const result = await session.handleCallback();
 
+    expect(await session.getAccessToken()).toBeNull();
+    expect(fetcher).toHaveBeenCalledOnce();
     expect(result).toEqual({
       returnOrigin: "https://example-organization.savia-preview.hefesoft.com",
       returnRoute: "bookings",
@@ -1863,4 +1862,247 @@ it("exposes impersonation state from /v1/identity/me and skips Better Auth avata
       String(input).includes("/api/auth/get-session"),
     ),
   ).toBe(false);
+});
+
+describe("authenticated workspace changes", () => {
+  const apiUrl = "https://wrong.savia-preview.hefesoft.com";
+  const expectedHost = "assigned.savia-preview.hefesoft.com";
+  const mismatch = (host = expectedHost) =>
+    Response.json(
+      {
+        error: { code: "TENANT_HOST_MISMATCH" },
+        expectedHost: host,
+      },
+      { status: 403 },
+    );
+  function fixture(fetcher: typeof fetch, path = "/#/studio?tenantId=9") {
+    const navigation = {
+      currentUrl: () => apiUrl + path,
+      redirect: vi.fn(),
+      replace: vi.fn(),
+      reload: vi.fn(),
+    };
+    const session = new BetterAuthOAuthSession({ apiUrl, fetcher, navigation });
+    return { session, navigation };
+  }
+
+  it("waits for the other tab to move the shared cookie before renewing", async () => {
+    let queue: Promise<unknown> = Promise.resolve();
+    const request = vi.fn(
+      (_name: string, _options: LockOptions, send: () => Promise<Response>) => {
+        const result = queue.then(send);
+        queue = result;
+        return result;
+      },
+    );
+    vi.stubGlobal("navigator", { locks: { request } });
+    let finish!: (response: Response) => void;
+    const firstResponse = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockReturnValueOnce(firstResponse)
+      .mockImplementationOnce(async () => mismatch());
+    try {
+      const tabs = [fixture(fetcher), fixture(fetcher)];
+      const checks = Promise.allSettled(
+        tabs.map(({ session }) => session.checkSession()),
+      );
+      await Promise.resolve();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls[0][0]).toBe(request.mock.calls[1][0]);
+      expect(fetcher).toHaveBeenCalledOnce();
+      finish(mismatch());
+      expect((await checks).map((result) => result.status)).toEqual([
+        "rejected",
+        "rejected",
+      ]);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      for (const { navigation } of tabs)
+        expect(navigation.replace).toHaveBeenCalledExactlyOnceWith(
+          "https://" + expectedHost + "/#/my-day",
+        );
+    } finally {
+      finish(mismatch());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["refresh", "identity"])(
+    "corrects the host on a %s denial and suppresses later login redirects",
+    async (step) => {
+      const fetcher = vi.fn(async (url: RequestInfo | URL) =>
+        step === "identity" && String(url).endsWith("/refresh")
+          ? Response.json({ access_token: "grant" })
+          : mismatch(),
+      );
+      const { session, navigation } = fixture(fetcher);
+      await expect(session.getIdentity()).rejects.toMatchObject({
+        status: 403,
+        code: "TENANT_HOST_MISMATCH",
+        redirectTo: false,
+        logoutUser: false,
+      });
+      await expect(session.checkSession()).rejects.toMatchObject({
+        redirectTo: false,
+      });
+      expect(navigation.replace).toHaveBeenCalledExactlyOnceWith(
+        "https://" + expectedHost + "/#/my-day",
+      );
+      expect(navigation.redirect).not.toHaveBeenCalled();
+      expect(fetcher).toHaveBeenCalledTimes(step === "refresh" ? 1 : 2);
+    },
+  );
+
+  it("never follows a hint to a foreign host", async () => {
+    const { session, navigation } = fixture(async () =>
+      mismatch("attacker.invalid"),
+    );
+    await expect(session.checkSession()).rejects.toMatchObject({ status: 403 });
+    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(navigation.redirect).not.toHaveBeenCalled();
+  });
+
+  it("keeps a realtime reconnect from moving the cookie while the old page unloads", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), { location: { reload } }),
+    );
+    try {
+      const fetcher = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ access_token: "before-impersonation" }),
+        );
+      const { session, navigation } = fixture(fetcher);
+      await session.checkSession();
+      reloadAfterPrincipalChange();
+      expect(reload).toHaveBeenCalledOnce();
+      expect(session.workspaceNavigationPending).toBe(true);
+      await session.recheckWorkspace({ expectedHost });
+      await expect(session.getAccessToken()).rejects.toMatchObject({
+        redirectTo: false,
+        logoutUser: false,
+      });
+      expect(fetcher).toHaveBeenCalledOnce();
+      expect(navigation.replace).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("moves the renewal cookie once before following simultaneous data denials", async () => {
+    let finish!: (response: Response) => void;
+    const renewed = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ access_token: "before-transfer" }))
+      .mockReturnValueOnce(renewed);
+    const { session, navigation } = fixture(fetcher);
+    await session.checkSession();
+    const details = { expectedHost: "earlier.savia-preview.hefesoft.com" };
+    const first = session.recheckWorkspace(details);
+    const second = session.recheckWorkspace(details);
+    const privateRead = session.getAccessToken();
+    expect(navigation.replace).not.toHaveBeenCalled();
+    finish(mismatch());
+    await expect(privateRead).rejects.toMatchObject({
+      code: "TENANT_HOST_MISMATCH",
+    });
+    await Promise.all([first, second]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenLastCalledWith(
+      apiUrl + "/api/auth/admin/refresh",
+      expect.objectContaining({ credentials: "include", method: "POST" }),
+    );
+    expect(navigation.replace).toHaveBeenCalledExactlyOnceWith(
+      "https://" + expectedHost + "/#/my-day",
+    );
+    expect(navigation.reload).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the owner when renewal supersedes a data denial on the same host", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ access_token: "before" }))
+      .mockResolvedValueOnce(Response.json({ access_token: "after" }));
+    const { session, navigation } = fixture(fetcher);
+    await session.checkSession();
+    await session.recheckWorkspace({ expectedHost: "attacker.invalid" });
+    expect(fetcher).toHaveBeenCalledOnce();
+    await session.recheckWorkspace({ expectedHost });
+    expect(navigation.reload).toHaveBeenCalledOnce();
+    expect(navigation.replace).not.toHaveBeenCalled();
+    await expect(session.getAccessToken()).rejects.toMatchObject({
+      redirectTo: false,
+    });
+  });
+
+  it("does not follow a late data denial after sign-out", async () => {
+    let finish!: (response: Response) => void;
+    const renewed = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ access_token: "before" }))
+      .mockReturnValueOnce(renewed);
+    const { session, navigation } = fixture(fetcher);
+    await session.checkSession();
+    const check = session.recheckWorkspace({ expectedHost });
+    await session.clearSession();
+    finish(mismatch());
+    await check;
+    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(navigation.reload).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unsafe callback even if its payload includes a token", async () => {
+    const { session, navigation } = fixture(
+      async () =>
+        Response.json({
+          access_token: "ignored",
+          returnOrigin: "https://attacker.invalid",
+        }),
+      "/auth/callback?code=one&state=two",
+    );
+    await expect(session.handleCallback()).rejects.toThrow(
+      "invalid workspace destination",
+    );
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the original administrator in a new document after expiry", async () => {
+    const { session, navigation } = fixture(async () =>
+      Response.json(
+        { error: { code: "IMPERSONATION_EXPIRED" } },
+        { status: 401 },
+      ),
+    );
+    await expect(session.checkSession()).rejects.toMatchObject({
+      code: "IMPERSONATION_EXPIRED",
+      redirectTo: false,
+    });
+    expect(navigation.reload).toHaveBeenCalledOnce();
+    await expect(session.getAccessToken()).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+
+  it("ignores the late workspace response of a signed-out session", async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const { session, navigation } = fixture(() => pending);
+    const request = session.getAccessToken();
+    await session.clearSession();
+    finish(mismatch());
+    await expect(request).resolves.toBeNull();
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
 });

@@ -1,16 +1,16 @@
-import {
-  buildTenantHostname,
-  KNOWN_CANONICAL_HOSTS,
-  normalizeCanonicalHost,
-  parseTenantSlugFromHostname,
-} from "@savia/tenant-host";
+import { normalizeCanonicalHost } from "@savia/tenant-host";
 import {
   normalizeBookingRouteQuery,
   readBookingRouteQuery,
 } from "@savia/tenant-host/bookings-route";
 
-export function isBookingPlatformHost(hostname: string): boolean {
-  return KNOWN_CANONICAL_HOSTS.includes(hostname);
+/** Deployments without tenant DNS can select a workspace on the same origin. */
+export function allowsBookingWorkspaceSelection(hostname: string): boolean {
+  const host = normalizeCanonicalHost(hostname);
+  return (
+    ["localhost", "127.0.0.1", "[::1]"].includes(host) ||
+    host.endsWith(".workers.dev")
+  );
 }
 
 export function bookingOrganizationPickerHref(
@@ -18,20 +18,12 @@ export function bookingOrganizationPickerHref(
   search: string,
   allowSameOriginSelection = false,
 ) {
-  const host = normalizeCanonicalHost(hostname);
-  const slug = parseTenantSlugFromHostname(host);
-  const platformHost =
-    slug &&
-    KNOWN_CANONICAL_HOSTS.find(
-      (candidate) => buildTenantHostname(slug, candidate) === host,
-    );
-  const query = normalizeBookingRouteQuery(search, { includeTenantId: false });
-  const path = `/#/bookings${query ? `?${query}` : ""}`;
-  if (platformHost) return `https://${platformHost}${path}`;
   if (
-    allowSameOriginSelection &&
-    !isBookingPlatformHost(host) &&
-    readBookingRouteQuery(new URLSearchParams(search)).tenantId !== null
+    !allowSameOriginSelection ||
+    !allowsBookingWorkspaceSelection(hostname) ||
+    readBookingRouteQuery(new URLSearchParams(search)).tenantId === null
   )
-    return path;
+    return undefined;
+  const query = normalizeBookingRouteQuery(search, { includeTenantId: false });
+  return `/#/bookings${query ? `?${query}` : ""}`;
 }

@@ -33,6 +33,8 @@ describe("React Admin authentication provider", () => {
     const logout = provider.logout({ logoutFromProvider: true });
     expect(getLogoutPending()).toBe(true);
     expect(getSessionReadsPaused()).toBe(true);
+    await expect(provider.logout({})).resolves.toBe(false);
+    expect(session.clearSession).not.toHaveBeenCalled();
     let finishLateCheck!: () => void;
     session.checkSession.mockImplementationOnce(
       () => new Promise<void>((resolve) => (finishLateCheck = resolve)),
@@ -46,6 +48,7 @@ describe("React Admin authentication provider", () => {
     expect(getLogoutPending()).toBe(false);
     expect(getSessionReadsPaused()).toBe(true);
     expect(cleanupBeforeSignOut).toBe(0);
+    await expect(provider.logout({})).resolves.toBe(false);
     expect(onLogout).toHaveBeenCalledOnce();
 
     finishLateCheck();
@@ -103,9 +106,17 @@ describe("React Admin authentication provider", () => {
     };
     const provider = createReactAdminAuthProvider(session);
 
+    await expect(
+      provider.checkError(
+        new ApiClientError(403, "TENANT_HOST_MISMATCH", "Open your workspace"),
+      ),
+    ).resolves.toBeUndefined();
+    expect(session.clearSession).not.toHaveBeenCalled();
+
     const providerLogoutRedirect = await provider.logout({
       logoutFromProvider: true,
     });
+    await provider.checkAuth({});
     const localLogout = provider.logout({});
     expect(getLogoutPending()).toBe(false);
     const localLogoutRedirect = await localLogout;
@@ -127,6 +138,33 @@ describe("React Admin authentication provider", () => {
 
     expect(session.logout).toHaveBeenCalledOnce();
     expect(session.clearSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts one automatic authorization until a new session is verified", async () => {
+    const session = {
+      checkSession: vi.fn().mockResolvedValue(undefined),
+      clearSession: vi.fn().mockResolvedValue(undefined),
+      getAccessToken: vi.fn(),
+      getIdentity: vi.fn(),
+      getPermissions: vi.fn(),
+      handleCallback: vi.fn(),
+      login: vi.fn(),
+      logout: vi.fn(),
+      getAuthorizeUrl: vi.fn().mockReturnValue("/api/auth/admin/authorize"),
+    };
+    const onLogout = vi.fn();
+    const provider = createReactAdminAuthProvider(session, { onLogout });
+    const first = provider.logout({});
+    await expect(provider.logout({})).resolves.toBe(false);
+    await expect(first).resolves.toBe("/api/auth/admin/authorize");
+    await expect(provider.logout({})).resolves.toBe(false);
+    expect(session.clearSession).toHaveBeenCalledOnce();
+    expect(onLogout).toHaveBeenCalledOnce();
+    await provider.checkAuth({});
+    await expect(provider.logout({})).resolves.toBe(
+      "/api/auth/admin/authorize",
+    );
+    expect(onLogout).toHaveBeenCalledTimes(2);
   });
 
   it("wipes offline data on logout without breaking the redirect", async () => {

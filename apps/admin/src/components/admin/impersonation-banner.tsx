@@ -8,7 +8,7 @@ import {
   isLocalImpersonationStamp,
   type SaviaUserIdentity,
 } from "@/auth/auth-session";
-import { rotateSessionScope } from "@/auth/session-scope";
+import { reloadAfterPrincipalChange } from "@/auth/session-generation";
 import { IdentityClient } from "@/api/identity-client";
 import { useOptionalAppServices } from "@/features/assistant/assistant-context";
 import { useMessages } from "@/i18n/core";
@@ -26,9 +26,11 @@ export function ImpersonationBanner() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const syncOtherTab = () => {
-      rotateSessionScope("principal-change");
-      window.location.reload();
+    let refreshing = false;
+    const recheckSession = () => {
+      if (refreshing) return;
+      refreshing = true;
+      reloadAfterPrincipalChange();
     };
     const onStorage = (event: StorageEvent) => {
       if (
@@ -36,9 +38,19 @@ export function ImpersonationBanner() {
         event.newValue &&
         !isLocalImpersonationStamp(event.newValue)
       ) {
-        syncOtherTab();
+        recheckSession();
       }
     };
+    // A history restore can revive the page from before impersonation.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) recheckSession();
+    };
+    // Recheck even on an idle tab. Avoid repeated reloads if the local
+    // clock is ahead of the server or the expiry value is malformed.
+    const remaining = Date.parse(impersonation?.expiresAt ?? "") - Date.now();
+    const expiry =
+      remaining > 0 ? window.setTimeout(recheckSession, remaining) : undefined;
+    window.addEventListener("pageshow", onPageShow);
     window.addEventListener("storage", onStorage);
     let channel: BroadcastChannel | undefined;
     try {
@@ -46,17 +58,19 @@ export function ImpersonationBanner() {
         channel = new BroadcastChannel(IMPERSONATION_CHANNEL_NAME);
         channel.onmessage = (event: MessageEvent<{ stamp?: unknown }>) => {
           if (isLocalImpersonationStamp(event.data?.stamp)) return;
-          syncOtherTab();
+          recheckSession();
         };
       }
     } catch {
       channel = undefined;
     }
     return () => {
+      if (expiry !== undefined) window.clearTimeout(expiry);
+      window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("storage", onStorage);
       channel?.close();
     };
-  }, []);
+  }, [impersonation?.expiresAt]);
 
   if (!impersonation || !identity) return null;
 
@@ -71,9 +85,7 @@ export function ImpersonationBanner() {
     try {
       await new IdentityClient(services.apiClient).stopImpersonation();
       broadcastImpersonationChange();
-      rotateSessionScope("principal-change");
-      window.location.hash = "/users";
-      window.location.reload();
+      reloadAfterPrincipalChange("#/users");
     } catch {
       setError(t("Could not exit impersonation."));
       setExiting(false);

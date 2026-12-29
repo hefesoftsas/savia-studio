@@ -54,6 +54,8 @@ export function formatSlugToDisplayName(slug: string): string {
 
 export function useCurrentTenant(options?: {
   hostname?: string;
+  /** Use branding and observe the authenticated layout's shared lookup. */
+  observeOnly?: boolean;
 }): CurrentTenantInfo {
   const { branding } = useTenantBranding();
   const hostname =
@@ -95,7 +97,7 @@ export function useCurrentTenant(options?: {
             sessionGeneration,
             hostname,
           }),
-          enabled,
+          enabled: enabled && !options?.observeOnly,
           // Detach while paused so the shared in-flight lookup can abort.
           subscribed: !readsPaused,
         }

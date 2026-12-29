@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url":"https://example.test/"}
 import { cleanup, render, screen } from "@testing-library/react";
 import { memoryStore, StoreContextProvider } from "ra-core";
 import { afterEach, expect, it } from "vitest";
@@ -14,6 +15,7 @@ function renderMismatch(locale: string, expectedHost?: string) {
     "Tenant error",
     {
       expectedHost,
+      canonicalHost: "example.test",
     },
   );
   render(
@@ -43,5 +45,10 @@ it.each([
 it("explains how to continue when no workspace address is available", () => {
   renderMismatch("es");
   expect(screen.getByText(/enlace del espacio de trabajo/)).toBeVisible();
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+it("omits a workspace link outside the deployment", () => {
+  renderMismatch("en", "example.test.attacker.invalid");
   expect(screen.queryByRole("link")).toBeNull();
 });

@@ -46,6 +46,8 @@ export function createAppServices(
   const apiClient = new ApiClient({
     baseUrl: apiUrl,
     tokenSource: authSession,
+    onWorkspaceMismatch: (details) =>
+      void remoteSession.recheckWorkspace(details),
   });
   trackWorkspaceAccess(apiClient, authSession.beginWorkspaceCheck);
   const queryClient = createAdminQueryClient();

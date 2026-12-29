@@ -20,6 +20,7 @@ export type ApiClientOptions = {
   baseUrl: string;
   tokenSource: AccessTokenSource;
   fetcher?: typeof fetch;
+  onWorkspaceMismatch?: (details: unknown) => void;
 };
 
 type ApiErrorEnvelope = {
@@ -96,8 +97,15 @@ export class ApiClient {
   private readonly baseUrl: string;
   private readonly tokenSource: AccessTokenSource;
   private readonly fetcher: typeof fetch;
+  private readonly onWorkspaceMismatch?: ApiClientOptions["onWorkspaceMismatch"];
 
-  constructor({ baseUrl, tokenSource, fetcher }: ApiClientOptions) {
+  constructor({
+    baseUrl,
+    tokenSource,
+    fetcher,
+    onWorkspaceMismatch,
+  }: ApiClientOptions) {
+    this.onWorkspaceMismatch = onWorkspaceMismatch;
     this.baseUrl = baseUrl;
     this.tokenSource = tokenSource;
     this.fetcher = fetcher ?? ((input, init) => globalThis.fetch(input, init));
@@ -107,6 +115,7 @@ export class ApiClient {
     return new ApiClient({
       baseUrl: this.baseUrl,
       tokenSource: this.tokenSource,
+      onWorkspaceMismatch: this.onWorkspaceMismatch,
       fetcher: (input, init) => {
         const headers = new Headers(init?.headers);
         headers.set(name, value);
@@ -206,10 +215,25 @@ export class ApiClient {
     consume: (response: Response) => Promise<T>,
     timeoutMs = REQUEST_TIMEOUT_MS,
   ): Promise<{ response: Response; body: T }> {
+    const generation = getSessionGeneration();
     const token = await this.getAccessToken(init.signal);
     return withRequestTimeout(
       async (signal) => {
         const response = await this.fetchResponse(path, init, signal, token);
+        // Downloads and embedded modules also receive JSON denials. Inspect
+        // only the denial and leave the original response for the consumer.
+        if (
+          this.onWorkspaceMismatch &&
+          token &&
+          response.status === 403 &&
+          isJsonMediaType(responseMediaType(response))
+        ) {
+          const details = await response
+            .clone()
+            .json()
+            .catch(() => null);
+          this.checkWorkspaceMismatch(path, details, signal, generation);
+        }
         const body = await consume(response);
         return { response, body };
       },
@@ -224,6 +248,7 @@ export class ApiClient {
     timeoutMs = REQUEST_TIMEOUT_MS,
     { expectedSuccessStatus }: ApiResponseOptions = {},
   ): Promise<T> {
+    const generation = getSessionGeneration();
     let rejectedResponse:
       { status: number; statusText: string; retryAt?: number } | undefined;
     try {
@@ -262,6 +287,8 @@ export class ApiClient {
           if (!response.ok) {
             const envelope = body as ApiErrorEnvelope | null;
             const serverError = envelope?.error;
+            if (response.status === 403 && token)
+              this.checkWorkspaceMismatch(path, body, signal, generation);
             throw new ApiClientError(
               response.status,
               serverError && typeof serverError === "object"
@@ -301,6 +328,26 @@ export class ApiClient {
       }
       throw error;
     }
+  }
+
+  private checkWorkspaceMismatch(
+    path: string,
+    details: unknown,
+    signal: AbortSignal,
+    generation: number,
+  ) {
+    const error = (details as ApiErrorEnvelope | null)?.error;
+    if (
+      this.onWorkspaceMismatch &&
+      typeof error === "object" &&
+      error?.code === "TENANT_HOST_MISMATCH" &&
+      !signal.aborted &&
+      !getSessionReadsPaused() &&
+      generation === getSessionGeneration() &&
+      new URL(requestUrl(this.baseUrl, path)).origin ===
+        new URL(this.baseUrl).origin
+    )
+      this.onWorkspaceMismatch(details);
   }
 
   private async fetchResponse(

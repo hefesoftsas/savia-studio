@@ -1,5 +1,7 @@
 import "fake-indexeddb/auto";
+import { webcrypto } from "node:crypto";
 import { BetterAuthOAuthSession } from "@/auth/better-auth-oauth-session";
+import { createReactAdminAuthProvider } from "@/auth/react-admin-auth-provider";
 import { REQUEST_TIMEOUT_MS } from "@/api/request-timeout";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -32,10 +34,55 @@ function remote() {
   } as unknown as AuthSession;
 }
 afterEach(async () => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   await clearSessionCache("test");
 });
 describe("offline workspace session lease", () => {
+  it.each([
+    [403, "TENANT_HOST_MISMATCH"],
+    [401, "IMPERSONATION_EXPIRED"],
+  ] as const)(
+    "preserves a pending %s navigation through React Admin's automatic logout",
+    async (status, code) => {
+      const apiUrl = "https://north.savia-preview.hefesoft.com";
+      const navigation = {
+        currentUrl: () => apiUrl + "/#/users",
+        redirect: vi.fn(),
+        replace: vi.fn(),
+        reload: vi.fn(),
+      };
+      const fetcher = vi.fn(async () =>
+        Response.json(
+          { error: { code }, expectedHost: "savia-preview.hefesoft.com" },
+          { status },
+        ),
+      );
+      const remote = new BetterAuthOAuthSession({
+        apiUrl,
+        navigation,
+        fetcher,
+      });
+      const session = createLocalSession(remote, "test");
+      const onLogout = vi.fn();
+      const provider = createReactAdminAuthProvider(session, { onLogout });
+      expect(session.workspaceNavigationPending).toBe(false);
+      await expect(provider.checkAuth({})).rejects.toMatchObject({ code });
+      expect(session.workspaceNavigationPending).toBe(true);
+      // The required-auth catch-all calls logout without the checkAuth error.
+      await expect(provider.logout({})).resolves.toBe(false);
+      await provider.login({});
+      expect(onLogout).not.toHaveBeenCalled();
+      expect(navigation.redirect).not.toHaveBeenCalled();
+      if (status === 403)
+        expect(navigation.replace).toHaveBeenCalledExactlyOnceWith(
+          "https://savia-preview.hefesoft.com/#/users",
+        );
+      else expect(navigation.reload).toHaveBeenCalledOnce();
+      expect(fetcher).toHaveBeenCalledOnce();
+    },
+  );
+
   async function refreshFailure(response?: Response): Promise<unknown> {
     vi.useFakeTimers();
     try {
@@ -682,4 +729,100 @@ it("discards an early success revoked by another tab before the first local chec
   await expect(
     createLocalSession(offline, "test").checkSession(),
   ).rejects.toThrow("Conecta");
+});
+
+it("leaves identity verification and lease creation to the destination after a cross-host callback", async () => {
+  const api = remote();
+  const callback = { returnOrigin: "https://north.savia.hefesoft.com" };
+  vi.mocked(api.handleCallback).mockResolvedValue(callback);
+  const verify = vi.fn();
+  await expect(
+    createLocalSession(api, "test", verify).handleCallback(),
+  ).resolves.toEqual(callback);
+  expect(verify).not.toHaveBeenCalled();
+  expect(api.getIdentity).not.toHaveBeenCalled();
+  expect(api.getPermissions).not.toHaveBeenCalled();
+});
+
+it("never restores an impersonated profile or the preceding user offline", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  await createLocalSession(remote(), "test").checkSession();
+  const api = remote();
+  const target = {
+    id: "target",
+    fullName: "Target",
+    impersonation: {
+      sessionId: "session",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  };
+  vi.mocked(api.getIdentity).mockResolvedValue(target);
+  const verify = vi.fn();
+  const session = createLocalSession(api, "test", verify);
+  await session.checkSession();
+  await expect(session.getIdentity()).resolves.toEqual(target);
+  await expect(session.getPermissions()).resolves.toEqual(permissions);
+  expect(verify).toHaveBeenCalledOnce();
+  await expect(session.checkOfflineLease!("target")).rejects.toBeDefined();
+  expect(await readVerificationScope("test")).not.toContain("target");
+  expect(await readVerificationScope("test")).not.toContain("session");
+  const offline = remote();
+  vi.mocked(offline.checkSession).mockRejectedValue(
+    new TypeError("Failed to fetch"),
+  );
+  await expect(
+    createLocalSession(offline, "test").checkSession(),
+  ).rejects.toBeDefined();
+});
+
+it("lets two tabs verify the same view without invalidating one another", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  await createLocalSession(remote(), "test").checkSession();
+  const identity = {
+    id: "target",
+    fullName: "Target",
+    impersonation: {
+      sessionId: "shared-view-id",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  };
+  const tabs = [remote(), remote()].map((api) => {
+    vi.mocked(api.getIdentity).mockResolvedValue(identity);
+    const verify = vi.fn();
+    return { session: createLocalSession(api, "test", verify), verify };
+  });
+  await Promise.all(tabs.map(({ session }) => session.checkSession()));
+  const scope = await readVerificationScope("test");
+  expect(scope).not.toContain("shared-view-id");
+  expect(scope).not.toContain("target");
+  for (const { session, verify } of tabs) {
+    await expect(session.getIdentity()).resolves.toEqual(identity);
+    await expect(session.getPermissions()).resolves.toEqual(permissions);
+    expect(verify).toHaveBeenCalledOnce();
+    await expect(session.checkOfflineLease!("target")).rejects.toBeDefined();
+  }
+});
+
+it("rejects a late impersonation check after another tab signs out", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const api = remote();
+  vi.mocked(api.getIdentity).mockResolvedValue({
+    id: "target",
+    fullName: "Target",
+    impersonation: {
+      sessionId: "old-view-id",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  });
+  let finish!: () => void;
+  const verify = vi.fn(
+    () => new Promise<void>((resolve) => (finish = resolve)),
+  );
+  const pending = createLocalSession(api, "test", verify).checkSession();
+  await vi.waitFor(() => expect(verify).toHaveBeenCalledOnce());
+  await createLocalSession(remote(), "test").logout();
+  const loggedOut = await readVerificationScope("test");
+  finish();
+  await expect(pending).rejects.toThrow("session changed");
+  expect(await readVerificationScope("test")).toBe(loggedOut);
 });

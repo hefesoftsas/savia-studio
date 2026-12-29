@@ -3,6 +3,7 @@ import { isModuleLoadError } from "@/pwa/deployment-recovery";
 import type { ErrorInfo } from "react";
 import { useTranslate } from "ra-core";
 import { Button } from "@/components/ui/button";
+import { workspaceRedirectUrl } from "@/auth/workspace-navigation";
 import { ApiClientError } from "@/api/api-client";
 
 export function TenantHostMismatchError({
@@ -16,8 +17,8 @@ export function TenantHostMismatchError({
   const translate = useTranslate();
   const isMismatch =
     error instanceof ApiClientError && error.code === "TENANT_HOST_MISMATCH";
-  const expectedHost = isMismatch
-    ? (error.details as { expectedHost?: string } | undefined)?.expectedHost
+  const destination = isMismatch
+    ? workspaceRedirectUrl(new URL(window.location.href), error.details)
     : undefined;
 
   if (isModuleLoadError(error)) return <DeploymentRecovery />;
@@ -51,17 +52,17 @@ export function TenantHostMismatchError({
               _: "Para continuar, abre el enlace del espacio de trabajo de tu organización.",
             })}
           </p>
-          {expectedHost && (
+          {destination && (
             <div className="pt-2">
               <a
-                href={`https://${expectedHost}/#/my-day`}
+                href={destination}
                 className="flex min-h-11 w-full flex-col items-center justify-center gap-1 rounded-md bg-primary px-4 py-3 font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 {translate("savia.errors.goToWorkspace", {
                   _: "Abrir mi espacio",
                 })}{" "}
                 <bdi dir="ltr" className="max-w-full text-sm font-normal">
-                  {expectedHost}
+                  {new URL(destination).hostname}
                 </bdi>
               </a>
             </div>

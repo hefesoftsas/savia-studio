@@ -211,6 +211,9 @@ After social sign-in or SSO, **Continue to Savia** also retries a failed
 continuation with the original signed request. If the SSO session has ended,
 the login page restarts authorization for the original destination.
 Tenant discovery on the sign-in email field only remembers confirmed results.
+It helps the user find the right sign-in options. The server determines the
+workspace again from the authenticated account after password, SSO or social
+sign-in, even when the email lookup never ran.
 A dedicated workspace redirect requires a configured tenant domain. Sign-in
 on the local development host or an isolated branch Preview continues on the
 current origin.
@@ -268,7 +271,10 @@ requirements; the link does not create a different session or grant.
 
 Profile refresh and background route reads do not re-enter the application boot
 splash. Actual principal replacement rotates the authenticated subtree and
-discards previous-owner state. Dedicated tenant lookup has a separate boundary:
+discards previous-owner state. Before authentication, the page title uses
+public branding or the hostname. It observes the authenticated layout's
+workspace lookup without starting its own private request. Dedicated tenant
+lookup has a separate boundary:
 its initial failure offers retry and prevents protected default-scope reads while
 keeping sign-in available. See [stable background refresh](background-refresh.md)
 for read retention and authorization-denial rules.
@@ -278,15 +284,31 @@ makes the workspace inert while server sign-out and cleanup finish. The workspac
 stays mounted so pending auth work can complete. The transition adds no artificial
 delay, respects reduced motion, and releases its busy state if sign-out fails.
 Automatic access failures do not display this explicit sign-out transition.
+If the signed-out route mounts during sign-out, the original action owns the
+redirect and starts only one authorization request.
 
 On a callback URL containing an OAuth code and state, early access-token reads
 join the single callback exchange before attempting renewal. A background read
 must not start a refresh against the canonical callback origin while a tenant
-login is being exchanged. The session still returns to the initiating tenant.
+login is being exchanged. If the verified workspace is on another host, the
+browser replaces the callback URL and verifies the session on that host before
+saving a local identity. A route from another tenant is discarded. During
+impersonation, the browser never saves an offline identity for the target.
+Entering and exiting impersonation invalidate outstanding reads, then reload
+the document so renewal can verify the new owner and host. While that redirect
+is pending, React Admin's automatic logout cannot start a competing sign-in.
+Browsers with Web Locks serialize renewals across tabs on the same origin.
+Each tab waits for the preceding response to update the shared cookie before
+renewing. The wait counts toward the existing request deadline. Tabs in the
+same impersonation share an opaque revocation marker. Each tab still verifies
+its own identity online.
 
-When a same-origin or recognized public-origin refresh request has no renewal
-cookie, the API returns 401 without looking up OAuth client metadata from the
-auth worker. Other cross-origin clients retain configured-client CORS validation.
+A browser visiting another workspace receives a `TENANT_HOST_MISMATCH` response
+with its assigned hostname when the API can verify a live session binding.
+The browser replaces the incorrect URL within the same deployment. It discards
+record identifiers and query parameters from the previous workspace. A request
+without a usable session receives 401. Other cross-origin clients retain
+configured-client CORS validation.
 This avoids a provider initialization delay before an inevitable login redirect.
 
 The auth worker reports `auth_schema`, `auth_bootstrap` and `auth_dispatch`

@@ -8,6 +8,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useGetIdentity } from "ra-core";
 import { ImpersonationBanner } from "./impersonation-banner";
+import {
+  getPrincipalGeneration,
+  getSessionGeneration,
+} from "@/auth/session-generation";
 import { AppServicesProvider } from "@/features/assistant/assistant-context";
 import type { AppServices } from "@/app-services";
 
@@ -21,6 +25,7 @@ vi.mock("ra-core", async (importOriginal) => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -93,6 +98,9 @@ describe("ImpersonationBanner", () => {
     expect(screen.getByText(/Ana Abogada/)).toBeInTheDocument();
     expect(screen.getByText(/Savia Admin/)).toBeInTheDocument();
 
+    const before = getSessionGeneration();
+    const boundary = getPrincipalGeneration();
+    const replace = vi.spyOn(window.history, "replaceState");
     fireEvent.click(screen.getByRole("button", { name: /Exit view/i }));
 
     await waitFor(() =>
@@ -101,6 +109,59 @@ describe("ImpersonationBanner", () => {
       }),
     );
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(replace).toHaveBeenCalledWith(
+      null,
+      "",
+      window.location.pathname + "#/users",
+    );
+    expect(replace).toHaveBeenCalledBefore(reload);
+    expect(getSessionGeneration()).toBe(before + 1);
+    // Remounting React Admin here can initiate a second OAuth authorization.
+    expect(getPrincipalGeneration()).toBe(boundary);
+  });
+
+  it("rechecks an idle impersonation at its server expiry", async () => {
+    vi.useFakeTimers();
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    vi.mocked(useGetIdentity).mockReturnValue({
+      data: {
+        id: "member",
+        fullName: "Member",
+        impersonation: {
+          expiresAt: new Date(Date.now() + 30_000).toISOString(),
+          actor: { displayName: "Admin" },
+        },
+      },
+    } as never);
+    render(<ImpersonationBanner />);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks the owner when history restores a cached workspace", () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    vi.mocked(useGetIdentity).mockReturnValue({
+      data: { id: "member" },
+    } as never);
+    render(<ImpersonationBanner />);
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: false }),
+    );
+    expect(reload).not.toHaveBeenCalled();
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("reloads when another tab broadcasts an impersonation change", async () => {

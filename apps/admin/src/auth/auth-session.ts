@@ -93,6 +93,8 @@ export class OAuthCallbackError extends Error {
 }
 
 export interface AuthSession {
+  /** The session has already started a verified host change or a reload. */
+  readonly workspaceNavigationPending?: boolean;
   login(destination?: AdminResume): Promise<void>;
   logout(): Promise<string>;
   getAuthorizeUrl(): string;

@@ -192,7 +192,7 @@ function mount(
 }
 
 it.each([403, 404])(
-  "lets users choose another organization if Bookings settings return HTTP %s",
+  "offers retry without another organization link when Bookings settings return HTTP %s",
   async (status) => {
     const get = vi
       .fn()
@@ -211,12 +211,10 @@ it.each([403, 404])(
       })
       .mockResolvedValue({ data: [] });
     mount({ get }, 42, "/bookings?tab=reservations&date=2026-11-25&ignored=1");
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
     expect(
-      await screen.findByRole("link", { name: "Choose another organization" }),
-    ).toHaveAttribute(
-      "href",
-      "https://savia-preview.hefesoft.com/#/bookings?tab=reservations&date=2026-11-25",
-    );
+      screen.queryByRole("link", { name: "Choose another organization" }),
+    ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
       await screen.findByRole("heading", { name: "Reservations" }),
@@ -250,7 +248,7 @@ it("does not loop to a same-host picker on an unknown dedicated hostname", async
   ).not.toBeInTheDocument();
 });
 
-it("offers workspace recovery when access is lost after Bookings settings load", async () => {
+it("offers retry when access is lost after Bookings settings load", async () => {
   const get = vi
     .fn()
     .mockResolvedValueOnce({
@@ -267,12 +265,10 @@ it("offers workspace recovery when access is lost after Bookings settings load",
       new ApiClientError(403, "FORBIDDEN", "Reservation access denied"),
     );
   mount({ get }, 42, "/bookings?tab=reservations&date=2026-11-25");
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
   expect(
-    await screen.findByRole("link", { name: "Choose another organization" }),
-  ).toHaveAttribute(
-    "href",
-    "https://savia-preview.hefesoft.com/#/bookings?tab=reservations&date=2026-11-25",
-  );
+    screen.queryByRole("link", { name: "Choose another organization" }),
+  ).toBeNull();
   expect(
     screen.queryByRole("heading", { name: "Reservations" }),
   ).not.toBeInTheDocument();
@@ -1326,9 +1322,10 @@ it("hides loaded reservations when access is revoked during a refresh", async ()
   expect(await screen.findByText("Saved customer")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
   expect(
-    await screen.findByRole("link", { name: "Choose another organization" }),
-  ).toBeVisible();
+    screen.queryByRole("link", { name: "Choose another organization" }),
+  ).toBeNull();
   expect(screen.queryByText("Saved customer")).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "Load more reservations" }),

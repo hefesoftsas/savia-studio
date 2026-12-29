@@ -80,7 +80,7 @@ integrations may need additional scopes. Local development forwards every
 
 ## Tenant connection flow
 
-On the platform host, a platform administrator can open **My Connections → WhatsApp** and select a workspace. The selected workspace is kept in the page URL. Savia loads the signed-in administrator's WhatsApp connection for that workspace. On a dedicated workspace host, Savia uses the workspace associated with the hostname.
+Open **My Connections → WhatsApp** on the member's assigned workspace host. During impersonation, the connection belongs to the member being viewed. In local development, a platform administrator can select a workspace on the loopback host. The selected workspace is kept in the page URL.
 
 Every mutation requires an explicit `agencyId` naming the selected tenant.
 Membership alone never selects a tenant implicitly, and a platform role does

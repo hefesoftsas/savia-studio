@@ -5,7 +5,15 @@ import {
   type AdminResume,
 } from "@savia/tenant-host/admin-resume";
 import { adminAuthorizeUrl } from "./admin-authorize-url";
-import { getSessionGeneration, rotateSessionScope } from "./session-generation";
+import {
+  callbackWorkspaceOrigin,
+  workspaceRedirectUrl,
+} from "./workspace-navigation";
+import {
+  getSessionGeneration,
+  PRINCIPAL_RELOAD_EVENT,
+  rotateSessionScope,
+} from "./session-generation";
 import { isOfflineError } from "../offline/offline-error";
 import { REQUEST_TIMEOUT_MS, withRequestTimeout } from "../api/request-timeout";
 import { OAuthCallbackError, StaleIdentityError } from "./auth-session";
@@ -20,6 +28,8 @@ import type {
 export type BrowserNavigation = {
   currentUrl(): string;
   redirect(url: string): void;
+  replace?(url: string): void;
+  reload?(): void;
 };
 
 export type BetterAuthOAuthSettings = {
@@ -35,7 +45,7 @@ type OAuthTokenResponse = {
   token_type?: unknown;
 };
 
-type OAuthErrorPayload = { error?: { message?: unknown } };
+type OAuthErrorPayload = { error?: { code?: unknown; message?: unknown } };
 
 type CallbackDestination = {
   returnOrigin?: unknown;
@@ -146,13 +156,9 @@ function defaultNavigation(): BrowserNavigation {
   return {
     currentUrl: () => window.location.href,
     redirect: (url) => window.location.assign(url),
+    replace: (url) => window.location.replace(url),
+    reload: () => window.location.reload(),
   };
-}
-
-async function responseMessage(response: Response): Promise<string> {
-  const payload = (await response.json().catch(() => undefined)) as
-    OAuthErrorPayload | undefined;
-  return oauthErrorMessage(response, payload);
 }
 
 function oauthErrorMessage(
@@ -220,6 +226,7 @@ export class BetterAuthOAuthSession implements AuthSession {
   private authenticationRequests = new AbortController();
 
   private refreshAllowed = true;
+  private navigationError?: Error;
 
   private identityPromise: Promise<SaviaIdentity> | null = null;
 
@@ -243,9 +250,12 @@ export class BetterAuthOAuthSession implements AuthSession {
 
   private readonly fetcher: typeof fetch;
 
+  private readonly refreshUrl: string;
+
   private readonly navigation: BrowserNavigation;
 
   constructor(private readonly settings: BetterAuthOAuthSettings) {
+    this.refreshUrl = requestUrl(settings.apiUrl, "/api/auth/admin/refresh");
     const fetcher =
       settings.fetcher ?? ((input, init) => globalThis.fetch(input, init));
     this.fetcher = async (input, init) => {
@@ -253,12 +263,23 @@ export class BetterAuthOAuthSession implements AuthSession {
       try {
         return await withRequestTimeout(
           async (signal) => {
-            const response = await fetcher(input, { ...init, signal });
-            received.response = response;
-            // Auth responses are small JSON payloads. Read a clone before
-            // resolving so a stalled body is covered by the same deadline.
-            if (response.body) await response.clone().arrayBuffer();
-            return response;
+            const send = async () => {
+              const response = await fetcher(input, { ...init, signal });
+              received.response = response;
+              // Auth responses are small JSON payloads. Read a clone before
+              // resolving so a stalled body is covered by the same deadline.
+              if (response.body) await response.clone().arrayBuffer();
+              return response;
+            };
+            // Impersonation reloads every tab on this origin. Let the first
+            // response rotate or move the shared cookie before the next POST.
+            const locks =
+              input === this.refreshUrl
+                ? globalThis.navigator?.locks
+                : undefined;
+            return locks?.request
+              ? locks.request("savia:admin-refresh", { signal }, send)
+              : send();
           },
           REQUEST_TIMEOUT_MS,
           init?.signal,
@@ -283,6 +304,11 @@ export class BetterAuthOAuthSession implements AuthSession {
     };
     this.navigation = settings.navigation ?? defaultNavigation();
     if (typeof window !== "undefined") {
+      window.addEventListener(
+        PRINCIPAL_RELOAD_EVENT,
+        () => this.stopForNavigation(new StaleIdentityError()),
+        { once: true },
+      );
       window.addEventListener("savia:identity-changed", () => {
         this.startupProof = undefined;
         this.identityPromise = null;
@@ -292,6 +318,10 @@ export class BetterAuthOAuthSession implements AuthSession {
         this.avatarLoaded = false;
       });
     }
+  }
+
+  get workspaceNavigationPending() {
+    return Boolean(this.navigationError);
   }
 
   getAuthorizeUrl(destination?: AdminResume): string {
@@ -324,6 +354,7 @@ export class BetterAuthOAuthSession implements AuthSession {
   }
 
   async clearSession(): Promise<void> {
+    this.navigationError = undefined;
     this.authenticationRequests.abort();
     this.authenticationRequests = new AbortController();
     this.principalId = undefined;
@@ -427,6 +458,7 @@ export class BetterAuthOAuthSession implements AuthSession {
   }
 
   async getAccessToken(): Promise<string | null> {
+    if (this.navigationError) throw this.navigationError;
     const { signal } = this.authenticationRequests;
     const initial = this.initialRefresh;
     if (initial) {
@@ -639,11 +671,19 @@ export class BetterAuthOAuthSession implements AuthSession {
     const payload = (await response.json()) as OAuthTokenResponse &
       CallbackDestination;
     signal.throwIfAborted();
-    this.applyToken(readToken(payload));
-    const returnOrigin =
-      typeof payload.returnOrigin === "string"
-        ? payload.returnOrigin
-        : undefined;
+    const returnOrigin = callbackWorkspaceOrigin(
+      callback,
+      payload.returnOrigin,
+    );
+    if (payload.returnOrigin !== undefined && !returnOrigin)
+      throw new Error("Savia returned an invalid workspace destination.");
+    if (returnOrigin && returnOrigin !== callback.origin) {
+      // The destination has its own HttpOnly renewal cookie. Do not open an
+      // identity, start private reads or persist a lease on the callback host.
+      this.refreshAllowed = false;
+    } else {
+      this.applyToken(readToken(payload));
+    }
     const resume = readCallbackResume(payload);
     return {
       returnOrigin,
@@ -680,18 +720,16 @@ export class BetterAuthOAuthSession implements AuthSession {
       if (offline) throw offline.error;
       this.offlineRefresh = undefined;
       const { signal } = this.authenticationRequests;
+      const generation = getSessionGeneration();
       this.refreshPromise = (async () => {
         let response: Response;
         try {
-          response = await this.fetcher(
-            requestUrl(this.settings.apiUrl, "/api/auth/admin/refresh"),
-            {
-              method: "POST",
-              signal,
-              credentials: "include",
-              headers: { Accept: "application/json" },
-            },
-          );
+          response = await this.fetcher(this.refreshUrl, {
+            method: "POST",
+            signal,
+            credentials: "include",
+            headers: { Accept: "application/json" },
+          });
         } catch (exception) {
           if (signal.aborted) return;
           // The network dropped mid-refresh: keep the stale token instead
@@ -718,9 +756,10 @@ export class BetterAuthOAuthSession implements AuthSession {
             this.scopes.clear();
             this.refreshAllowed = false;
           }
-          throw Object.assign(new Error(await responseMessage(response)), {
-            status: response.status,
-          });
+          throw await this.sessionError(
+            response,
+            () => !signal.aborted && generation === getSessionGeneration(),
+          );
         }
         const payload = (await response.json()) as OAuthTokenResponse;
         if (!signal.aborted) this.applyToken(readToken(payload));
@@ -729,6 +768,101 @@ export class BetterAuthOAuthSession implements AuthSession {
       });
     }
     await this.refreshPromise;
+  }
+
+  private async sessionError(response: Response, isCurrent: () => boolean) {
+    const payload = (await response.json().catch(() => undefined)) as
+      OAuthErrorPayload | undefined;
+    const code = payload?.error?.code;
+    const error = Object.assign(
+      new Error(oauthErrorMessage(response, payload)),
+      {
+        status: response.status,
+        code,
+      },
+    );
+    if (isCurrent()) {
+      if (response.status === 403 && code === "TENANT_HOST_MISMATCH")
+        this.redirectToWorkspace(payload);
+      if (
+        response.status === 401 &&
+        code === "IMPERSONATION_EXPIRED" &&
+        this.navigation.reload
+      ) {
+        // The server cleared the expired cookie. A new document must verify
+        // the owner before doing anything with the administrator's privileges.
+        this.stopForNavigation(error);
+        this.navigation.reload();
+      }
+    }
+    return this.navigationError ?? error;
+  }
+
+  /** A private read can detect a transfer while the renewal cookie is still
+   * bound to this origin. Let renewal move it before opening the new host.
+   * Clearing the bearer makes simultaneous reads join that same renewal.
+   */
+  async recheckWorkspace(details: unknown) {
+    if (
+      this.navigationError ||
+      !this.accessToken ||
+      !workspaceRedirectUrl(new URL(this.navigation.currentUrl()), details)
+    )
+      return;
+    const { signal } = this.authenticationRequests;
+    const generation = getSessionGeneration();
+    this.accessToken = null;
+    this.scopes.clear();
+    this.lastKnownPermissions = undefined;
+    try {
+      await this.refreshAccessToken();
+    } catch {
+      // A verified mismatch or expired impersonation already navigated.
+      // A transport failure can still use the validated, credential-free hint.
+      if (!signal.aborted && generation === getSessionGeneration())
+        this.redirectToWorkspace(details);
+      return;
+    }
+    if (
+      signal.aborted ||
+      generation !== getSessionGeneration() ||
+      this.navigationError
+    )
+      return;
+    // The cookie still belongs here, e.g. another tab switched accounts.
+    // Recheck the owner before mounting anything with the new grant.
+    if (this.navigation.reload) {
+      this.stopForNavigation(new Error("Recheck the workspace owner."));
+      this.navigation.reload();
+    }
+  }
+
+  private redirectToWorkspace(details: unknown) {
+    if (this.navigationError) return;
+    const target = workspaceRedirectUrl(
+      new URL(this.navigation.currentUrl()),
+      details,
+    );
+    if (!target) return;
+    this.stopForNavigation(
+      Object.assign(new Error("Open the assigned workspace."), {
+        status: 403,
+        code: "TENANT_HOST_MISMATCH",
+      }),
+    );
+    (this.navigation.replace ?? this.navigation.redirect)(target);
+  }
+
+  private stopForNavigation(error: Error) {
+    // Prevent later React Admin checks from racing the replacement with logout.
+    this.navigationError = Object.assign(error, {
+      redirectTo: false,
+      logoutUser: false,
+    });
+    this.accessToken = null;
+    this.refreshAllowed = false;
+    this.scopes.clear();
+    this.lastKnownPermissions = undefined;
   }
 
   private applyToken(token: {
@@ -821,9 +955,12 @@ export class BetterAuthOAuthSession implements AuthSession {
       const pending = (startupResponse ?? this.requestIdentity(accessToken))
         .then(async (response): Promise<SaviaIdentity> => {
           if (!response.ok)
-            throw Object.assign(new Error(await responseMessage(response)), {
-              status: response.status,
-            });
+            throw await this.sessionError(
+              response,
+              () =>
+                this.identityPromise === pending &&
+                requestGeneration === getSessionGeneration(),
+            );
           const identity = ((await response.json()) as IdentityResponse).data;
           if (
             this.identityPromise !== pending ||

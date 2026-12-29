@@ -263,11 +263,10 @@ describe("App", () => {
     },
   );
 
-  it("opens the hosted platform Bookings picker with the requested view", async () => {
+  it("keeps hosted platform administrators out of the commercial Bookings picker", async () => {
     const originalUrl = window.location.href;
-    const query = "tab=reservations&date=2026-11-25&tenantId=42";
     jsdom.reconfigure({
-      url: `https://savia-preview.hefesoft.com/#/bookings?${query}`,
+      url: "https://savia-preview.hefesoft.com/#/bookings?tab=reservations&tenantId=42",
     });
     try {
       const services = createServices();
@@ -275,55 +274,88 @@ describe("App", () => {
         canManageIdentity: true,
         memberships: [],
       });
-      const get = vi.mocked(services.apiClient.get);
-      const fallback = get.getMockImplementation()!;
-      get.mockImplementation((path, options) => {
-        if (path === "/v1/tenants")
-          return Promise.resolve({
-            data: [
-              {
-                id: 42,
-                name: "Clinic fixture",
-                idSlug: "clinic-fixture",
-                kind: "commercial",
-                isActive: true,
-              },
-              {
-                id: 43,
-                name: "Restricted clinic",
-                idSlug: "restricted-clinic",
-                kind: "commercial",
-                isActive: true,
-              },
-            ],
-          }) as ReturnType<typeof get>;
-        return fallback(path, options);
-      });
       render(<App services={services} />);
-
-      expect(
-        await screen.findByRole(
-          "link",
-          { name: /Clinic fixture/ },
-          { timeout: 5000 },
-        ),
-      ).toHaveAttribute(
-        "href",
-        "https://clinic-fixture.savia-preview.hefesoft.com/#/bookings?tab=reservations&date=2026-11-25",
-      );
-      expect(window.location.hash).toBe(`#/bookings?${query}`);
-      expect(
-        screen.queryByRole("link", { name: /Restricted clinic/ }),
-      ).toBeNull();
-      expect(get).not.toHaveBeenCalledWith(
+      await waitFor(() => expect(window.location.hash).toBe("#/tenants"));
+      expect(services.apiClient.get).not.toHaveBeenCalledWith(
         "/v1/tenants/42/booking",
         expect.anything(),
       );
+      expect(screen.queryByRole("link", { name: /Clinic fixture/ })).toBeNull();
     } finally {
       cleanup();
       jsdom.reconfigure({ url: originalUrl });
     }
   });
+
+  it("waits for authentication before reading the tenant for the page title", async () => {
+    const originalUrl = window.location.href;
+    jsdom.reconfigure({
+      url: "https://clinic.savia-preview.hefesoft.com/#/account",
+    });
+    try {
+      const services = createServices();
+      let finish!: () => void;
+      vi.mocked(services.authProvider.checkAuth).mockReturnValue(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const get = vi.mocked(services.apiClient.get);
+      const fallback = get.getMockImplementation()!;
+      get.mockImplementation((path, options) =>
+        path === "/v1/tenants/current"
+          ? (Promise.resolve({
+              data: { id: 42, kind: "commercial", name: "Clinic North" },
+            }) as ReturnType<typeof get>)
+          : fallback(path, options),
+      );
+      const tenantReads = () =>
+        get.mock.calls.filter(([path]) => path === "/v1/tenants/current");
+      render(<App services={services} />);
+      await waitFor(() =>
+        expect(services.authProvider.checkAuth).toHaveBeenCalled(),
+      );
+      expect(tenantReads()).toHaveLength(0);
+      await act(async () => finish());
+      await waitFor(() => expect(document.title).toBe("Clinic North | Savia"));
+      expect(tenantReads()).toHaveLength(1);
+    } finally {
+      cleanup();
+      jsdom.reconfigure({ url: originalUrl });
+    }
+  });
+
+  it.each(["tenantId=43", "tenantId=42&tenantId=43"])(
+    "replaces a conflicting tenant selector on a dedicated host (%s)",
+    async (query) => {
+      const originalUrl = window.location.href;
+      jsdom.reconfigure({
+        url: `https://clinic.savia-preview.hefesoft.com/#/bookings?${query}`,
+      });
+      try {
+        const services = createServices();
+        const get = vi.mocked(services.apiClient.get);
+        const fallback = get.getMockImplementation()!;
+        get.mockImplementation((path, options) =>
+          path === "/v1/tenants/current"
+            ? (Promise.resolve({
+                data: { id: 42, kind: "commercial", name: "Clinic" },
+              }) as ReturnType<typeof get>)
+            : fallback(path, options),
+        );
+        render(<App services={services} />);
+        await waitFor(() => expect(window.location.hash).toBe("#/my-day"));
+        expect(
+          get.mock.calls.some(([path]) =>
+            /^\/v1\/tenants\/\d+\/booking/.test(path),
+          ),
+        ).toBe(false);
+      } finally {
+        cleanup();
+        jsdom.reconfigure({ url: originalUrl });
+      }
+    },
+  );
 
   it("keeps the Bookings destination when the workspace options check requires sign-in", async () => {
     const services = createServices();
