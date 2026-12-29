@@ -118,6 +118,10 @@ it("hands off only the selected form and compares only active, explicitly shared
     enabled: true,
     access: "public",
     operations: [open.id, compare.id],
+    toolAliases: {
+      [open.id]: "Cotizar mi vehículo",
+      [compare.id]: "Comparar mis seguros",
+    },
   });
   expect(create.status, await create.clone().text()).toBe(200);
   const url = base + "/mcp/" + ((await create.json()) as any).data.id;
@@ -125,19 +129,30 @@ it("hands off only the selected form and compares only active, explicitly shared
     (await publicMcp(url, "tools/call", { name, arguments: args })).text;
   const list = (await publicMcp(url, "tools/list")).text;
   expect(list).toContain("Vehicle quotes");
+  expect(list).toContain("cotizar_mi_vehiculo");
+  expect(list).toContain("Cotizar mi vehículo");
+  expect(list).toContain("comparar_mis_seguros");
+  expect(list).toContain("Comparar mis seguros");
+  expect(list).toContain("No solicites datos personales");
+  expect(list).not.toContain(open.name);
+  expect(list).not.toContain(compare.name);
   for (const value of [form.token, own.url, other.url, "provider-secret"])
     expect(list).not.toContain(value);
   const link = await run(open.name, {});
   expect(link).toContain(form.url);
+  expect(await run("cotizar_mi_vehiculo", {})).toContain(form.url);
   expect(link).not.toContain("provider-secret");
   expect(await run(open.name, { name: "Ada" })).toContain(
     "Invalid tool arguments",
   );
   expect(execute).not.toHaveBeenCalled();
   const check = (reportUrl: string, consent = true) =>
-    run(compare.name, { reportUrl, consent });
+    run("comparar_mis_seguros", { reportUrl, consent });
   const prices = await check(own.url);
   expect(prices).toContain("Local provider");
+  expect(
+    await run(compare.name, { reportUrl: own.url, consent: true }),
+  ).toContain("Local provider");
   expect(prices.indexOf("125000")).toBeGreaterThan(0);
   expect(prices.indexOf("125000")).toBeLessThan(prices.indexOf("250000"));
   for (const privateValue of [
@@ -169,6 +184,7 @@ it("hands off only the selected form and compares only active, explicitly shared
     .bind(new Date().toISOString(), form.id)
     .run();
   expect(await run(open.name, {})).toContain("Tool unavailable");
+  expect(await run("cotizar_mi_vehiculo", {})).toContain("Tool unavailable");
   expect((await publicMcp(url, "tools/list")).text).not.toContain(
     "Vehicle quotes",
   );

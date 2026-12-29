@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 import type { Tool } from "../src/tenant-mcp/catalog";
-import { indexTenantTools } from "../src/tenant-mcp/tool-directory";
+import {
+  indexTenantTools,
+  toolDescription,
+} from "../src/tenant-mcp/tool-directory";
+import { toolDisplayTitle } from "../src/tenant-mcp/tool-title";
 import { toolName } from "../src/tenant-mcp/tool-name";
 import { toolCallName } from "../src/tenant-mcp/tool-title";
 
@@ -26,6 +30,71 @@ function operation(
     ...override,
   };
 }
+
+it("names LaborApp projections only for the matching record-read binding", () => {
+  const plugin = "custom.laborapp-cases";
+  const read = operation(
+    "plugin:custom.laborapp-cases:1.0.94:case-summary:case-summary:read",
+    plugin,
+    {
+      path: "/v1/studio/9471/api/extensions/custom.laborapp-cases/record-reads/case-summary",
+      collection: "laborapp_cases",
+      description: "Only the approved case summary fields.",
+    },
+  );
+  const name = "consultar_resumen_del_expediente";
+  expect(toolCallName(read)).toBe(name);
+  expect(toolDisplayTitle(read)).toBe("Consultar resumen del expediente");
+  expect(toolDescription(read)).toBe(read.description);
+  for (const change of [
+    { plugin: "custom.laborapp-contact" },
+    { id: read.id.replace("case-summary:", "other:") },
+    { collection: "laborapp_contacts" },
+    { path: read.path.replace("record-reads", "actions") },
+    { write: true },
+  ]) {
+    const other = { ...read, ...change };
+    expect(indexTenantTools([other]).resolve(name)).toBeUndefined();
+  }
+});
+
+it("keeps record calls distinct from the guided proposal actions and other plugins", () => {
+  const plugin = "procurement.licitaciones-mcp";
+  const path = "/v1/studio/9471/api/records/procurement_projects";
+  const coreOperationId = "GET " + path;
+  const list = operation(
+    "plugin-record:" + plugin + ":1.1.1:" + coreOperationId,
+    plugin,
+    {
+      path,
+      method: "GET",
+      collection: "procurement_projects",
+      coreOperationId,
+      pluginRecord: true,
+    },
+  );
+  const guided = operation(
+    "solution:" + plugin + ":1.1.1:list-projects:read",
+    plugin,
+  );
+  const directory = indexTenantTools([list, guided]);
+  expect(directory.resolve("listar_proyectos_de_oferta")).toBe(list);
+  expect(directory.resolve(list.name)).toBe(list);
+  expect(
+    directory.resolve("listar_proyectos_de_licitacion_en_propuestas"),
+  ).toBe(guided);
+  expect(toolDescription(list)).not.toContain("9471");
+  for (const change of [
+    { plugin: "custom.another-plugin" },
+    { coreOperationId: "GET " + path + "/{id}" },
+    { collection: "unrelated" },
+    { path: path + "/{id}" },
+    { write: true },
+    { pluginRecord: undefined },
+  ]) {
+    expect(toolCallName({ ...list, ...change })).toBe(list.name);
+  }
+});
 
 it("keeps distinct public and signed-in actions even when they have the same title", () => {
   const labor = "custom.laborapp-contact";

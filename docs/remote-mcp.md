@@ -73,6 +73,46 @@ keep a stable suffix to identify their target. A plugin upgrade still
 requires review of versioned grants. The general MCP endpoint and the agent
 operation directory have their own identifiers.
 
+### Give an action a custom name
+
+In **Tenant settings → MCP servers**, open a server for editing, expand the
+plugin and select a tool. Choose **Set tool name** (**Asignar nombre**) below
+that tool. Enter the label you want people to see. Check **Call name**
+(**Nombre para llamadas**) before saving. The server URL and OAuth audience
+stay the same. Only managers who can edit that server can change these names.
+
+| Plugin | Example label | Call name | Scope of the example |
+| --- | --- | --- | --- |
+| LaborApp | Buscar mi abogado | `buscar_mi_abogado` | Public directory |
+| Licitaciones | Ver mis licitaciones | `ver_mis_licitaciones` | Signed-in project list |
+| Seguros | Ver mis cotizaciones | `ver_mis_cotizaciones` | Signed-in quote history |
+| Seguros | Cotizar mi vehículo | `cotizar_mi_vehiculo` | Open one published quote form |
+| Seguros | Comparar mis seguros | `comparar_mis_seguros` | Compare an explicitly shared report |
+
+To use Seguros privately, choose **Savia account (OAuth)** and the installed
+insurance plugin's **Listar cotizaciones de seguros** action. This reads
+existing records within the caller's permissions. It does not need a public
+form, call an insurer or calculate a new premium. Opening an application form
+and comparing an explicitly shared result require the corresponding separate
+published resources. The catalog also distinguishes LaborApp case summaries
+from complete records and guided proposals from raw project records.
+
+Start with a Latin letter and use up to 64 characters. Supported letters
+include Spanish accents and ñ. Spaces, hyphens, underscores and periods
+separate words. The preview uses lowercase ASCII letters, digits and
+underscores. Names must be unique on this server after conversion, including
+other selected tools' default and legacy names. Avoid personal data in a
+label. Anyone who can list the tool can see that label.
+
+The saved name belongs to the exact operation on that server, including any
+plugin version or form identifier. The MCP response advertises one entry with
+the new name and title. The action's description, input schema, consent checks
+and permissions still apply. Its original default and legacy call names
+continue to work while authorized. A replaced or cleared custom alias is no
+longer advertised or accepted as an alias. **Edit tool name → Use default
+name** restores the default when you save. Removing a tool removes its alias.
+Refreshing another server in the same workspace will not pick up the change.
+
 In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Manage**, open
 the installed plugin and select **Refresh tools** under **Manage app**.
 Check the app under **View details**. Start a new chat to use the updated

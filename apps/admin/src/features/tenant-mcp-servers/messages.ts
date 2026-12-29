@@ -54,6 +54,40 @@ export const tenantMcpMessages = {
     "Servidor personalizado",
   ],
   Tools: ["Herramientas", "Tools", "Ferramentas"],
+  "Set tool name": ["Asignar nombre", "Set tool name", "Definir nome"],
+  "Edit tool name": ["Editar nombre", "Edit tool name", "Editar nome"],
+  "Tool name (optional)": [
+    "Nombre de la herramienta (opcional)",
+    "Tool name (optional)",
+    "Nome da ferramenta (opcional)",
+  ],
+  "Use default name": [
+    "Usar nombre predeterminado",
+    "Use default name",
+    "Usar nome padrão",
+  ],
+  Done: ["Listo", "Done", "Concluído"],
+  "Call name": ["Nombre para llamadas", "Call name", "Nome para chamadas"],
+  "Tool name help": [
+    "Usa letras, números, espacios, puntos, guiones o guiones bajos. ChatGPT puede necesitar actualizar las herramientas después de guardar.",
+    "Use letters, numbers, spaces, periods, hyphens or underscores. ChatGPT may need to refresh tools after saving.",
+    "Use letras, números, espaços, pontos, hífens ou sublinhados. O ChatGPT pode precisar atualizar as ferramentas após salvar.",
+  ],
+  "Invalid tool name": [
+    "Elige otro nombre válido que empiece con una letra y tenga hasta 64 caracteres.",
+    "Choose a valid name starting with a letter, up to 64 characters.",
+    "Escolha outro nome válido que comece com uma letra e tenha até 64 caracteres.",
+  ],
+  "Conflicting tool name": [
+    "Este nombre para llamadas ya lo usa otra herramienta seleccionada.",
+    "Another selected tool already uses this call name.",
+    "Outra ferramenta selecionada já usa este nome para chamadas.",
+  ],
+  "Review tool names": [
+    "Revisa los nombres de las herramientas antes de guardar.",
+    "Review tool names before saving.",
+    "Revise os nomes das ferramentas antes de salvar.",
+  ],
   "Show technical details": [
     "Mostrar detalles técnicos",
     "Show technical details",

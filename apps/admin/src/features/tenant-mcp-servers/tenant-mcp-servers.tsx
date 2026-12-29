@@ -1,4 +1,8 @@
 import { mcpHandlePattern } from "@savia/tenant-host/mcp-address";
+import {
+  mcpToolAliasIssue,
+  mcpToolAliasName,
+} from "@savia/studio-shared/mcp-tool-alias";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Copy, Plus, Server } from "lucide-react";
 import { ApiClientError, type ApiClient } from "@/api/api-client";
@@ -28,7 +32,21 @@ type Editor = TenantMcpServerInput & {
   preset: string;
   access: TenantMcpServer["access"];
   handle: string;
+  toolAliases: Record<string, string>;
+  hadToolAliases: boolean;
 };
+
+function selectedToolAliases(
+  aliases: Record<string, string>,
+  operations: string[],
+) {
+  return Object.fromEntries(
+    operations.flatMap((id) => {
+      const value = Object.hasOwn(aliases, id) ? aliases[id].trim() : "";
+      return value ? [[id, value]] : [];
+    }),
+  );
+}
 
 export function TenantMcpServersPanel({
   api,
@@ -109,15 +127,27 @@ export function TenantMcpServersPanel({
     );
   }, [available, data, t]);
   const validHandle = !draft?.handle || mcpHandlePattern.test(draft.handle);
+  const availableById = useMemo(
+    () => new Map(available.map((operation) => [operation.id, operation])),
+    [available],
+  );
+  const toolAliases = draft
+    ? selectedToolAliases(draft.toolAliases, draft.operations)
+    : {};
+  const aliasIssue = draft
+    ? mcpToolAliasIssue(
+        toolAliases,
+        draft.operations.map((id) => availableById.get(id) ?? { id, name: id }),
+      )
+    : undefined;
   const canSave = Boolean(
     draft &&
     validHandle &&
+    !aliasIssue &&
     draft.name.trim() &&
     (!draft.enabled ||
       (draft.operations.length &&
-        draft.operations.every((key) =>
-          available.some((op) => op.id === key),
-        ))),
+        draft.operations.every((key) => availableById.has(key)))),
   );
 
   async function run(action: () => Promise<unknown>) {
@@ -156,6 +186,8 @@ export function TenantMcpServersPanel({
       name: server?.name ?? "",
       enabled: server?.enabled ?? true,
       operations: server?.operations.slice() ?? [],
+      toolAliases: { ...server?.toolAliases },
+      hadToolAliases: Object.keys(server?.toolAliases ?? {}).length > 0,
       preset: "",
     });
     setError(null);
@@ -176,6 +208,9 @@ export function TenantMcpServersPanel({
         : { access: draft.access, handle: draft.handle }),
       enabled: draft.enabled,
       operations: draft.operations,
+      ...(draft.hadToolAliases || Object.keys(toolAliases).length
+        ? { toolAliases }
+        : {}),
     };
     void run(() =>
       draft.id ? client.update(draft.id, input) : client.create(input),
@@ -258,6 +293,7 @@ export function TenantMcpServersPanel({
                           event.target.value === "public" ? "public" : "oauth",
                         preset: "",
                         operations: [],
+                        toolAliases: {},
                       })
                     }
                   >
@@ -332,8 +368,14 @@ export function TenantMcpServersPanel({
                               preset: value,
                               name: preset.name.slice(0, 100),
                               operations: preset.operations.slice(),
+                              toolAliases: {},
                             }
-                          : { preset: value, name: "", operations: [] },
+                          : {
+                              preset: value,
+                              name: "",
+                              operations: [],
+                              toolAliases: {},
+                            },
                       );
                     }}
                   >
@@ -389,9 +431,21 @@ export function TenantMcpServersPanel({
                 anonymous={anonymous}
                 operations={available}
                 selected={draft.operations}
+                toolAliases={draft.toolAliases}
+                aliasIssue={aliasIssue}
                 disabled={busy}
                 onChange={(operations) => updateDraft({ operations })}
+                onAliasChange={(id, value) =>
+                  updateDraft({
+                    toolAliases: { ...draft.toolAliases, [id]: value },
+                  })
+                }
               />
+              {aliasIssue && (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("Review tool names")}
+                </p>
+              )}
               {draft.enabled && !draft.operations.length && (
                 <p className="text-sm text-muted-foreground">
                   {t("Select at least one tool to enable the server.")}
@@ -565,14 +619,20 @@ function OperationPicker({
   anonymous,
   operations,
   selected,
+  toolAliases,
+  aliasIssue,
   disabled,
   onChange,
+  onAliasChange,
 }: {
   anonymous: boolean;
   operations: TenantMcpOperation[];
   selected: string[];
+  toolAliases: Record<string, string>;
+  aliasIssue: ReturnType<typeof mcpToolAliasIssue>;
   disabled: boolean;
   onChange: (selected: string[]) => void;
+  onAliasChange: (id: string, value: string) => void;
 }) {
   const t = useMessages(tenantMcpMessages);
   const locale = useAppLocale();
@@ -581,6 +641,7 @@ function OperationPicker({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [hiddenMatches, setHiddenMatches] = useState<string[]>([]);
   const [technical, setTechnical] = useState(false);
+  const [editingAlias, setEditingAlias] = useState<string | null>(null);
   const searching = Boolean(search.trim());
   const selectedIds = useMemo(() => new Set(selected), [selected]);
   const { aliases, availableIds } = useMemo(() => {
@@ -645,22 +706,42 @@ function OperationPicker({
     );
     if (!query) return result;
     return result.flatMap((entry) => {
-      const items = entry.items.filter((operation) =>
-        [
-          entry.label,
-          operation.id,
-          operation.name,
-          operation.legacyName,
-          operation.title,
-          operation.description,
-          operation.group,
-          operation.plugin,
-          operationSummary(operation, t),
-        ].some((value) => value && searchText(value).includes(query)),
+      // Editing a match must not unmount the input as soon as its alias
+      // stops matching the search that led to it.
+      const items = entry.items.filter(
+        (operation) =>
+          operation.id === editingAlias ||
+          [
+            entry.label,
+            operation.id,
+            operation.name,
+            operation.legacyName,
+            operation.title,
+            operation.description,
+            operation.group,
+            operation.plugin,
+            Object.hasOwn(toolAliases, operation.id)
+              ? toolAliases[operation.id]
+              : undefined,
+            Object.hasOwn(toolAliases, operation.id)
+              ? mcpToolAliasName(toolAliases[operation.id])
+              : undefined,
+            operationSummary(operation, t),
+          ].some((value) => value && searchText(value).includes(query)),
       );
       return items.length ? [{ ...entry, items }] : [];
     });
-  }, [operations, search, t, locale, aliases, technical, selectedIds]);
+  }, [
+    operations,
+    search,
+    t,
+    locale,
+    aliases,
+    technical,
+    selectedIds,
+    toolAliases,
+    editingAlias,
+  ]);
   const unavailable = selected.filter((value) => !availableIds.has(value));
   const duplicateLabels = useMemo(() => {
     const labels = new Set<string>();
@@ -699,6 +780,7 @@ function OperationPicker({
           onChange={(event) => {
             setSearch(event.target.value);
             setHiddenMatches([]);
+            setEditingAlias(null);
           }}
         />
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -814,71 +896,198 @@ function OperationPicker({
                             )}
                           </div>
                         )}
-                      {items.map((operation) => {
+                      {items.map((operation, operationIndex) => {
                         const description =
                           operation.description || operation.name;
                         const title = operationTitle(operation, t, locale);
                         const summary = operationSummary(operation, t);
+                        const controlTitle =
+                          (groups[index].titleCounts.get(title) ?? 0) > 1
+                            ? `${title} (${operation.name})`
+                            : title;
                         const showSummary =
                           summary !== title &&
                           (operation.id.startsWith("personal:") ||
                             (groups[index].titleCounts.get(title) ?? 0) > 1);
+                        const selected = selectedIds.has(operation.id);
+                        const alias = Object.hasOwn(toolAliases, operation.id)
+                          ? toolAliases[operation.id]
+                          : "";
+                        const editing = editingAlias === operation.id;
+                        const callName = alias.trim()
+                          ? mcpToolAliasName(alias)
+                          : "";
+                        const issue =
+                          aliasIssue?.id === operation.id
+                            ? aliasIssue
+                            : undefined;
+                        const aliasId = `${panelId}-alias-${operationIndex}`;
                         return (
-                          <label
-                            key={operation.id}
-                            className="flex cursor-pointer items-start gap-3 px-4 py-3 text-sm hover:bg-muted has-[:checked]:bg-primary/5 has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-ring sm:pl-11"
-                          >
-                            <input
-                              type="checkbox"
-                              className="mt-0.5 size-4 shrink-0 accent-primary"
-                              checked={selectedIds.has(operation.id)}
-                              disabled={disabled}
-                              onChange={(event) =>
-                                toggle(operation.id, event.target.checked)
-                              }
-                            />
-                            <span className="grid min-w-0 flex-1 gap-1">
-                              <span className="flex flex-wrap items-start justify-between gap-2">
-                                <span className="min-w-0 font-medium break-words">
-                                  {title}
-                                </span>
-                                {!anonymous && operation.public && (
-                                  <Badge variant="outline">
-                                    {t("Public tool")}
-                                  </Badge>
-                                )}
-                                <Badge
-                                  variant={
-                                    operation.write ? "destructive" : "outline"
-                                  }
-                                >
-                                  {operation.write
-                                    ? t("Write access")
-                                    : t("Read only")}
-                                </Badge>
-                              </span>
-                              {showSummary && !technical && (
-                                <span className="text-xs break-words text-muted-foreground">
-                                  {summary}
-                                </span>
-                              )}
-                              {technical && (
-                                <span className="grid gap-1 break-all font-mono text-xs text-muted-foreground">
-                                  {title !== description && (
-                                    <span>
-                                      {description.startsWith(title + " (")
-                                        ? description
-                                            .slice(title.length)
-                                            .trim()
-                                            .slice(1, -1)
-                                        : description}
-                                    </span>
+                          <div key={operation.id}>
+                            <label className="flex cursor-pointer items-start gap-3 px-4 py-3 text-sm hover:bg-muted has-[:checked]:bg-primary/5 has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-ring sm:pl-11">
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 size-4 shrink-0 accent-primary"
+                                checked={selected}
+                                disabled={disabled}
+                                onChange={(event) =>
+                                  toggle(operation.id, event.target.checked)
+                                }
+                              />
+                              <span className="grid min-w-0 flex-1 gap-1">
+                                <span className="flex flex-wrap items-start justify-between gap-2">
+                                  <span className="min-w-0 font-medium break-words">
+                                    {title}
+                                  </span>
+                                  {!anonymous && operation.public && (
+                                    <Badge variant="outline">
+                                      {t("Public tool")}
+                                    </Badge>
                                   )}
-                                  <span>{operation.name}</span>
+                                  <Badge
+                                    variant={
+                                      operation.write
+                                        ? "destructive"
+                                        : "outline"
+                                    }
+                                  >
+                                    {operation.write
+                                      ? t("Write access")
+                                      : t("Read only")}
+                                  </Badge>
                                 </span>
-                              )}
-                            </span>
-                          </label>
+                                {showSummary && !technical && (
+                                  <span className="text-xs break-words text-muted-foreground">
+                                    {summary}
+                                  </span>
+                                )}
+                                {technical && (
+                                  <span className="grid gap-1 break-all font-mono text-xs text-muted-foreground">
+                                    {title !== description && (
+                                      <span>
+                                        {description.startsWith(title + " (")
+                                          ? description
+                                              .slice(title.length)
+                                              .trim()
+                                              .slice(1, -1)
+                                          : description}
+                                      </span>
+                                    )}
+                                    <span>{operation.name}</span>
+                                  </span>
+                                )}
+                              </span>
+                            </label>
+                            {selected && (
+                              <div className="grid gap-2 px-4 pb-3 text-sm sm:pl-11">
+                                {editing ? (
+                                  <>
+                                    <Label htmlFor={aliasId}>
+                                      {t("Tool name (optional)")}
+                                    </Label>
+                                    <Input
+                                      id={aliasId}
+                                      autoFocus
+                                      aria-label={`${t("Tool name (optional)")}: ${controlTitle}`}
+                                      aria-invalid={!!issue}
+                                      aria-describedby={`${aliasId}-help${issue ? ` ${aliasId}-error` : ""}`}
+                                      value={alias}
+                                      disabled={disabled}
+                                      onChange={(event) =>
+                                        onAliasChange(
+                                          operation.id,
+                                          event.target.value,
+                                        )
+                                      }
+                                    />
+                                    <p
+                                      id={`${aliasId}-help`}
+                                      className="text-xs text-muted-foreground"
+                                    >
+                                      {t("Tool name help")}
+                                    </p>
+                                    {issue && (
+                                      <p
+                                        id={`${aliasId}-error`}
+                                        className="text-xs text-destructive"
+                                        role="alert"
+                                      >
+                                        {issue.reason === "conflict"
+                                          ? t("Conflicting tool name")
+                                          : t("Invalid tool name")}
+                                      </p>
+                                    )}
+                                    <div className="flex flex-wrap gap-3">
+                                      <button
+                                        type="button"
+                                        className="cursor-pointer text-xs font-medium text-primary hover:underline"
+                                        disabled={disabled}
+                                        onClick={() => setEditingAlias(null)}
+                                      >
+                                        {t("Done")}
+                                      </button>
+                                      {alias && (
+                                        <button
+                                          type="button"
+                                          className="cursor-pointer text-xs font-medium text-primary hover:underline"
+                                          disabled={disabled}
+                                          onClick={() => {
+                                            onAliasChange(operation.id, "");
+                                            setEditingAlias(null);
+                                          }}
+                                        >
+                                          {t("Use default name")}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <div className="flex flex-wrap items-center gap-3">
+                                    {callName && (
+                                      <span className="grid min-w-0 gap-1 text-xs">
+                                        <span className="font-medium break-words">
+                                          {alias.trim()}
+                                        </span>
+                                        <span className="break-all text-muted-foreground">
+                                          {t("Call name")}:{" "}
+                                          <code>{callName}</code>
+                                        </span>
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      aria-expanded={false}
+                                      aria-label={`${alias ? t("Edit tool name") : t("Set tool name")}: ${controlTitle}`}
+                                      className="cursor-pointer text-xs font-medium text-primary hover:underline"
+                                      disabled={disabled}
+                                      onClick={() =>
+                                        setEditingAlias(operation.id)
+                                      }
+                                    >
+                                      {alias
+                                        ? t("Edit tool name")
+                                        : t("Set tool name")}
+                                    </button>
+                                  </div>
+                                )}
+                                {editing && callName && (
+                                  <span className="break-all text-xs text-muted-foreground">
+                                    {t("Call name")}: <code>{callName}</code>
+                                  </span>
+                                )}
+                                {!editing && issue && (
+                                  <p
+                                    className="text-xs text-destructive"
+                                    role="alert"
+                                  >
+                                    {issue.reason === "conflict"
+                                      ? t("Conflicting tool name")
+                                      : t("Invalid tool name")}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         );
                       })}
                     </div>

@@ -68,9 +68,9 @@ it("uses distinct titles for shipped operations and never copies raw identifiers
   ).toBe("Comparar cotizaciones de autos");
   expect(
     title(
-      "solution:custom.laborapp-cases:1.0.0:calculate-estimate:write",
+      "solution:custom.laborapp-cases:1.0.0:calculate-estimate:read",
       "custom.laborapp-cases",
-      true,
+      false,
     ),
   ).toBe("Calcular una estimación del caso");
   expect(
@@ -78,7 +78,7 @@ it("uses distinct titles for shipped operations and never copies raw identifiers
       "public:custom.laborapp-contact:1.0.0:draft-demanda:read",
       "custom.laborapp-contact",
     ),
-  ).toBe("Preparar un borrador de demanda");
+  ).toBe("Preparar un borrador de demanda laboral");
   expect(title("public:form:abc:compare-prices:read")).toBe(
     "Comparar precios de una cotización",
   );

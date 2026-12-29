@@ -1,3 +1,4 @@
+import { assertAssistantText, sanitizeAssistantCopy } from "./assistant-copy";
 import { screenNavigationIconSchema } from "./screen-navigation";
 import { pluginScreenPathPattern } from "./plugin-screens";
 import { mcpMappingSchema } from "./mcp-sources";
@@ -150,31 +151,7 @@ export function pluginStoreArtifactKey(
   return `plugin-store/${safe(tenantId)}/${safe(pluginId)}/${safe(version)}.zip`;
 }
 
-/**
- * Texto visible para el asistente. Se valida en la subida y se vuelve a
- * sanear al servir: sin instrucciones, sin sintaxis de enlaces y con
- * topes de longitud. El modelo nunca recibe texto libre del autor más
- * allá de estos campos.
- */
-const ASSISTANT_INJECTION_PATTERNS: ReadonlyArray<RegExp> = [
-  /ignore\s+(previous|all|your)\s+instructions/i,
-  /disregard\s+(previous|all|your)\s+instructions/i,
-  /\bsystem\s*:/i,
-  /<\||\|>/,
-  /\bassistant\s+to\s*=/i,
-  /\[.*?\]\(.*?\)/,
-  /jailbreak/i,
-];
-
-export function assertAssistantText(value: string, field: string): void {
-  if (/[\u0000-\u001F\u007F]/.test(value))
-    throw new Error(`${field} contiene caracteres de control.`);
-  for (const pattern of ASSISTANT_INJECTION_PATTERNS)
-    if (pattern.test(value))
-      throw new Error(
-        `${field} contiene instrucciones o formato no permitido.`,
-      );
-}
+export { assertAssistantText, sanitizeAssistantCopy } from "./assistant-copy";
 
 /** Etiqueta y resumen que el asistente muestra de una acción del store. */
 export const storeMcpSchema = z
@@ -201,18 +178,6 @@ export const storeMcpSchema = z
   });
 
 export type StoreMcp = z.infer<typeof storeMcpSchema>;
-
-/** Vuelve a sanear al servir (defensa en profundidad ante datos viejos). */
-export function sanitizeAssistantCopy(value: string, max: number): string {
-  const normalized = value.replace(/[\u0000-\u001F\u007F]+/g, " ").trim();
-  const sliced = normalized.slice(0, max);
-  try {
-    assertAssistantText(sliced, "texto");
-    return sliced;
-  } catch {
-    return "";
-  }
-}
 
 export type StoreMcpCatalogAction = {
   id: string;
