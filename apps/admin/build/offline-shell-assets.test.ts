@@ -134,7 +134,11 @@ it("precaches record routes and their static closure without traversing optional
       "office-home.js",
       "/office-suite/office-suite-page.tsx",
       ["office-api.js"],
-      ["office-engine.js"],
+      ["office-engine.js", "office-share.js"],
+    ),
+    "office-share.js": chunk(
+      "office-share.js",
+      "/office-suite/office-share-panel.tsx",
     ),
     "office-api.js": chunk("office-api.js", "/office/office-api.ts"),
     "pages-home.js": chunk(
@@ -209,6 +213,7 @@ it("precaches record routes and their static closure without traversing optional
       "private-app.js",
       "refresh.js",
       "office-home.js",
+      "office-share.js",
       "office-api.js",
       "pages-home.js",
       "list.js",

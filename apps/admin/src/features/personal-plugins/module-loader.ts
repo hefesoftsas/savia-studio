@@ -112,7 +112,8 @@ const pageEntries = import.meta.glob<Components>(
 function retryPages(slot: string) {
   if (slot === "PagesPage") return pageEntries["../pages/pages-page.tsx"];
   if (slot === "PagesSidebar") return pageEntries["../pages/pages-sidebar.tsx"];
-  if (slot === "SaveLinkPage") return pageEntries["../pages/save-link-page.tsx"];
+  if (slot === "SaveLinkPage")
+    return pageEntries["../pages/save-link-page.tsx"];
 }
 
 async function loadDependency(name: string) {
@@ -154,11 +155,9 @@ async function instantiate(base: string, { descriptor, local }: Release) {
     const [entry] = await Promise.all([
       local ?? loadScript(base + script.name, script.sha256),
       style?.ready,
-      // Independently released screens use the same utility palette as the
-      // deferred tools. The Office list uses only the core palette.
-      !local && descriptor.id !== "custom.personal-office-suite"
-        ? import("@/styles/feature-utilities.css")
-        : undefined,
+      // A separately released screen can include its own deferred panels.
+      // Only the compiled routes import those panels' styles themselves.
+      !local ? import("@/styles/feature-utilities.css") : undefined,
       ...descriptor.imports.map(async (name) => {
         imports.set(name, await loadDependency(name));
       }),

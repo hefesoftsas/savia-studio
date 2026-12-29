@@ -2,7 +2,10 @@ import { Script } from "node:vm";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { measureSpaBuild } from "./measure-spa-build.mjs";
+import {
+  checkResponsiveUtilities,
+  measureSpaBuild,
+} from "./measure-spa-build.mjs";
 
 const outputDirectory =
   process.argv[2] ??
@@ -369,14 +372,23 @@ for (const { name } of studioStyles) {
 const assets = await readdir(join(outputDirectory, "assets"));
 function requireDeferredPanel(panel, initialAssets) {
   const pattern = new RegExp(`^${panel}-[\\w-]{8}\\.js$`);
+  const entry = assets.find((file) => pattern.test(file));
   if (
-    !assets.some((file) => pattern.test(file)) ||
+    !entry ||
     initialAssets.some(({ name }) =>
       pattern.test(name.replace(/^assets\//, "")),
     )
   )
     throw new Error(`Keep ${panel} available outside initial route loads`);
+  return entry;
 }
+
+const officeShare = requireDeferredPanel(
+  "office-share-panel",
+  report.officeHome.assets,
+);
+if (!worker.includes("assets/" + officeShare))
+  throw new Error("Office sharing panel missing from the offline shell");
 
 // Only a validated public quote definition needs either interactive renderer.
 for (const flow of ["public-quote-trial", "public-quote-wizard"])
@@ -389,22 +401,7 @@ for (const panel of [
   "versions-panel",
 ])
   requireDeferredPanel(panel, report.requestHome.assets);
-// A late base display utility must never hide a responsive shell control.
-// Both sheets must preserve the order that Tailwind gives these variants.
-for (const prefix of ["main-", "feature-utilities-"]) {
-  const name = assets.find(
-    (file) => file.startsWith(prefix) && file.endsWith(".css"),
-  );
-  if (!name) throw new Error("Missing utility stylesheet for " + prefix);
-  const css = await readFile(join(outputDirectory, "assets", name), "utf8");
-  const hidden = css.indexOf(".hidden{");
-  if (
-    hidden < 0 ||
-    css.indexOf(".md\\:flex{") < hidden ||
-    css.indexOf(".md\\:block{") < hidden
-  )
-    throw new Error("Responsive sidebar styles are incomplete in " + name);
-}
+await checkResponsiveUtilities(outputDirectory, assets);
 // Vite removes JS stubs that contain only extracted CSS. A single stale
 // precache URL prevents the entire service worker from installing.
 const offlineAssets = [...worker.matchAll(/\burl:"assets\/([^"]+)"/g)];

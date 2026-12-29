@@ -11,6 +11,8 @@ const primary = new Set([
   "savia-flows",
 ]);
 const shared = new Set([
+  "office-suite/office-suite-page.tsx",
+  "office-suite/storage-provider-icon.tsx",
   "pages/page-listing.tsx",
   "pages/page-search-results.tsx",
   "pages/pages-options.tsx",
@@ -85,12 +87,8 @@ export function routeStyles(): Plugin {
       const match = /\/apps\/admin\/src\/features\/(([^/]+)\/.*\.tsx)$/.exec(
         file,
       );
-      if (
-        match &&
-        ["office", "office-suite", "office-settings"].includes(match[2]!) &&
-        !shared.has(match[1]!)
-      )
-        return 'import "@/styles/office-utilities.css";\n' + code;
+      // Stylesheets stay mounted after navigation. All deferred screens must
+      // share Tailwind's ordering so a late base utility cannot hide the shell.
       if (match && !primary.has(match[2]!) && !shared.has(match[1]!))
         return 'import "@/styles/feature-utilities.css";\n' + code;
     },

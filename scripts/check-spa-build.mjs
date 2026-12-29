@@ -1,11 +1,15 @@
 import { fileURLToPath } from "node:url";
-import { measureSpaBuild } from "./measure-spa-build.mjs";
+import {
+  checkResponsiveUtilities,
+  measureSpaBuild,
+} from "./measure-spa-build.mjs";
 
 const outputDirectory =
   process.argv[2] ??
   (process.env.SAVIA_ADMIN_OUT_DIR ||
     fileURLToPath(new URL("../apps/admin/dist", import.meta.url)));
 const report = await measureSpaBuild(outputDirectory);
+await checkResponsiveUtilities(outputDirectory);
 // Downloadable installers are independently packaged artifacts, not SPA code.
 const installerBytes = report.installers.bytes;
 const checks = [

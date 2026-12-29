@@ -8,6 +8,36 @@ const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(repository, "apps/admin/package.json"));
 const { parse } = require("acorn");
 
+// Admin can load feature styles in either order. A partial utility sheet
+// containing .hidden will otherwise undo the sidebar's desktop breakpoints.
+export async function checkResponsiveUtilities(outputDirectory, assets) {
+  const directory = join(outputDirectory, "assets");
+  const sheets = (assets ?? (await readdir(directory))).filter((file) =>
+    file.endsWith(".css"),
+  );
+  const expected = ["main-", "feature-utilities-"];
+  for (const prefix of expected) {
+    if (!sheets.some((file) => file.startsWith(prefix)))
+      throw new Error("Missing utility stylesheet for " + prefix);
+  }
+  for (const name of sheets) {
+    const css = await readFile(join(directory, name), "utf8");
+    // Third-party editor styles also use scoped .hidden selectors.
+    const hidden = css.lastIndexOf(".hidden{display:none");
+    if (
+      !expected.some((prefix) => name.startsWith(prefix)) &&
+      (hidden < 0 || !css.includes("@layer utilities{"))
+    )
+      continue;
+    if (
+      hidden < 0 ||
+      css.lastIndexOf(".md\\:flex{display:flex") < hidden ||
+      css.lastIndexOf(".md\\:block{display:block") < hidden
+    )
+      throw new Error("Responsive sidebar styles are incomplete in " + name);
+  }
+}
+
 function walkAst(root, callback) {
   const queue = [root];
   while (queue.length) {
@@ -85,7 +115,9 @@ export async function measureSpaBuild(directory) {
   const files = new Map();
   async function walk(path) {
     const entries = await readdir(path, { withFileTypes: true });
-    for (const entry of entries.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+    for (const entry of entries.sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    )) {
       const file = join(path, entry.name);
       if (entry.isDirectory()) await walk(file);
       else
