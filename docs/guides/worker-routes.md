@@ -44,7 +44,9 @@ schema.
 - The Store shares only the two constant online and offline bootstrap scripts.
   Entry grants, installation versions, plugin code, route parameters and offline
   payloads are resolved separately. Named screens still come from the selected
-  tenant's current installation and its declared paths.
+  tenant's current installation and its declared paths. An authenticated visit
+  must still match the workspace host even when the same Worker recently
+  served the canonical domain or another tenant.
   The collection gateway checks disabled packages for object-specific adapter
   paths. The catalog applies its own live visibility filter, so the gateway
   avoids a duplicate solution and Store lookup on unscoped routes.
@@ -62,6 +64,11 @@ schema.
   workspace modules continue through the live registry and their existing grants.
   A compiled screen receives an API scoped to its extension and the current
   language. Changing the workspace, session or screen remounts its host.
+- Opening a local replica loads the database, synchronization and transports
+  together. The manager checks the session again after loading. Changing the
+  principal or starting an account reload closes the old stores and stops
+  background sync. A mounted plugin cannot reuse a transport or a late reply
+  from that account. Pending writes remain in the original scoped outbox.
 - The records list defers editor-only actions, attachments and screen management.
   Page deletion, menu drag handlers and diagnostic validation load on demand.
   Keep operational panels and their static CSS and script dependencies in

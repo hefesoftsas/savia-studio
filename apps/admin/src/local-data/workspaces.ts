@@ -6,7 +6,7 @@ import {
 import { getSessionGeneration } from "@/auth/session-scope";
 import type { AuthSession } from "@/auth/auth-session";
 import type { ApiClient } from "@/api/api-client";
-import { createEmbeddedTransport } from "@/api/embedded-transport";
+import type { ActiveWorkspace } from "./workspace-runtime";
 import type { openLocalStore } from "./store";
 import {
   offlineStudioLease,
@@ -14,7 +14,6 @@ import {
   writeWorkspaceMetadata,
   removeWorkspacePluginMetadata,
 } from "./session";
-import { isOfflineError } from "@/offline/offline-error";
 import { loadLocalWorkspaceRuntime } from "@/route-modules";
 
 export type LocalWorkspace = Awaited<
@@ -34,12 +33,7 @@ export function createWorkspaceManager(
   client: ApiClient,
   environment: string,
 ) {
-  const active = new Set<{
-    close: () => void;
-    scope: string;
-    requestSync: () => void;
-    store: Awaited<ReturnType<typeof openLocalStore>>;
-  }>();
+  const active = new Set<ActiveWorkspace>();
   let generation = 0;
   const revalidatedMetadata = new Map<string, MetadataRead>();
   const principalScope = async () => {
@@ -59,7 +53,7 @@ export function createWorkspaceManager(
       expected === generation && owner === getSessionGeneration();
     if (!current()) throw new Error("La sesión cambió.");
     const scope = JSON.stringify([principal, apiBasePath, permissions]);
-    return { scope, principal, permissions, current, expected, owner };
+    return { scope, principal, permissions, current };
   };
   const offlineRecordsAccess = async (
     tenantId: number,
@@ -132,241 +126,22 @@ export function createWorkspaceManager(
       return saved;
     },
     async open(apiBasePath: string, offline?: OfflineRecordsAccess) {
-      const [
-        { scope, principal, permissions, expected, owner, current },
-        runtime,
-      ] = await Promise.all([
+      const [access, runtime] = await Promise.all([
         workspaceScope(apiBasePath),
         loadLocalWorkspaceRuntime(),
       ]);
-      if (!current() || (offline && offline.scope !== scope))
+      if (!access.current() || (offline && offline.scope !== access.scope))
         throw new Error("La sesión cambió.");
-      const {
-        openLocalStore,
-        createSyncCoordinator,
-        createLocalTransport,
-        usesNativeRecordStorage,
-      } = runtime;
-      const store = await openLocalStore(scope);
-      if (expected !== generation || owner !== getSessionGeneration()) {
-        store.close();
-        throw new Error("La sesión cambió.");
-      }
-      const network = createEmbeddedTransport(client, apiBasePath);
-      const principalId = String(JSON.parse(principal)[1]);
-      const coordinator = createSyncCoordinator(store, network, principalId);
-      let closed = false;
-      const opening = new Map<string, Promise<CachedRecordsPreparation>>();
-      let verifiedOpening = false;
-      const beginBootstrap = () => {
-        const checked = verifiedOpening;
-        verifiedOpening = false;
-        const syncedDuringRequest = coordinator.watchFullSync();
-        return () => !closed && current() && (checked || syncedDuringRequest());
-      };
-      const hasCachedRecords = async (collection: string) => {
-        if (closed || expected !== generation) return false;
-        return store.db.transaction(
-          "r",
-          [store.db.collections, store.db.syncState],
-          async () => {
-            const [definition, state, blocked] = await Promise.all([
-              store.db.collections.get(collection),
-              store.db.syncState.get(collection),
-              store.authorizationError(),
-            ]);
-            return Boolean(
-              !blocked &&
-              definition &&
-              definition.capability !== "remote" &&
-              (!offline ||
-                (usesNativeRecordStorage(definition.object) &&
-                  !definition.object.config.studio?.requestPage)) &&
-              state?.hydrated,
-            );
-          },
-        );
-      };
-      if (offline) {
-        try {
-          const [lease, prepared] = await Promise.all([
-            offlineRecordsAccess(offline.tenantId, offline.collection),
-            hasCachedRecords(offline.collection),
-          ]);
-          if (
-            !current() ||
-            !prepared ||
-            lease?.scope !== scope ||
-            lease.expiresAt <= Date.now()
-          )
-            throw new Error(
-              "Conecta para verificar tu acceso al espacio de trabajo.",
-            );
-        } catch (error) {
-          store.close();
-          throw error;
-        }
-      }
-      const prepareCachedRecords = (collection: string) => {
-        const pending = opening.get(collection);
-        if (pending) return pending;
-        const check = (async () => {
-          if (
-            navigator.onLine === false ||
-            !navigator.locks ||
-            !permissions.canReadDocuments ||
-            !(await hasCachedRecords(collection))
-          )
-            return "unavailable" as const;
-
-          // A single sync pass verifies policy first and pulls record deltas
-          // afterward. Only the manifest and local reads gate the first paint.
-          let checkedManifest = false;
-          return new Promise<CachedRecordsPreparation>((resolve, reject) => {
-            void coordinator
-              .syncNow(undefined, true, async () => {
-                checkedManifest = true;
-                verifiedOpening = await hasCachedRecords(collection);
-                resolve(verifiedOpening ? "ready" : "invalidated");
-              })
-              .then(
-                () => {
-                  if (!checkedManifest) resolve("unavailable");
-                },
-                (error: unknown) => {
-                  if (isOfflineError(error)) resolve("unavailable");
-                  else reject(error);
-                },
-              );
-          });
-        })();
-        opening.set(collection, check);
-        const clear = () => opening.delete(collection);
-        void check.then(clear, clear);
-        return check;
-      };
-      const syncNow = async (collection?: string, force = false) => {
-        if (closed || expected !== generation) return;
-        if (await store.authorizationError()) {
-          // This is a real authenticated request for this tenant. Cached session
-          // leases must never unlock a server-revoked replica.
-          const authorization = await network("/api/local-sync/manifest");
-          if (!authorization.ok)
-            throw new Error(
-              `Workspace authorization HTTP ${authorization.status}`,
-            );
-          const proof = (await authorization.json()) as {
-            principalId?: string;
-          };
-          if (String(proof.principalId) !== JSON.parse(principal)[1])
-            throw new Error("La sesión cambió.");
-          if (closed || expected !== generation) return;
-          await store.resumeAuthorization();
-          coordinator.start();
-        }
-        await coordinator.syncNow(collection, force);
-      };
-      async function hasOfflineAccess() {
-        if (closed || !current() || !session.checkOfflineLease) return false;
-        try {
-          // An already mounted editor can outlive another tab's change of
-          // permissions, catalog grant or account. Recheck the exact replica.
-          if (offline && navigator.onLine === false) {
-            const lease = await offlineRecordsAccess(
-              offline.tenantId,
-              offline.collection,
-            );
-            if (lease?.scope !== scope) return false;
-          } else await session.checkOfflineLease(principalId, permissions);
-          const blocked = await store.authorizationError();
-          return !closed && current() && !blocked;
-        } catch {
-          return false;
-        }
-      }
-      const accessDenied = () =>
-        Response.json(
-          { error: "Offline access has expired." },
-          { status: 403 },
-        );
-      const offlineTransport = createLocalTransport(
-        store,
-        async () =>
-          Response.json(
-            { error: "Connect to access this resource." },
-            { status: 503 },
-          ),
-        async () => {},
-      );
-      const authorizationErrorOnOpen = await store
-        .authorizationError()
-        .catch((error) => {
-          store.close();
-          throw error;
-        });
-      if (expected !== generation || owner !== getSessionGeneration()) {
-        store.close();
-        throw new Error("La sesión cambió.");
-      }
-      const localTransport = createLocalTransport(
-        store,
-        network,
-        syncNow,
-        coordinator.requestSync,
+      return runtime.openWorkspace({
+        ...access,
+        apiBasePath,
+        session,
+        client,
+        offline,
+        offlineRecordsAccess,
         revalidatedMetadata,
-        beginBootstrap,
-      );
-      const workspace = {
-        authorizationErrorOnOpen,
-        principalId,
-        store,
-        scope,
-        transport: async (path: string, init?: RequestInit) => {
-          if (navigator.onLine === false && !(await hasOfflineAccess()))
-            return accessDenied();
-          return localTransport(path, init);
-        },
-        async canOpenOfflineScreen(collection: string) {
-          if (!(await hasOfflineAccess())) return false;
-          const [definition, state] = await Promise.all([
-            store.db.collections.get(collection),
-            store.db.syncState.get(collection),
-          ]);
-          return (
-            !closed &&
-            expected === generation &&
-            Boolean(
-              definition &&
-              definition.capability !== "remote" &&
-              state?.hydrated,
-            )
-          );
-        },
-        offlineScreenTransport: async (path: string, init?: RequestInit) => {
-          if (!(await hasOfflineAccess())) return accessDenied();
-          return offlineTransport(path, init);
-        },
-        resolveBundle: async (mutationId: string, mode: "server" | "local") => {
-          if (closed || expected !== generation)
-            throw new Error("La sesión cambió.");
-          await coordinator.resolveBundle(mutationId, mode);
-        },
-        requestSync: coordinator.requestSync,
-        prepareCachedRecords,
-        syncNow,
-        close: () => {
-          if (closed) return;
-          closed = true;
-          coordinator.stop();
-          store.close();
-          active.delete(workspace);
-        },
-      };
-      active.add(workspace);
-      if (authorizationErrorOnOpen) void syncNow().catch(() => undefined);
-      else coordinator.start();
-      // Do not block local boot on a server request. First uncached read waits for sync.
-      return workspace;
+        active,
+      });
     },
     async clear() {
       generation++;
