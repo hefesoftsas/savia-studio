@@ -63,11 +63,13 @@ export function ResourceEditSync({
     recordRead.current = controller;
     return () => controller.abort();
   }, [resource, recordId]);
-  const { isDirty, isSubmitting } = useFormState();
+  const { isDirty, isSubmitting, dirtyFields } = useFormState();
   const recordSubscription = useRecordSubscription({ resource, subscription });
   const remote = useRealtimeRefresh({
     ...recordSubscription,
-    blocked: isDirty || isSubmitting,
+    // A record refresh can clear isDirty for one render while keepDirtyValues
+    // still holds edits made during the read. Keep the next event pending.
+    blocked: isDirty || isSubmitting || Object.keys(dirtyFields).length > 0,
     refresh: async () => {
       const signal = recordRead.current?.signal;
       if (recordId === undefined || !signal || signal.aborted) return;
