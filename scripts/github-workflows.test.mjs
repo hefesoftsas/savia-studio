@@ -36,6 +36,29 @@ function workflow(name) {
   );
 }
 
+test("Companion checks the Apple silicon output on either supported macOS host", async () => {
+  const yaml = await workflow("companion-downloads.yml");
+  const job = yaml.split("\n  macos:\n")[1].split("\n  desktop-tests:\n")[0];
+  assert.match(
+    yaml,
+    /default: macos-15\s+options: \[macos-15, macos-15-intel\]/,
+  );
+  assert.match(
+    job,
+    /runs-on: \$\{\{ inputs\.macos_host == 'macos-15-intel' && 'macos-15-intel' \|\| 'macos-15' \}\}/,
+  );
+  assert.match(job, /targets: aarch64-apple-darwin/);
+  const verification = job
+    .split("- name: Verify Apple silicon bundle")[1]
+    .split("- name: Stage download")[0];
+  assert.match(verification, /codesign --verify --deep --strict "\$app"/);
+  assert.match(
+    verification,
+    /node apps\/companion\/scripts\/verify-macos-target\.mjs "\$app" .*\/out\/savia-capture-macos/,
+  );
+  assert.match(verification, /com\.apple\.security\.device\.audio-input/);
+});
+
 test("Companion uses ad hoc signing only when the Apple identity is missing", async () => {
   const workflowText = await workflow("companion-downloads.yml");
   const build = workflowText

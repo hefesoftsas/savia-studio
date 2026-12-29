@@ -48,6 +48,13 @@ identity still has to sign successfully. Before publishing, the workflow
 mounts the finished DMG read-only, verifies the app signature and checks
 the embedded microphone entitlement.
 
+The default build host is `macos-15`. If Apple silicon hosts are unavailable,
+select `macos-15-intel` in the workflow's **Build host** input. Both hosts
+produce the same Apple silicon target. Cargo sets the capture helper's
+architecture and Tauri's `minimumSystemVersion` sets its deployment target.
+The workflow checks the architecture and minimum OS version of the packaged
+executable and the exact Swift helper embedded in it before publication.
+
 The macOS app declares the microphone entitlement in
 `apps/companion/src-tauri/entitlements.plist`
 (`com.apple.security.device.audio-input`), wired through

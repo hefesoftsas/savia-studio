@@ -2,6 +2,12 @@ name: Companion downloads
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_host:
+        description: Build host for the Apple silicon DMG
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-15-intel]
 
 permissions:
   contents: read
@@ -101,7 +107,7 @@ jobs:
   macos:
     name: Build macOS Apple silicon preview
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_host == 'macos-15-intel' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     needs: [desktop-tests]
     env:
@@ -162,7 +168,8 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          dmgs=(apps/companion/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg)
+          release=apps/companion/src-tauri/target/aarch64-apple-darwin/release
+          dmgs=("$release"/bundle/dmg/*.dmg)
           if [ "${#dmgs[@]}" -ne 1 ]; then
             echo "Expected one Apple silicon DMG; found ${#dmgs[@]}." >&2
             exit 1
@@ -181,6 +188,7 @@ jobs:
           trap 'hdiutil detach "$mount_dir" -quiet && rmdir "$mount_dir"' EXIT
           app="$mount_dir/Savia Companion.app"
           codesign --verify --deep --strict "$app"
+          node apps/companion/scripts/verify-macos-target.mjs "$app" "$release"/build/savia-companion-*/out/savia-capture-macos
           codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/companion-entitlements.plist"
           if [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$RUNNER_TEMP/companion-entitlements.plist")" != "true" ]]; then
             echo "The packaged Companion app is missing its microphone entitlement." >&2
