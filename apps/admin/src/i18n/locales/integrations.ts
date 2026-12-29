@@ -133,6 +133,28 @@ export const personalIntegrationsMessages = {
     "We couldn't load the integrations status.",
     "Não foi possível carregar o status das integrações.",
   ],
+  "Savia está en mantenimiento. Volveremos a consultar tus conexiones automáticamente.":
+    [
+      "Savia está en mantenimiento. Volveremos a consultar tus conexiones automáticamente.",
+      "Savia is undergoing maintenance. We'll check your connections again automatically.",
+      "O Savia está em manutenção. Vamos consultar suas conexões novamente de forma automática.",
+    ],
+  "Savia está en mantenimiento. Inténtalo de nuevo en unos minutos.": [
+    "Savia está en mantenimiento. Inténtalo de nuevo en unos minutos.",
+    "Savia is undergoing maintenance. Try again in a few minutes.",
+    "O Savia está em manutenção. Tente novamente em alguns minutos.",
+  ],
+  "No pudimos comprobar qué servicios están disponibles.": [
+    "No pudimos comprobar qué servicios están disponibles.",
+    "We couldn't check which services are available.",
+    "Não foi possível verificar quais serviços estão disponíveis.",
+  ],
+  "Sin verificar": ["Sin verificar", "Not verified", "Não verificado"],
+  "Aún no hay cuentas conectadas. Elige un servicio para empezar.": [
+    "Aún no hay cuentas conectadas. Elige un servicio para empezar.",
+    "No accounts connected yet. Choose a service to get started.",
+    "Ainda não há contas conectadas. Escolha um serviço para começar.",
+  ],
   "La API que está en ejecución aún no incluye las integraciones personales. Reinicia Savia desde la versión actual.":
     [
       "La API que está en ejecución aún no incluye las integraciones personales. Reinicia Savia desde la versión actual.",

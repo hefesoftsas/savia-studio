@@ -1,5 +1,12 @@
-export function retryDeadline(response: Response): number | undefined {
-  if (response.status !== 429) return;
+export function retryDeadline(
+  response: Response,
+  { includeServiceUnavailable = false } = {},
+): number | undefined {
+  if (
+    response.status !== 429 &&
+    !(includeServiceUnavailable && response.status === 503)
+  )
+    return;
   const retryAfter = response.headers.get("Retry-After")?.trim();
   if (!retryAfter) return;
   const now = Date.now();

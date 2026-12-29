@@ -244,7 +244,9 @@ export class ApiClient {
             );
           }
           const mediaType = responseMediaType(response);
-          const retryAt = retryDeadline(response);
+          const retryAt = retryDeadline(response, {
+            includeServiceUnavailable: true,
+          });
           if (!response.ok)
             rejectedResponse = {
               status: response.status,
