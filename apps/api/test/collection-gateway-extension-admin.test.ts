@@ -104,6 +104,41 @@ describe("extension administration authorization", () => {
     ).toBe(true);
   });
 
+  it("leaves catalog visibility to Studio but guards individual object paths on every read", async () => {
+    const db = {} as D1Database;
+    const gateway = createCollectionGateway({
+      db,
+      files: {} as R2Bucket,
+      tenant: "tenant:101",
+      actor: actor({ globalRoles: ["platform_admin"], memberships: [] }),
+      seedObjects: [],
+    });
+    gatewayMocks.fetch.mockClear();
+    gatewayMocks.disabledSolutionObjects.mockClear();
+    for (const path of ["/api/objects?refresh=1", "/api/extensions"]) {
+      const response = await gateway.fetch(
+        new Request("https://crm.internal" + path),
+      );
+      expect(response.status).toBe(204);
+    }
+    expect(gatewayMocks.fetch).toHaveBeenCalledTimes(2);
+    expect(gatewayMocks.disabledSolutionObjects).not.toHaveBeenCalled();
+
+    gatewayMocks.disabledSolutionObjects.mockResolvedValue(new Set(["notes"]));
+    for (const path of ["/api/objects/notes", "/api/views/%6Eotes"]) {
+      const response = await gateway.fetch(
+        new Request("https://crm.internal" + path),
+      );
+      expect(response.status).toBe(404);
+    }
+    expect(gatewayMocks.disabledSolutionObjects).toHaveBeenCalledTimes(2);
+    expect(gatewayMocks.disabledSolutionObjects).toHaveBeenCalledWith(
+      db,
+      "tenant:101",
+    );
+    expect(gatewayMocks.fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("provides extension settings storage to the tenant CRM runtime", async () => {
     const db = {} as D1Database;
     const gateway = createCollectionGateway({

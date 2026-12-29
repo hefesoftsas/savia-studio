@@ -1,3 +1,4 @@
+import "@/i18n/locales/appearance";
 import { Moon, Sun } from "lucide-react";
 import { SidebarMenuItem } from "@/components/ui/sidebar";
 import { Switch } from "@/components/ui/switch";

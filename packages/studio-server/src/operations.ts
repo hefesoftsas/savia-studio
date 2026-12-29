@@ -111,6 +111,23 @@ const pageSize = 20;
 const pageNumber = (value?: string) =>
   Math.max(1, Math.floor(Number(value) || 1));
 const versionSchema = z.object({ version: z.number().int().positive() });
+const importSchema = z.object({
+  csv: z.string().max(CSV_IMPORT_MAX_LENGTH),
+  mapping: z.record(z.string(), z.string()),
+  duplicateField: z.string().default(""),
+  duplicatePolicy: z.enum(["skip", "error"]).default("skip"),
+  importId: z.string().uuid().optional(),
+});
+const taskSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  owner: z.string().max(100).default(""),
+  due_at: z.string().refine(isCivilDate, "Fecha inválida"),
+  status: z.enum(["pending", "done"]).default("pending"),
+});
+const createTaskSchema = taskSchema.extend({
+  object_name: identifier,
+  record_id: z.string().min(1),
+});
 const now = () => new Date().toISOString();
 const taskTimeZone = z.string().refine(isTimeZone, "Zona horaria inválida");
 const parseObject = (r: any): StudioObject => ({
@@ -1346,13 +1363,6 @@ export function registerOperations(app: Hono<Env>) {
     return c.json({ ok: true });
   });
 
-  const importSchema = z.object({
-    csv: z.string().max(CSV_IMPORT_MAX_LENGTH),
-    mapping: z.record(z.string(), z.string()),
-    duplicateField: z.string().default(""),
-    duplicatePolicy: z.enum(["skip", "error"]).default("skip"),
-    importId: z.string().uuid().optional(),
-  });
   async function importRows(c: any, commit: boolean) {
     const input = importSchema.parse(await c.req.json()),
       db = c.env.DB as D1Database,
@@ -1930,17 +1940,9 @@ export function registerOperations(app: Hono<Env>) {
       overdue: overdue?.total ?? 0,
     });
   });
-  const taskSchema = z.object({
-    title: z.string().trim().min(1).max(200),
-    owner: z.string().max(100).default(""),
-    due_at: z.string().refine(isCivilDate, "Fecha inválida"),
-    status: z.enum(["pending", "done"]).default("pending"),
-  });
   app.post("/api/tasks", async (c) => {
     const body = await c.req.json(),
-      input = taskSchema
-        .extend({ object_name: identifier, record_id: z.string().min(1) })
-        .parse(body),
+      input = createTaskSchema.parse(body),
       db = c.env.DB,
       tenant = c.get("tenant");
     await getRecord(db, tenant, input.object_name, input.record_id);

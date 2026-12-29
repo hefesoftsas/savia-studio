@@ -1,3 +1,4 @@
+import "@/i18n/locales/notification-inbox";
 import { useEffect, useRef, useState } from "react";
 import { useTranslate } from "ra-core";
 import { useQueryClient } from "@tanstack/react-query";

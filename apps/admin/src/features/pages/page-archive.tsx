@@ -11,7 +11,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useMessages } from "@/i18n/core";
-import { pagesHomeMessages } from "./home-messages";
+import { archiveMessages } from "./page-archive-messages";
+export { archiveMessages } from "./page-archive-messages";
 import type { PagesArchive } from "./client";
 
 export const MAX_PAGES_ARCHIVE_BYTES = 50 * 1024 * 1024;
@@ -104,7 +105,7 @@ export function PageArchiveDialog({
   onFileChange(event: ChangeEvent<HTMLInputElement>): void;
   onImport(): void;
 }) {
-  const t = useMessages(pagesHomeMessages);
+  const t = useMessages(archiveMessages);
   return (
     <Dialog
       open={archiveDialogOpen}

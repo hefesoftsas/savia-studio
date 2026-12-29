@@ -109,13 +109,19 @@ export function privateTasksDraft(base: IdeFiles): IdeFiles {
   const renderer = sources[workbench];
   const filter = /<button\s+key=\{item\.value\}/g;
   const table = /<table>/g;
+  const search = /<input\s+type="search"/g;
+  const summary = /(<footer className="iw-pagination">\s*)<span>/g;
   if (
     renderer.match(table)?.length !== 1 ||
+    renderer.match(search)?.length !== 1 ||
+    renderer.match(summary)?.length !== 1 ||
     renderer.match(filter)?.length !== 1
   )
     throw new Error("The Tasks renderer changed. Check the demo selectors.");
   sources[workbench] = renderer
     .replace(filter, '$& data-testid={"filter-" + item.value}')
+    .replace(search, '$& data-testid="tasks-search"')
+    .replace(summary, '$1<span data-testid="tasks-summary">')
     .replace(table, '<table data-testid="tasks-table">');
   const manifest = JSON.parse(base["savia-extension.json"]);
   return {

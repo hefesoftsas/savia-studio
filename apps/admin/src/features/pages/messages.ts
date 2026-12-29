@@ -1,9 +1,11 @@
 import { publicPageMessages } from "./public-page-messages";
 import { pagesHomeMessages } from "./home-messages";
+import { archiveMessages } from "./page-archive-messages";
 import type { MessageCatalog } from "@/i18n/core";
 export const pagesMessages = {
   ...publicPageMessages,
   ...pagesHomeMessages,
+  ...archiveMessages,
   "Create short link": [
     "Crear enlace corto",
     "Create short link",

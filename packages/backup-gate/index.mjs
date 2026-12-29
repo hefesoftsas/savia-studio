@@ -498,11 +498,19 @@ export function guardStorageEnvironment(env) {
   const gate = makeGateClient(namespace);
   let gateCaches = WRAPPER_CACHES.get(gate.identity);
   if (!gateCaches) {
-    gateCaches = { proxies: new WeakMap(), originals: new WeakMap() };
+    gateCaches = {
+      proxies: new WeakMap(),
+      originals: new WeakMap(),
+      environments: new WeakMap(),
+    };
     WRAPPER_CACHES.set(gate.identity, gateCaches);
   }
-  const { proxies, originals } = gateCaches;
-  return new Proxy(env, {
+  const { proxies, originals, environments } = gateCaches;
+  // Preserve the runtime's binding identity across requests. Namespace
+  // validation still runs on every call and each operation resolves its stub.
+  const existing = environments.get(env);
+  if (existing) return existing;
+  const guarded = new Proxy(env, {
     get(target, property) {
       const value = Reflect.get(target, property, target);
       if (!value || typeof value !== "object") return value;
@@ -525,6 +533,8 @@ export function guardStorageEnvironment(env) {
       return result;
     },
   });
+  environments.set(env, guarded);
+  return guarded;
 }
 
 export const BACKUP_GATE_OBJECT_NAME = OBJECT_NAME;

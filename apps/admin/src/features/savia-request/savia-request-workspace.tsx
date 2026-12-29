@@ -1,3 +1,5 @@
+import { preloadablePage } from "@/preloadable-page";
+import type { ComponentProps } from "react";
 import { emptyFlow } from "./empty-flow";
 import { readPrivateDraft } from "./private-draft";
 import { ActionTip } from "./request-help";
@@ -19,7 +21,6 @@ import { RequestDiagnostics } from "./request-diagnostics";
 import { ConnectionSelector } from "./connection-selector";
 import { ContractWatch } from "./contract-watch";
 import { JsonInspector } from "./json-inspector";
-import { IntegrationPanel } from "./integration-panel";
 import { RequestTransfer } from "./request-transfer";
 import { StepMappings, EnvironmentGrid } from "./step-mappings";
 import { OAuthConnect } from "./oauth-connect";
@@ -34,9 +35,6 @@ import {
   EnvironmentSelect,
   environmentNames,
 } from "./request-tools";
-import { VersionsPanel } from "./versions-panel";
-import { CollectionRunner } from "./collection-runner";
-import { HistoryPanel } from "./history-panel";
 import { CacheEditor } from "./cache-editor";
 import { RunDetails } from "./run-details";
 import {
@@ -89,7 +87,6 @@ import { isReadAccessDenied } from "@/queries/read-state";
 import type { RequestResult } from "../../../../api/src/request-results/contracts";
 import { useAppServices } from "@/features/assistant/assistant-context";
 import { StandardResult } from "./standard-result";
-import { SecretsScreen } from "./secrets-screen";
 import { SaviaRequestScopeBar } from "./savia-request-scope-bar";
 import { useSaviaRequestWorkspace } from "./savia-request-provider";
 import {
@@ -104,6 +101,39 @@ import { DeleteDialog, useDeleteConfirmation } from "./editor/delete-dialog";
 import { VariableAccessContext } from "./editor/variable-context";
 import { VariableInput } from "./editor/variable-input";
 import { VariableNames } from "./editor/variable-completion";
+
+function RequestPanelLoading() {
+  return <RouteLoading compact />;
+}
+
+const IntegrationTools = preloadablePage(async () => ({
+  default: (await import("./integration-panel")).IntegrationPanel,
+})).withPlaceholder(({ active }) => (active ? <RequestPanelLoading /> : null));
+
+// IntegrationPanel retains a workflow proposal when the user switches tabs.
+// The caller keys this host by session, workspace and flow, so a delayed import
+// cannot carry a proposal into another scope.
+function IntegrationPanel(props: ComponentProps<typeof IntegrationTools>) {
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (props.active) setOpened(true);
+  }, [props.active]);
+  if (!props.active && !opened) return null;
+  return <IntegrationTools {...props} />;
+}
+
+const CollectionRunner = preloadablePage(async () => ({
+  default: (await import("./collection-runner")).CollectionRunner,
+})).withLoading(RequestPanelLoading);
+const HistoryPanel = preloadablePage(async () => ({
+  default: (await import("./history-panel")).HistoryPanel,
+})).withLoading(RequestPanelLoading);
+const VersionsPanel = preloadablePage(async () => ({
+  default: (await import("./versions-panel")).VersionsPanel,
+})).withLoading(RequestPanelLoading);
+const SecretsScreen = preloadablePage(async () => ({
+  default: (await import("./secrets-screen")).SecretsScreen,
+})).withLoading(RequestPanelLoading);
 
 type WorkspaceTab =
   | "steps"

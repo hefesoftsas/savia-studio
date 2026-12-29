@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/sidebar";
 
 import { NavLink } from "../nav-link";
-import { useFlowsMessages } from "@/savia/messages";
+import { useFlowsMessages } from "@/savia/core-messages";
 
 interface NavMainItem {
   title: string;

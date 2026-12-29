@@ -5,9 +5,6 @@ import type { Plugin } from "vite";
 // The same set of paths controls scanning and linking, including new features.
 const primary = new Set([
   "studio",
-  "office",
-  "office-suite",
-  "office-settings",
   "tenant-pages-search",
   "workspace-options",
   "personal-plugins",
@@ -20,11 +17,16 @@ const shared = new Set([
   "pages/pages-page.tsx",
   "pages/pages-sidebar.tsx",
   "studio-engine/app.tsx",
+  "studio-engine/compiled-extension-screen.tsx",
   "studio-engine/crm-provider.tsx",
   "studio-engine/extension-screens.tsx",
   "studio-engine/field-value-display.tsx",
   "studio-engine/lucide-lookup-icon.tsx",
   "studio-engine/pending-record-attachments.tsx",
+  "studio-engine/public-quote-action.tsx",
+  "studio-engine/public-quote-launcher.tsx",
+  "studio-engine/mobile-record-list.tsx",
+  "studio-engine/record-action-buttons.tsx",
   "studio-engine/record-actions.tsx",
   "studio-engine/record-edit-conflict.tsx",
   "studio-engine/record-editor-surface.tsx",
@@ -43,8 +45,14 @@ const shared = new Set([
   "assistant/assistant-bar.tsx",
   "assistant/assistant-context.tsx",
   "bookings/booking-sign-in-recovery.tsx",
+  // These shell hosts render no styled controls. Their deferred children
+  // retain their own feature styles.
+  "companion/meeting-host.tsx",
+  "webmcp/bridge.tsx",
   "notifications/notification-bell.tsx",
   "notifications/collection-follow.tsx",
+  // Availability is consumed by the shell, and renders no styled controls.
+  "office-settings/office-availability.tsx",
   "savia-request/request-boundary.tsx",
   "tenant-branding/tenant-branding-provider.tsx",
   "tenants/index.tsx",
@@ -77,6 +85,12 @@ export function routeStyles(): Plugin {
       const match = /\/apps\/admin\/src\/features\/(([^/]+)\/.*\.tsx)$/.exec(
         file,
       );
+      if (
+        match &&
+        ["office", "office-suite", "office-settings"].includes(match[2]!) &&
+        !shared.has(match[1]!)
+      )
+        return 'import "@/styles/office-utilities.css";\n' + code;
       if (match && !primary.has(match[2]!) && !shared.has(match[1]!))
         return 'import "@/styles/feature-utilities.css";\n' + code;
     },

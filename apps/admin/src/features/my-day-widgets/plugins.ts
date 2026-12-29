@@ -3,10 +3,8 @@ import {
   type PluginApi,
   type PluginHostRequest,
 } from "@savia/studio-shared/plugin-api";
-import {
-  releaseCatalog,
-  type ExtensionWidgetContribution,
-} from "@savia/release-catalog";
+import { releaseUi } from "../release-ui";
+import type { ExtensionWidgetContribution } from "@savia/release-catalog";
 import type { ApiClient } from "@/api/api-client";
 import { readResponseBodyWithInactivityTimeout } from "@/api/response-body-timeout";
 import type { MyDayWidget } from "@savia/studio-shared/my-day-widgets";
@@ -97,7 +95,7 @@ export function parsePluginKind(kind: string): PluginWidgetRef | null {
 export function pluginContributionFor(
   ref: PluginWidgetRef,
 ): ExtensionWidgetContribution | undefined {
-  return releaseCatalog.extensionWidgets.find(
+  return releaseUi.extensionWidgets.find(
     (entry) =>
       entry.extensionId === ref.extensionId && entry.id === ref.widgetId,
   );
@@ -114,7 +112,7 @@ export function availablePluginWidgets(
 ): ExtensionWidgetContribution[] {
   if (!extensions) return [];
   return [
-    ...releaseCatalog.extensionWidgets.filter(
+    ...releaseUi.extensionWidgets.filter(
       (entry) =>
         entry.collection === collection &&
         isPluginWidgetEnabled(entry, extensions),

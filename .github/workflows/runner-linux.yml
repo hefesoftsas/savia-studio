@@ -6,6 +6,7 @@ on:
       - "apps/runner/**"
       - "apps/companion/src/**"
       - "apps/companion/package.json"
+      - "apps/flows/api/test/fixtures/en-us-hello.mp3"
       - "bun.lock"
       - ".github/workflows/runner-linux.yml"
   workflow_dispatch:
@@ -25,23 +26,24 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
-    container: node:22-bookworm
+    container: debian:bookworm
     timeout-minutes: 30
     steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip build-essential pkg-config ffmpeg
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.5.0
       - uses: dtolnay/rust-toolchain@stable
-      - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
       - run: bun install --frozen-lockfile --filter @savia/runner
       - run: bun run --cwd apps/runner typecheck && bun run --cwd apps/runner test
       - run: cargo test --locked && cargo build --locked --release
         working-directory: apps/runner/native
       - run: apps/runner/scripts/package-linux.sh apps/runner/native/target/release/savia-runner-inference apps/runner/dist/release
       - run: |
+          (cd apps/runner/dist/release && sha256sum -c savia-runner-*-linux-${{ matrix.arch }}.tar.gz.sha256)
           tar -xzf apps/runner/dist/release/savia-runner-*-linux-${{ matrix.arch }}.tar.gz -C "${RUNNER_TEMP}"
-          "${RUNNER_TEMP}"/savia-runner-*-linux-${{ matrix.arch }}/savia-runner --version
+          bun apps/runner/scripts/smoke-linux.mjs "${RUNNER_TEMP}"/savia-runner-*-linux-${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
           name: savia-runner-linux-${{ matrix.arch }}

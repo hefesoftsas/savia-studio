@@ -1,3 +1,5 @@
+import { SmartRouter } from "hono/router/smart-router";
+import { TrieRouter } from "hono/router/trie-router";
 import { updateRecordWithAttachment } from "./record-attachment-update";
 import { registerPluginDevelopment } from "./plugin-development";
 import { storePluginSidebarNavigation } from "./plugin-store";
@@ -124,6 +126,62 @@ function auditCsvCell(value: unknown): string {
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
+const DEFAULT_TABLE_VIEW_NAME = "__table_default__";
+const defaultTableViewRevision = async (
+  tenant: string,
+  objectName: string,
+  id: string | null,
+  config: string | null,
+) => {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify([tenant, objectName, id, config])),
+  );
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+};
+const tablePreferencesSchema = z.object({
+  columns: z.array(z.string()).max(100).optional(),
+  columnOrder: z.array(z.string()).max(100).optional(),
+  columnAliases: z.record(z.string(), z.string().max(100)).optional(),
+});
+const viewSchema = z.object({
+  name: z.string().min(1).max(80),
+  config: z.object({
+    q: z.string().max(200).default(""),
+    searchField: z.string().max(48).optional(),
+    stage: z.string().max(200).default(""),
+    filters: filterSchema.optional(),
+    columns: tablePreferencesSchema.shape.columns,
+    columnOrder: tablePreferencesSchema.shape.columnOrder,
+    columnAliases: tablePreferencesSchema.shape.columnAliases,
+    sort: z
+      .object({ field: z.string(), order: z.enum(["ASC", "DESC"]) })
+      .optional(),
+    group: z.string().optional(),
+    mode: z.enum(["table", "pipeline"]).optional(),
+    perPage: z.number().int().min(1).max(200).optional(),
+  }),
+});
+const defaultTableViewSchema = z.object({
+  config: tablePreferencesSchema,
+  expectedRevision: z.string().min(1).optional(),
+});
+const hasUnknownTableColumn = (
+  config: z.infer<typeof tablePreferencesSchema>,
+  object: StudioObject,
+) =>
+  [
+    ...(config.columns ?? []),
+    ...(config.columnOrder ?? []),
+    ...Object.keys(config.columnAliases ?? {}),
+  ].some(
+    (key) =>
+      !Object.hasOwn(object.config.fields, key) &&
+      (key !== CRM_INTEGRATION_COLUMN_KEY || !hasCrmIntegrationColumn(object)),
+  );
+
 export function createStudioApp(
   tenantKey?: string,
   options?: {
@@ -140,7 +198,12 @@ export function createStudioApp(
     WorkflowOptions &
     NotificationRouteOptions,
 ) {
-  const app = new Hono<Env>();
+  // Studio registers overlapping literal and parameter paths. Hono falls
+  // back to the trie for this layout on every request. Keep its registration
+  // lock and request-local handlers without building a discarded regexp tree.
+  const app = new Hono<Env>({
+    router: new SmartRouter({ routers: [new TrieRouter()] }),
+  });
   app.use("/api/*", async (c, next) => {
     const nativePublication =
       c.req.method === "POST" &&
@@ -1063,60 +1126,6 @@ export function createStudioApp(
     }
     return c.json({ data: outcomes });
   });
-  const DEFAULT_TABLE_VIEW_NAME = "__table_default__";
-  const defaultTableViewRevision = async (
-    tenant: string,
-    objectName: string,
-    id: string | null,
-    config: string | null,
-  ) => {
-    const digest = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(
-        JSON.stringify([tenant, objectName, id, config]),
-      ),
-    );
-    return Array.from(new Uint8Array(digest), (byte) =>
-      byte.toString(16).padStart(2, "0"),
-    ).join("");
-  };
-  const tablePreferencesSchema = z.object({
-    columns: z.array(z.string()).max(100).optional(),
-    columnOrder: z.array(z.string()).max(100).optional(),
-    columnAliases: z.record(z.string(), z.string().max(100)).optional(),
-  });
-  const viewSchema = z.object({
-    name: z.string().min(1).max(80),
-    config: z.object({
-      q: z.string().max(200).default(""),
-      searchField: z.string().max(48).optional(),
-      stage: z.string().max(200).default(""),
-      filters: filterSchema.optional(),
-      columns: tablePreferencesSchema.shape.columns,
-      columnOrder: tablePreferencesSchema.shape.columnOrder,
-      columnAliases: tablePreferencesSchema.shape.columnAliases,
-      sort: z
-        .object({ field: z.string(), order: z.enum(["ASC", "DESC"]) })
-        .optional(),
-      group: z.string().optional(),
-      mode: z.enum(["table", "pipeline"]).optional(),
-      perPage: z.number().int().min(1).max(200).optional(),
-    }),
-  });
-  const hasUnknownTableColumn = (
-    config: z.infer<typeof tablePreferencesSchema>,
-    object: StudioObject,
-  ) =>
-    [
-      ...(config.columns ?? []),
-      ...(config.columnOrder ?? []),
-      ...Object.keys(config.columnAliases ?? {}),
-    ].some(
-      (key) =>
-        !Object.hasOwn(object.config.fields, key) &&
-        (key !== CRM_INTEGRATION_COLUMN_KEY ||
-          !hasCrmIntegrationColumn(object)),
-    );
   app.get("/api/views/:object", async (c) => {
     const { results } = await c.env.DB.prepare(
       "SELECT * FROM studio_views WHERE tenant_id=? AND object_name=? ORDER BY name,id",
@@ -1188,12 +1197,7 @@ export function createStudioApp(
     return c.json({ data: { id, ...input } }, 201);
   });
   app.put("/api/views/:object/default", async (c) => {
-    const input = z
-        .object({
-          config: tablePreferencesSchema,
-          expectedRevision: z.string().min(1).optional(),
-        })
-        .parse(await c.req.json()),
+    const input = defaultTableViewSchema.parse(await c.req.json()),
       object = await getObject(
         c.env.DB,
         c.get("tenant"),

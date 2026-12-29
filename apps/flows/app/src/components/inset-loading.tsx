@@ -1,6 +1,6 @@
 import { InsetLayout } from "@/components/layouts/inset-layout";
 import { Spinner } from "@/components/ui/spinner";
-import { useFlowsMessages } from "@/savia/messages";
+import { useFlowsMessages } from "@/savia/core-messages";
 
 export function InsetLoading({ title }: { title?: string }) {
   const t = useFlowsMessages();

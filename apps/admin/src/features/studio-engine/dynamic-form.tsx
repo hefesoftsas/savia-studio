@@ -6,7 +6,7 @@ import { recordsMessages } from "@/i18n/locales/records";
 import { RelatedRecordEditor } from "./related-record-editor";
 import type { RelatedRecordChanges } from "@savia/studio-shared/related-records";
 import type { BundleCommitObserver } from "./save-related-records";
-import { canonicalJson } from "@savia/studio-shared/solution-package";
+import { canonicalJson } from "@savia/studio-shared/canonical-json";
 import { DateTimeField } from "./date-time-field";
 import { CollectionOptionField } from "./collection-option-field";
 import {

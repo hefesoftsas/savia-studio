@@ -10,11 +10,12 @@ import {
   CardContent,
 } from "./ui/card";
 import { makeOrgRequest } from "@/services/utils";
-import { useFlowsMessages } from "@/savia/messages";
+import { useFlowsMessages } from "@/savia/core-messages";
+import { usageFlowsMessages } from "@/savia/usage-messages";
 import { useFlowsLocale } from "@/savia/locale";
 
 export function FlowCostUsageCard() {
-  const t = useFlowsMessages();
+  const t = useFlowsMessages(usageFlowsMessages);
   const locale = useFlowsLocale();
   const { organization } = useAuth();
   const id = organization?.id;

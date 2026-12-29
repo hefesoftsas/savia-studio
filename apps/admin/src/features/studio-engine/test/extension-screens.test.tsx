@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import {
+import { cleanup } from "@testing-library/react";
+import { render } from "./locale-test-render";
+import CompiledExtensionScreen, {
   extensionApiFor,
+} from "../compiled-extension-screen";
+import type { PluginApi } from "@savia/studio-shared/plugin-api";
+import {
   extensionScreenFor,
   isExtensionScreenEnabled,
   isStorePluginScreen,
@@ -18,6 +23,50 @@ describe("trusted extension screen registry", () => {
     view: "records",
     Screen: () => null,
   };
+
+  it("keeps locale live and re-scopes the API when the owning extension changes", async () => {
+    const calls: string[] = [];
+    const request = async (path: string) => {
+      calls.push(path);
+      return { data: { total: 1 } };
+    };
+    const observed: PluginApi[] = [];
+    function Screen({ savia }: { savia: PluginApi }) {
+      observed.push(savia);
+      return <div>{savia.i18n.locale}</div>;
+    }
+    const item = { ...screen, Screen };
+    const instance = render(
+      <CompiledExtensionScreen screen={item} request={request} locale="es" />,
+    );
+    try {
+      const first = observed.at(-1)!;
+      expect(first.i18n.locale).toBe("es");
+      instance.rerender(
+        <CompiledExtensionScreen screen={item} request={request} locale="pt" />,
+      );
+      expect(observed.at(-1)).toBe(first);
+      expect(first.i18n.locale).toBe("pt");
+      await first.services.get("summary");
+      instance.rerender(
+        <CompiledExtensionScreen
+          screen={{ ...item, extensionId: "stock.sync" }}
+          request={request}
+          locale="en"
+        />,
+      );
+      const second = observed.at(-1)!;
+      expect(second).not.toBe(first);
+      expect(second.i18n.locale).toBe("en");
+      await second.services.get("summary");
+      expect(calls).toEqual([
+        "/extensions/inventory.sync/summary",
+        "/extensions/stock.sync/summary",
+      ]);
+    } finally {
+      cleanup();
+    }
+  });
 
   it("has no compiled screens after the store migration", () => {
     expect(extensionScreenFor("contracts", "records")).toBeUndefined();

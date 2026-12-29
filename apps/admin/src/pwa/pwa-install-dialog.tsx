@@ -1,3 +1,4 @@
+import "@/i18n/locales/pwa-install-dialog";
 import { useEffect, useState } from "react";
 import { Download, Smartphone } from "lucide-react";
 import { useTranslate } from "ra-core";

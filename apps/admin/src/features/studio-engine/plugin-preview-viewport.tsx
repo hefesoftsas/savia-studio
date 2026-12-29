@@ -57,29 +57,47 @@ export function PreviewViewport({
   children: ReactNode;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
-  const [available, setAvailable] = useState(0);
+  const [available, setAvailable] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const host = wrapper.current;
     if (!host) return;
-    function measure() {
-      if (host?.clientWidth) setAvailable(host.clientWidth);
-    }
+    let frame: number | undefined;
+    const measure = () => {
+      frame = undefined;
+      const width = host.clientWidth;
+      const height = host.clientHeight;
+      if (!width || !height) return;
+      setAvailable((current) =>
+        current.width === width && current.height === height
+          ? current
+          : { width, height },
+      );
+    };
     measure();
-    const observer = new ResizeObserver(measure);
+    // A split pane can resize repeatedly during ResizeObserver delivery.
+    // Keep the nested document at its last measured size until the next frame.
+    // Otherwise browsers report a resize loop as a plugin runtime error.
+    const observer = new ResizeObserver(() => {
+      if (frame === undefined) frame = requestAnimationFrame(measure);
+    });
     observer.observe(host);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, []);
-  const scale = width && available ? Math.min(1, available / width) : 1;
+  const scale =
+    width && available.width ? Math.min(1, available.width / width) : 1;
   return (
     <div ref={wrapper} className="plugin-preview-viewport" data-width={width}>
       <div
         className="plugin-preview-surface"
         style={
-          width
+          available.width
             ? {
-                width,
-                height: 100 / scale + "%",
-                transform: "scale(" + scale + ")",
+                width: width || available.width,
+                height: available.height / scale,
+                transform: scale === 1 ? undefined : "scale(" + scale + ")",
               }
             : undefined
         }

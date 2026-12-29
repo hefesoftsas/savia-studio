@@ -1,3 +1,4 @@
+import { lazyCryptoKey } from "../lib/lazy-crypto-key";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -21,22 +22,27 @@ function decode(value: string): Uint8Array<ArrayBuffer> {
 }
 
 export class CalendarCipher {
-  private readonly key: Promise<CryptoKey> | undefined;
+  private readonly key: (() => Promise<CryptoKey>) | undefined;
 
   constructor(secret?: string) {
     const trimmed = secret?.trim();
     if (trimmed) {
-      this.key = crypto.subtle
-        .digest(
-          "SHA-256",
-          encoder.encode(`savia/personal-calendars/v1/${trimmed}`),
-        )
-        .then((material) =>
-          crypto.subtle.importKey("raw", material, { name: "AES-GCM" }, false, [
-            "encrypt",
-            "decrypt",
-          ]),
-        );
+      this.key = lazyCryptoKey(() =>
+        crypto.subtle
+          .digest(
+            "SHA-256",
+            encoder.encode(`savia/personal-calendars/v1/${trimmed}`),
+          )
+          .then((material) =>
+            crypto.subtle.importKey(
+              "raw",
+              material,
+              { name: "AES-GCM" },
+              false,
+              ["encrypt", "decrypt"],
+            ),
+          ),
+      );
     }
   }
 
@@ -53,7 +59,7 @@ export class CalendarCipher {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv, additionalData: this.aad(principalId, sourceId) },
-      await this.key,
+      await this.key(),
       encoder.encode(value),
     );
     return `${encode(iv)}.${encode(new Uint8Array(ciphertext))}`;
@@ -75,7 +81,7 @@ export class CalendarCipher {
           iv: decode(iv),
           additionalData: this.aad(principalId, sourceId),
         },
-        await this.key,
+        await this.key(),
         decode(ciphertext),
       );
       return decoder.decode(plaintext);

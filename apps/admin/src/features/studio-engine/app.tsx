@@ -41,12 +41,8 @@ import {
 } from "./studio-query-cache";
 import { RecordOriginLinks } from "./record-origin-links";
 import { PublicQuoteLauncher } from "./public-quote-launcher";
-import { RecordActions } from "./record-actions";
 import { writeMayHaveCommitted } from "./write-outcome";
-import {
-  PendingRecordAttachments,
-  pendingRecordAttachmentsKey,
-} from "./pending-record-attachments";
+import { pendingRecordAttachmentsKey } from "./pending-record-attachments-key";
 import {
   supportsLocalRecordTools,
   collectionCapabilities,
@@ -93,14 +89,12 @@ import { Switch } from "@/components/ui/switch";
 import { prepareSourceFormControls } from "./source-form-controls";
 import { prepareStudioDrawer } from "./studio-drawer";
 import { Loading, Modal } from "./record-editor-surface";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StudioToaster, toast } from "./studio-notices";
 import {
   ArrowUpRight,
   Plus,
   Search,
   SlidersHorizontal,
-  Table2,
   Columns3,
   Building2,
   Users,
@@ -120,7 +114,6 @@ import {
   PanelLeftClose,
   Menu,
   Database,
-  GripVertical,
   CalendarDays,
   Check,
   Code2,
@@ -172,13 +165,8 @@ import {
 import type { PluginSidebarNavigation } from "@savia/studio-shared/sidebar-preset";
 import "./style.css";
 import { sortScreens, withScreen } from "./screen-metadata";
+import { ScreenAdministration } from "./lazy-studio-panels";
 import {
-  ScreenManager,
-  ScreenAdministration,
-  ScreenMenuReorder,
-} from "./lazy-studio-panels";
-import {
-  extensionApiFor,
   extensionScreenDefaultHidden,
   extensionScreenFor,
   isExtensionScreenEnabled,
@@ -200,6 +188,16 @@ function studioPanel<P extends object>(
   return preloadablePage(load).withLoading(Loading);
 }
 
+const PendingRecordAttachments = preloadablePage(async () => ({
+  default: (await import("./pending-record-attachments"))
+    .PendingRecordAttachments,
+})).withPlaceholder(() => null);
+const CompiledExtensionScreen = studioPanel(
+  () => import("./compiled-extension-screen"),
+);
+const ScreenManagementPage = studioPanel(
+  () => import("./screen-management-page"),
+);
 const PluginCalendarPage = studioPanel(async () => ({
   default: (
     await import("@/features/personal-integrations/plugin-calendar-page")
@@ -274,20 +272,39 @@ const CollectionImportWizard = studioPanel(async () => ({
 // Resolve the validator alongside the form. Saves and optimistic previews
 // can then start synchronously without putting validation on the list path.
 const DynamicForm = preloadablePage(async () => {
-  const [{ default: Form }, { validateRecord }] = await Promise.all([
-    import("./collection-record-form"),
-    import("@savia/studio-shared/record-validation"),
-  ]);
+  const [{ default: Form }, { validateRecord }, { RecordActions }] =
+    await Promise.all([
+      import("./collection-record-form"),
+      import("@savia/studio-shared/record-validation"),
+      import("./record-actions"),
+    ]);
   type Props = React.ComponentProps<typeof Form>;
-  type EditorProps = Omit<Props, "onSave"> & {
+  type EditorProps = Omit<Props, "onSave" | "formActions"> & {
+    actionVersion?: unknown;
     onSave: (
       validate: typeof validateRecord,
       ...args: Parameters<Props["onSave"]>
     ) => ReturnType<Props["onSave"]>;
   };
-  function Editor({ onSave, ...props }: EditorProps) {
+  function Editor({ onSave, actionVersion, ...props }: EditorProps) {
     return (
-      <Form {...props} onSave={(...args) => onSave(validateRecord, ...args)} />
+      <Form
+        {...props}
+        formActions={(tools) => (
+          <RecordActions
+            object={props.object.name}
+            fields={Object.entries(props.object.config.fields)
+              .filter(
+                ([, field]) =>
+                  !field.readOnly && !field.hidden && !field.config?.sensitive,
+              )
+              .map(([name]) => name)}
+            version={actionVersion}
+            tools={tools}
+          />
+        )}
+        onSave={(...args) => onSave(validateRecord, ...args)}
+      />
     );
   }
   return { default: Editor };
@@ -408,8 +425,6 @@ function App({
   const t = useMessages(studioAppMessages);
   const recordText = useMessages(recordListMessages);
   const extensionLocale = useAppLocale();
-  const extensionLocaleRef = useRef(extensionLocale);
-  extensionLocaleRef.current = extensionLocale;
 
   const activeQueryClient = useQueryClient();
   const runtime = getStudioRuntime();
@@ -630,10 +645,6 @@ function App({
   }, [embedded, resolvedMenuLayout, visibleObjects]);
   const newObject =
     view === "new-object" || view === "import-spreadsheet" || newObjectState;
-  const removeScreen =
-    view === "remove-screen"
-      ? objects.find((item) => item.name === selected)
-      : undefined;
   const recordId = location.get("record");
   const requestedObject = objects.find((item) => item.name === selected);
   const recordObject =
@@ -688,18 +699,18 @@ function App({
         (entry) => entry.manifest.id === storeScreen.extensionId,
       )
     : undefined;
-  const ExtensionScreen = isExtensionScreenEnabled(
+  const enabledScreen = isExtensionScreenEnabled(
     contribution,
     extensionsQuery.data?.data,
   )
-    ? contribution.Screen
+    ? contribution
     : null;
   const rendersRecordsTable =
     !!object &&
     collectionCapabilities(object).list &&
     !object.config.studio?.requestPage &&
     !storeScreen &&
-    !ExtensionScreen;
+    !enabledScreen;
   const totalScope = JSON.stringify([
     runtime.localWorkspace?.scope,
     runtime.tenantId,
@@ -819,17 +830,6 @@ function App({
     object?.config.studio,
     object?.count,
     hubspotTotal,
-  );
-  const extensionApi = useMemo(
-    () =>
-      contribution
-        ? extensionApiFor(
-            contribution,
-            pluginApi,
-            () => extensionLocaleRef.current,
-          )
-        : null,
-    [contribution?.extensionId],
   );
   useEffect(() => {
     // My day aggregates multiple collections. Selecting a default object
@@ -1866,25 +1866,11 @@ function App({
           ephemeralDraft={copying}
           retainSubmittedTemporaryAttachments={canResumeAttachments}
           object={object}
-          formActions={(tools) => (
-            <RecordActions
-              object={object.name}
-              fields={Object.entries(object.config.fields)
-                .filter(
-                  ([, field]) =>
-                    !field.readOnly &&
-                    !field.hidden &&
-                    !field.config?.sensitive,
-                )
-                .map(([name]) => name)}
-              version={
-                editing === "new"
-                  ? undefined
-                  : (currentVersionedEdit?.original ?? editing)._version
-              }
-              tools={tools}
-            />
-          )}
+          actionVersion={
+            editing === "new"
+              ? undefined
+              : (currentVersionedEdit?.original ?? editing)._version
+          }
           values={
             editing === "new"
               ? (editor.copyValues ?? {})
@@ -2424,224 +2410,60 @@ function App({
                 offlineScreen={storeScreen.offline}
               />
             </Suspense>
-          ) : ExtensionScreen ? (
+          ) : enabledScreen ? (
             <>
-              {contribution && (
-                <PublicQuoteLauncher
-                  entry={{
-                    pluginId: contribution.extensionId,
-                    object: contribution.object,
-                  }}
-                  objects={objects}
-                />
-              )}
-              <ExtensionScreen savia={extensionApi!} />
+              <PublicQuoteLauncher
+                entry={{
+                  pluginId: enabledScreen.extensionId,
+                  object: enabledScreen.object,
+                }}
+                objects={objects}
+              />
+              <CompiledExtensionScreen
+                key={JSON.stringify([
+                  runtime.tenantId,
+                  runtime.sessionGeneration,
+                  enabledScreen.extensionId,
+                  enabledScreen.id,
+                ])}
+                screen={enabledScreen}
+                request={pluginApi}
+                locale={extensionLocale}
+              />
             </>
           ) : view === "screens" ||
             view === "remove-screen" ||
             view === "screen-settings" ? (
-            <div className="screens-page">
-              <div className="page-heading">
-                <div>
-                  <p className="eyebrow">{t("Tu negocio")}</p>
-                  <div className="page-heading-title-row">
-                    <h1>
-                      {removeScreen
-                        ? t("Eliminar pantalla · %{value0}", {
-                            value0: removeScreen.label,
-                          })
-                        : view === "screen-settings"
-                          ? t("Presentación")
-                          : t("Gestionar pantallas")}
-                    </h1>
-                    {view !== "screen-settings" ? (
-                      <StudioHelpTooltip
-                        label={t("Ayuda sobre gestionar pantallas")}
-                      >
-                        {t(
-                          "Reordena el menú de Tu negocio, crea secciones, activa u oculta pantallas y configura cómo se abren sus formularios.",
-                        )}
-                      </StudioHelpTooltip>
-                    ) : null}
-                  </div>
-                </div>
-                {view === "screen-settings" ? (
-                  <select
-                    aria-label={t("Pantalla a configurar")}
-                    className="select-input screen-presentation-picker"
-                    disabled={!objects.length}
-                    value={selected}
-                    onChange={(event) =>
-                      navigate(event.target.value, "screen-settings")
-                    }
-                  >
-                    {designerObjects.map((item) => (
-                      <option key={item.name} value={item.name}>
-                        {item.label}
-                        {item.config.studio?.screen?.hidden
-                          ? t(" · Oculta")
-                          : ""}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
-              </div>
-              {view === "screens" ? (
-                <Tabs
-                  value={screensTab}
-                  onValueChange={(val) => selectTab(val as "menu" | "screens")}
-                  className="w-full space-y-4"
-                >
-                  <TabsList className="bg-muted/70 p-1 rounded-xl h-10">
-                    <TabsTrigger
-                      value="menu"
-                      className="gap-2 px-3.5 py-1.5 text-xs font-medium rounded-lg data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all"
-                    >
-                      <GripVertical className="size-3.5" aria-hidden="true" />
-                      {t("Orden del menú")}
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="screens"
-                      className="gap-2 px-3.5 py-1.5 text-xs font-medium rounded-lg data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all"
-                    >
-                      <Table2 className="size-3.5" aria-hidden="true" />
-                      {t("Pantallas")}
-                    </TabsTrigger>
-                  </TabsList>
-
-                  <TabsContent
-                    value="menu"
-                    className="m-0 focus-visible:outline-none"
-                  >
-                    <Suspense fallback={<Loading />}>
-                      <ScreenMenuReorder
-                        className="screen-manager-menu-reorder"
-                        objects={objects}
-                        menuLayout={resolvedMenuLayout}
-                        onMenuLayoutChange={saveMenuLayout}
-                      />
-                    </Suspense>
-                  </TabsContent>
-
-                  <TabsContent
-                    value="screens"
-                    className="m-0 focus-visible:outline-none"
-                  >
-                    <div className="savia-surface-card screen-manager-shell">
-                      <Suspense fallback={<Loading />}>
-                        <ScreenManager
-                          variant="table"
-                          objects={objects}
-                          onCatalogRefreshed={replaceScreenCatalog}
-                          onCancel={() => navigate(object.name, "screens")}
-                          onSaved={async (updated) => {
-                            activeQueryClient.setQueryData(
-                              getListObjectsQueryKey(),
-                              (previous: any) =>
-                                previous
-                                  ? {
-                                      ...previous,
-                                      data: previous.data.map(
-                                        (o: StudioObject) =>
-                                          o.name === updated.name
-                                            ? { ...o, ...updated }
-                                            : o,
-                                      ),
-                                    }
-                                  : previous,
-                            );
-                            await refresh();
-                            if (
-                              updated.config.studio?.screen?.hidden &&
-                              selected === updated.name
-                            ) {
-                              const next = objects.find(
-                                (o) =>
-                                  o.name !== updated.name &&
-                                  !o.config.studio?.screen?.hidden,
-                              );
-                              navigate(
-                                next?.name ?? updated.name,
-                                next ? "records" : "designer",
-                              );
-                            }
-                          }}
-                        />
-                      </Suspense>
-                    </div>
-                  </TabsContent>
-                </Tabs>
-              ) : (
-                <div className="savia-surface-card screen-manager-shell">
-                  <Suspense fallback={<Loading />}>
-                    <ScreenManager
-                      variant={view === "screen-settings" ? "detail" : "table"}
-                      objects={
-                        removeScreen
-                          ? [
-                              objects.find(
-                                (item) => item.name === removeScreen.name,
-                              ) ?? removeScreen,
-                            ]
-                          : view === "screen-settings"
-                            ? [object]
-                            : objects
-                      }
-                      initialRemoval={removeScreen?.name}
-                      onCatalogRefreshed={replaceScreenCatalog}
-                      onCancel={() =>
-                        navigate(
-                          object.name,
-                          view === "screen-settings"
-                            ? "admin-screen"
-                            : "screens",
-                          view === "screen-settings"
-                            ? undefined
-                            : { tab: "screens" },
-                        )
-                      }
-                      onSaved={async (updated) => {
-                        activeQueryClient.setQueryData(
-                          getListObjectsQueryKey(),
-                          (previous: any) =>
-                            previous
-                              ? {
-                                  ...previous,
-                                  data: previous.data.map((o: StudioObject) =>
-                                    o.name === updated.name
-                                      ? { ...o, ...updated }
-                                      : o,
-                                  ),
-                                }
-                              : previous,
-                        );
-                        await refresh();
-                        if (
-                          updated.config.studio?.screen?.hidden &&
-                          selected === updated.name
-                        ) {
-                          const next = objects.find(
-                            (o) =>
-                              o.name !== updated.name &&
-                              !o.config.studio?.screen?.hidden,
-                          );
-                          navigate(
-                            next?.name ?? updated.name,
-                            view === "screen-settings"
-                              ? "admin"
-                              : next
-                                ? "records"
-                                : "designer",
-                          );
-                        } else if (view === "remove-screen") {
-                          navigate(object.name, "screens", { tab: "screens" });
-                        }
-                      }}
-                    />
-                  </Suspense>
-                </div>
-              )}
-            </div>
+            <ScreenManagementPage
+              view={view}
+              selected={selected}
+              object={object}
+              objects={objects}
+              designerObjects={designerObjects}
+              screensTab={screensTab}
+              selectTab={selectTab}
+              navigate={navigate}
+              resolvedMenuLayout={resolvedMenuLayout}
+              saveMenuLayout={saveMenuLayout}
+              replaceScreenCatalog={replaceScreenCatalog}
+              onSave={async (updated) => {
+                if (!sameWorkspace()) return false;
+                activeQueryClient.setQueryData<ScreenCatalog>(
+                  getListObjectsQueryKey(),
+                  (previous) =>
+                    previous && {
+                      ...previous,
+                      data: previous.data.map((row) =>
+                        row.name === updated.name
+                          ? { ...row, ...updated }
+                          : row,
+                      ),
+                    },
+                );
+                await refresh();
+                return sameWorkspace();
+              }}
+            />
           ) : view === "screen-public-link" ? (
             <div className="screens-page mx-auto w-full">
               <div className="page-heading">

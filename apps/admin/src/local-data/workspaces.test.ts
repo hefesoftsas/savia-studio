@@ -420,6 +420,56 @@ it("starts both scope reads together and rejects a principal change during openi
   await expect(opening).rejects.toThrow("La sesión cambió.");
 });
 
+it("retires mounted plugin transports and pending reads when the principal changes", async () => {
+  const { rotateSessionScope } = await import("@/auth/session-scope");
+  const session = {
+    getIdentity: async () => ({ id: "first" }),
+    getPermissions: async () => ({ canReadDocuments: true, memberships: [] }),
+    checkOfflineLease: vi.fn().mockResolvedValue(undefined),
+  } as unknown as AuthSession;
+  const started = deferred<void>();
+  const reply = deferred<{ body: Response }>();
+  const requestResponseWithBody = vi.fn(() => {
+    started.resolve();
+    return reply.promise;
+  });
+  const manager = createWorkspaceManager(
+    session,
+    { requestResponseWithBody } as unknown as ApiClient,
+    crypto.randomUUID(),
+  );
+  const workspace = await manager.open("/embedded");
+  const close = vi.spyOn(workspace.store, "close");
+  try {
+    const path = "/api/collection-relations";
+    const pending = workspace.transport(path);
+    await started.promise;
+    rotateSessionScope("principal-change");
+    reply.resolve({ body: Response.json({ owner: "first" }) });
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await expect(workspace.transport(path)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await expect(workspace.prepareCachedRecords("cases")).resolves.toBe(
+      "unavailable",
+    );
+    await expect(workspace.canOpenOfflineScreen("cases")).resolves.toBe(false);
+    expect((await workspace.offlineScreenTransport(path)).status).toBe(403);
+    await expect(workspace.resolveBundle("pending", "local")).rejects.toThrow(
+      "La sesión cambió.",
+    );
+    workspace.requestSync();
+    await workspace.syncNow("cases", true);
+    expect(requestResponseWithBody).toHaveBeenCalledOnce();
+    expect(session.checkOfflineLease).not.toHaveBeenCalled();
+    workspace.close();
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    workspace.close();
+    await manager.clear();
+  }
+});
+
 it("shares a fresh sidebar catalog only with the same authorized Studio scope", async () => {
   const { writeWorkspaceMetadata, removeWorkspacePluginMetadata } =
     await import("./session");

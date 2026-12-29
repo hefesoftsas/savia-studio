@@ -975,3 +975,35 @@ test("required mode fails closed without namespace and optional mode passes thro
   const env = { DB: { prepare() {} } };
   assert.equal(guardStorageEnvironment(env), env);
 });
+
+test("keeps a stable environment wrapper without reusing another namespace or bypassing validation", () => {
+  const createNamespace = () => ({
+    idFromName: (name) => name,
+    get() {
+      throw new Error("A lookup must not allocate a request-bound stub");
+    },
+  });
+  const db = { prepare() {}, batch() {}, exec() {} };
+  const env = {
+    BACKUP_GATE: createNamespace(),
+    SAVIA_BACKUP_GATE_REQUIRED: "true",
+    DB: db,
+  };
+  const first = guardStorageEnvironment(env);
+  assert.equal(guardStorageEnvironment(env), first);
+  assert.notEqual(guardStorageEnvironment({ ...env }), first);
+  const originalBinding = first.DB;
+  assert.notEqual(originalBinding, db);
+  env.BACKUP_GATE = createNamespace();
+  const replacement = guardStorageEnvironment(env);
+  assert.notEqual(replacement, first);
+  assert.notEqual(replacement.DB, originalBinding);
+  const previousDb = replacement.DB;
+  env.DB = { ...db };
+  assert.notEqual(guardStorageEnvironment(env).DB, previousDb);
+  delete env.BACKUP_GATE;
+  assert.throws(
+    () => guardStorageEnvironment(env),
+    /BACKUP_GATE binding is required/,
+  );
+});

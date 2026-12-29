@@ -33,7 +33,7 @@ import {
   pluginProjectFilesSchema,
   pluginProjectSaveSchema,
 } from "@savia/studio-shared/plugin-projects";
-import { compareSolutionVersions } from "@savia/studio-shared/solution-package";
+import { compareSolutionVersions } from "@savia/studio-shared/solution-version";
 
 const PluginIde = lazy(() => import("./plugin-ide"));
 

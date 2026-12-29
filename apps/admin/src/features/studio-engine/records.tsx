@@ -24,7 +24,7 @@ import {
   type RecordListTotal,
 } from "./retained-list-results";
 import { RecordOriginLinks } from "./record-origin-links";
-import { RecordActionButtons } from "./record-actions";
+import { RecordActionButtons } from "./record-action-buttons";
 import {
   collectionCapabilities,
   supportsLocalRecordTools,

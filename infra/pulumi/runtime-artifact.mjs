@@ -127,6 +127,9 @@ export async function bundleRuntimeWorker(
   await runWrangler([
     "deploy",
     "--dry-run",
+    // Use Wrangler's Worker-aware esbuild pipeline for both the frozen code
+    // and its source map. Publication uploads these exact bytes with no_bundle.
+    "--minify",
     "--config",
     path,
     "--outdir",
