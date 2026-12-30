@@ -994,6 +994,49 @@ describe("tenant scope", () => {
       .bind(TENANT_A, "example-request-bundle")
       .first<{ version: string }>();
     expect(bundleRow).toMatchObject({ version: "1.1.0" });
+
+    // A retry must leave the tenant's edits, removals and variables intact.
+    const lookup = "sample-provider-lookup";
+    const hidden = "sample-provider-request";
+    const original = await getFlow(platform.env, lookup, TENANT_A);
+    await saveFlow(
+      platform.env,
+      { ...original!, name: "Tenant-owned" },
+      TENANT_A,
+    );
+    await saveVariables(
+      platform.env,
+      lookup,
+      [
+        {
+          key: "endpoint",
+          value: "https://tenant.example.test",
+          secret: false,
+        },
+      ],
+      TENANT_A,
+    );
+    expect(
+      (await call("DELETE", "/api/flows/" + hidden, {}, TENANT_A)).ok,
+    ).toBe(true);
+    const retried = await call(
+      "POST",
+      "/api/bundles/" + installed.id + "/ensure",
+      {},
+      TENANT_A,
+    );
+    expect(retried.status).toBe(200);
+    expect((await getFlow(platform.env, lookup, TENANT_A))?.name).toBe(
+      "Tenant-owned",
+    );
+    expect(await getFlow(platform.env, hidden, TENANT_A)).toBeNull();
+    expect(
+      (await getVariables(platform.env, lookup, true, TENANT_A)).find(
+        (entry) => entry.key === "endpoint",
+      )?.value,
+    ).toBe("https://tenant.example.test");
+    expect(await getFlow(platform.env, lookup, TENANT_B)).toBeNull();
+    expect(await getFlow(platform.env, lookup, "")).toBeNull();
   }, 30_000);
 
   it("exports only the requesting scope", async () => {

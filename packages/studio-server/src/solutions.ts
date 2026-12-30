@@ -26,7 +26,7 @@ export type SolutionOptions = {
   solutionCatalog?: readonly unknown[];
   extensionRegistry?: ExtensionRegistry;
   extensionObjectRequirements?: readonly ExtensionObjectRequirement[];
-  beforeInstall?: (manifest: SolutionPackage) => Promise<void>;
+  beforeInstall?: (manifest: SolutionPackage, tenant: string) => Promise<void>;
 };
 type Installation = {
   id: string;
@@ -446,7 +446,7 @@ export async function installSolution(
   const { manifest, installed, current, claims, dependencies, preview } =
     await inspect(db, tenant, input, options);
   if (!preview.canInstall) return fail(preview.conflicts.join(" "), 409);
-  await options.beforeInstall?.(manifest);
+  await options.beforeInstall?.(manifest, tenant);
   if (installed?.version === manifest.version)
     return {
       id: manifest.id,

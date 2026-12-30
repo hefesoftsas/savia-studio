@@ -147,6 +147,14 @@ client does not resume automatically. Both write actions require
 permissions and ownership are enforced on every call, including retries.
 A draft-only server may omit **Solicitar ofertas de seguro**.
 
+If preparation reports `canRequest: false`, an administrator should verify
+the selected workspace, quote permissions, enabled products and provider
+setup in **Savia Request**. The Cotizador installation prepares that
+workspace's flow definitions and variable fields. It does not supply
+credentials. Configure the reviewed products with the agency's own
+parameters and secrets in Savia. Never send credentials in chat. A saved
+example remains ineligible for dispatch even after setup is complete.
+
 1. Start with preparation. It checks the tenant's live configuration without
    disclosing secrets or contacting an insurer. If the provider is unavailable,
    offer a draft and avoid collecting sensitive details for pricing.
