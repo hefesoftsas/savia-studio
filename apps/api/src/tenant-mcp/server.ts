@@ -58,18 +58,28 @@ function activityMetadata(title: string, alias?: string) {
   };
 }
 
-function reconnect(request: Request, write: boolean): CallToolResult {
+function oauthChallenge(
+  request: Request,
+  write: boolean,
+  reason: "membership" | "scope",
+): CallToolResult {
   // The gateway has already validated the canonical origin and full audience.
   const { origin, pathname } = new URL(request.url);
   const metadata = origin + "/.well-known/oauth-protected-resource" + pathname;
   const scope = write ? "savia.api.read savia.api.write" : "savia.api.read";
-  const message =
-    "Reconnect this server with the Savia account you use in this workspace. The connected account is not a member and cannot access personal tools.";
+  const needsScope = reason === "scope";
+  const message = needsScope
+    ? "Authorize write access for this Savia server to continue. No changes were made."
+    : "Reconnect this server with the Savia account you use in this workspace. The connected account is not a member and cannot access personal tools.";
+  const error = needsScope ? "insufficient_scope" : "invalid_token";
+  const description = needsScope
+    ? "Grant write access to this Savia server to continue."
+    : "Reconnect with your Savia workspace account.";
   return {
     ...failure(message),
     _meta: {
       "mcp/www_authenticate": [
-        `Bearer resource_metadata="${metadata}", scope="${scope}", error="invalid_token", error_description="Reconnect with your Savia workspace account."`,
+        `Bearer resource_metadata="${metadata}", scope="${scope}", error="${error}", error_description="${description}"`,
       ],
     },
   };
@@ -82,12 +92,20 @@ export function serveTenantMcp(
   tools: Tool[],
   aliases: Readonly<Record<string, string>>,
   dispatch?: Dispatch,
-  workspaceMember = false,
+  access?: {
+    workspaceMember: boolean;
+    write: "disabled" | "request" | "granted";
+  },
 ) {
   const anonymous = dispatch === undefined;
   const available = anonymous
     ? tools.filter((tool) => tool.public && !tool.write && tool.execute)
-    : tools;
+    : tools.filter(
+        (tool) =>
+          !tool.write ||
+          access?.write === "granted" ||
+          (access?.write === "request" && tool.requestWriteScope === true),
+      );
   const directory = indexTenantTools(available, aliases);
   // The gateway builds the resource URL from the configured public origin.
   const websiteUrl = new URL(request.url).origin;
@@ -146,10 +164,14 @@ export function serveTenantMcp(
       if (!tool) return failure("Tool unavailable.");
       if (
         !anonymous &&
-        !workspaceMember &&
+        !access?.workspaceMember &&
         needsWorkspaceMember(tenantId, tool.id)
       )
-        return reconnect(request, tool.write);
+        return oauthChallenge(request, tool.write, "membership");
+      // A descriptor allows OAuth discovery only. Challenge before reading
+      // arguments, dispatching requests or invoking the trusted handler.
+      if (tool.write && access?.write !== "granted")
+        return oauthChallenge(request, true, "scope");
       const result = await invokeOperation(
         tool,
         params.arguments ?? {},

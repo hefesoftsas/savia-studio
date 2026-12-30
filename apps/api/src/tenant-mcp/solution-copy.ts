@@ -229,7 +229,7 @@ const privateInsurance: Operations = {
   "save-auto-quote-draft": [
     "guardar_cotizacion_de_auto",
     "Guardar cotización de auto",
-    "Registra o completa un borrador privado en Savia, incluso con datos parciales. Usa approved solo con autorización para guardar y example=true si algún dato es de ejemplo. Reutiliza requestKey al reintentar. Para editar usa quoteId y revision. No solicita ofertas ni genera precios.",
+    "Registra o completa un borrador privado en Savia, incluso con datos parciales. Usa approved solo con autorización para guardar y example=true si algún dato es de ejemplo. Si falta el permiso de escritura, esta acción lo solicita. Reutiliza requestKey al reintentar. Confirma el registro solo cuando Savia devuelva reference y quoteId. Para editar usa quoteId y revision. No solicita ofertas ni genera precios.",
   ],
   "request-auto-quote": [
     "solicitar_ofertas_de_seguro",

@@ -125,7 +125,7 @@ The hosted release includes a private workflow with **Seguros** 2.7.0 and
 the **Cotizador** solution. Install and enable both in the intended tenant.
 Under **Tenant settings → MCP servers**, edit that tenant's OAuth server.
 Keep history selected if the assistant needs to find an existing quote.
-Choose individual actions under **Seguros · Cotizar un auto**. There is no
+Choose individual actions under **Cotizaciones de seguros**. There is no
 public form, sharing code, AI runner or external model key to configure.
 
 | Display name | Default call name | Access and effect |
@@ -135,8 +135,14 @@ public form, sharing code, AI runner or external model key to configure.
 | Solicitar ofertas de seguro | `solicitar_ofertas_de_seguro` | Write a confirmed request and send real applicant data to the approved products. |
 | Comparar ofertas de seguro | `comparar_ofertas_de_seguro` | Read verified offers from a private request without contacting providers. |
 
-After an upgrade, review the **versioned** selections and aliases. Reconnect
-the client if it only has `savia.api.read`. Both write actions require
+After an upgrade, review the **versioned** selections and aliases. In ChatGPT,
+open the plugin settings and choose **Refresh tools**. An older connection
+may keep its original scopes when using **Reconnect**. The two selected
+quote writes support incremental authorization. After approving a draft,
+invoke **Guardar cotización de auto** and check the workspace, account and
+requested write permission in Savia. No draft is saved by the authorization
+challenge. Resume the same approved save with its original retry key if the
+client does not resume automatically. Both write actions require
 `savia.api.write` and matching Studio access. The server allowlist, caller
 permissions and ownership are enforced on every call, including retries.
 A draft-only server may omit **Solicitar ofertas de seguro**.
@@ -255,7 +261,13 @@ the user's workspace subdomain. A tenant subdomain, a query
 parameter or a client-supplied workspace header cannot change the workspace.
 Savia verifies the exact audience, current account, membership or platform
 authority, OAuth scopes, server grants and target operation permissions.
-A read-only token omits mutations. Versioned plugin grants require review
+A read-only token cannot perform mutations. By default their descriptors are
+also hidden. A trusted solution can opt a selected write into incremental
+OAuth consent with `requestWriteScope`. An eligible reader sees the schema
+and required scopes. A call returns an `insufficient_scope` challenge in
+`_meta["mcp/www_authenticate"]` before validation or execution. Disabled,
+unselected, unauthorized and anonymous operations cannot request this grant.
+Versioned plugin grants require review
 after an upgrade. Disabled plugins, inactive employees and revoked or
 expired links drop out of discovery. Account-wide data, platform administration,
 secret management, arbitrary routing and binary transfers are excluded.

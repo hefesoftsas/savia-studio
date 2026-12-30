@@ -480,9 +480,11 @@ export function registerTenantMcpRoutes(
       );
       const allowed = new Set<string>(JSON.parse(row.operations));
       // The current server policy also limits previously issued wider tokens.
-      const write =
-        Boolean(row.write_access) &&
-        actor.credential.scopes.includes("savia.api.write");
+      const write = !row.write_access
+        ? "disabled"
+        : actor.credential.scopes.includes("savia.api.write")
+          ? "granted"
+          : "request";
       const { tools } = await operationCatalog(
         app,
         db,
@@ -509,10 +511,10 @@ export function registerTenantMcpRoutes(
         c.req.raw,
         row.tenant_id,
         row.name,
-        tools.filter((tool) => allowed.has(tool.id) && (!tool.write || write)),
+        tools.filter((tool) => allowed.has(tool.id)),
         serverToolAliases(row),
         async (request) => app.fetch(request, c.env),
-        scoped.memberships.length > 0,
+        { workspaceMember: scoped.memberships.length > 0, write },
       );
     },
   );

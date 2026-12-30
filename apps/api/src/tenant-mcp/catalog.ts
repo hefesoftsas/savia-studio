@@ -65,6 +65,7 @@ export type Tool = {
   pluginRecord?: true;
   collection?: string;
   write: boolean;
+  requestWriteScope?: true;
   inputSchema: Schema;
   method: string;
   path: string;
@@ -735,6 +736,7 @@ export async function operationCatalog(
       if (!solution) continue;
       const grouped = new Map<string, string[]>();
       const availableOperations = new Set<string>();
+      const pendingWriteConsent = new Set<string>();
       const aiEnabled =
         solution.operations.some((op) => op.clientDraft) &&
         (await aiChannelEnabled(db, scope, plugin));
@@ -761,13 +763,15 @@ export async function operationCatalog(
           op.id,
           op.write ? "write" : "read",
         ].join(":");
-        if (
-          (!allowed || allowed.has(id)) &&
-          (!op.write ||
-            actor.credential?.kind !== "oauth" ||
-            actor.credential.scopes.includes(SAVIA_WRITE_SCOPE))
-        )
-          availableOperations.add(op.id);
+        const missingWriteScope =
+          op.write &&
+          actor.credential?.kind === "oauth" &&
+          !actor.credential.scopes.includes(SAVIA_WRITE_SCOPE);
+        if (!allowed || allowed.has(id)) {
+          if (!missingWriteScope) availableOperations.add(op.id);
+          else if (op.requestWriteScope === true)
+            pendingWriteConsent.add(op.id);
+        }
         tools.push({
           id,
           plugin,
@@ -777,11 +781,18 @@ export async function operationCatalog(
           group,
           clientDraft: op.clientDraft,
           write: op.write,
+          requestWriteScope: op.write ? op.requestWriteScope : undefined,
           method: "POST",
           path: "",
           wrap: "plugin",
           inputSchema: op.inputSchema,
           execute: async (input) => {
+            // Discovery must never turn into authority, including a call
+            // outside the MCP transport through a shared catalog consumer.
+            if (missingWriteScope)
+              throw Object.assign(new Error("Write scope required."), {
+                status: 403,
+              });
             const current =
               manager && op.write
                 ? {
@@ -795,6 +806,7 @@ export async function operationCatalog(
               {
                 ...current,
                 availableOperations,
+                pendingWriteConsent,
                 availableTargets: bindSolutionTargets(
                   current,
                   solution,
