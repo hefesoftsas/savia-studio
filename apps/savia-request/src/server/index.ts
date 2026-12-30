@@ -42,6 +42,7 @@ import {
   listRuns,
   listScopedFlows,
   listVersions,
+  missingBundledVariables,
   publishFlow,
   purgeTenant,
   recordAudit,
@@ -440,10 +441,14 @@ async function editorFlow(env: Env, scope: string, flow: Flow) {
     listVersions(env, flow.id, scope),
     inTenant && flow.customized ? getFlow(env, flow.id) : null,
   ]);
+  const missing = inTenant ? missingBundledVariables(flow.id, variables) : [];
+  // Editor guidance is derived from the current template and never stored.
+  const { missingTemplateVariables: _previousGuidance, ...definition } = flow;
   return {
-    ...flow,
+    ...definition,
     variables,
     versions,
+    ...(missing.length ? { missingTemplateVariables: missing } : {}),
     hasPlatformDefault: inTenant && (!flow.customized || Boolean(platformFlow)),
   };
 }

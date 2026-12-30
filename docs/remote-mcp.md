@@ -154,6 +154,9 @@ workspace's flow definitions and variable fields. It does not supply
 credentials. Configure the reviewed products with the agency's own
 parameters and secrets in Savia. Never send credentials in chat. A saved
 example remains ineligible for dispatch even after setup is complete.
+In the [request editor](guides/savia-request-workspace.md), **Solo en la
+plataforma** means the workspace has no credential of its own for that
+field. Review any missing template keys before requesting live prices.
 
 1. Start with preparation. It checks the tenant's live configuration without
    disclosing secrets or contacting an insurer. If the provider is unavailable,

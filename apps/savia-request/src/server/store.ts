@@ -886,6 +886,9 @@ export async function getVariables(
         configured: Boolean(storedValue),
         overridden: Boolean(overlayRow),
         ...(!privateValues ? { hasPlatformDefault: Boolean(baseRow) } : {}),
+        ...(!privateValues && secret && storedValue && effective === baseRow
+          ? { inheritedSecret: true as const }
+          : {}),
         value: !secret
           ? storedValue
           : canReadSecret && storedValue
@@ -894,6 +897,21 @@ export async function getVariables(
       };
     }),
   );
+}
+
+/** Return only the names and flags of missing declarations for the editor. */
+export function missingBundledVariables(
+  flowId: string,
+  variables: Pick<Variable, "key">[],
+): Array<{ key: string; secret: boolean }> {
+  const template = compiledCatalog.find(
+    (flow) => flow.id === flowId && isBundleFlow(flow),
+  );
+  if (!template) return [];
+  const storedKeys = new Set(variables.map((variable) => variable.key));
+  return template.variables
+    .filter((variable) => !storedKeys.has(variable.key))
+    .map(({ key, secret }) => ({ key, secret }));
 }
 
 export class SecretReplacementRequiredError extends Error {

@@ -520,10 +520,12 @@ export function SaviaRequestProvider({ children }: PropsWithChildren) {
             const { draft: _draft, ...variable } = row;
             if (hasRenamedVariableKey(row)) {
               delete variable.hasPlatformDefault;
+              delete variable.inheritedSecret;
               variable.configured = Boolean(variable.value);
               variable.overridden = Boolean(scopeState.scope);
             }
             if (variable.secret && variable.value) {
+              delete variable.inheritedSecret;
               variable.value = "";
               variable.configured = true;
               variable.overridden = Boolean(scopeState.scope);

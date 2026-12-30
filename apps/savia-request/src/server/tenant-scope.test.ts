@@ -18,6 +18,8 @@ import {
   saveVariables,
 } from "./store";
 import type { Env } from "./env";
+import type { Flow } from "./types";
+import { sampleBundleFlows } from "./bundle-test-fixture";
 
 vi.mock("./provider-profile", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./provider-profile")>()),
@@ -254,6 +256,7 @@ describe("tenant scope", () => {
       configured: true,
       overridden: false,
       hasPlatformDefault: true,
+      inheritedSecret: true,
       value: "",
     });
     const revealed = await getVariables(
@@ -337,6 +340,154 @@ describe("tenant scope", () => {
       .bind(TENANT_B, "vars-flow")
       .all<{ key: string }>();
     expect(overlayRows.results.map((row) => row.key)).toEqual(["endpoint"]);
+  });
+
+  it("marks only configured inherited secrets in masked tenant reads", async () => {
+    const id = "inheritance-guidance";
+    await insertGlobalFlow(id);
+    const platformSecret = await seal(platform.env, "platform-fixture");
+    const tenantSecret = await seal(platform.env, "tenant-fixture");
+    await platform.env.DB.batch([
+      ...["inherited", "empty-override", "owned"].map((key) =>
+        platform.env.DB.prepare(
+          "INSERT INTO flow_variables(flow_id,key,value,secret) VALUES(?,?,?,1)",
+        ).bind(id, key, platformSecret),
+      ),
+      platform.env.DB.prepare(
+        "INSERT INTO flow_variables(flow_id,key,value,secret) VALUES(?,?,?,1)",
+      ).bind(id, "unconfigured", ""),
+      platform.env.DB.prepare(
+        "INSERT INTO flow_variables(flow_id,key,value,secret) VALUES(?,?,?,0)",
+      ).bind(id, "public", "visible"),
+      ...[
+        ["empty-override", ""],
+        ["owned", tenantSecret],
+      ].map(([key, value]) =>
+        platform.env.DB.prepare(
+          "INSERT INTO tenant_flow_variables(tenant_id,flow_id,key,value,secret,updated_at) VALUES(?,?,?,?,1,?)",
+        ).bind(TENANT_A, id, key, value, new Date().toISOString()),
+      ),
+    ]);
+
+    const masked = await getVariables(platform.env, id, false, TENANT_A);
+    const byKey = new Map(masked.map((variable) => [variable.key, variable]));
+    expect(byKey.get("inherited")).toMatchObject({
+      value: "",
+      configured: true,
+      inheritedSecret: true,
+      overridden: false,
+    });
+    expect(byKey.get("empty-override")).toMatchObject({
+      value: "",
+      configured: true,
+      inheritedSecret: true,
+      overridden: true,
+    });
+    expect(byKey.get("owned")).toMatchObject({ value: "", configured: true });
+    for (const key of ["owned", "unconfigured", "public"])
+      expect(byKey.get(key)).not.toHaveProperty("inheritedSecret");
+    for (const variables of [
+      await getVariables(platform.env, id, true, TENANT_A),
+      await getVariables(platform.env, id, true, TENANT_A, true),
+      await getVariables(platform.env, id, false),
+    ])
+      for (const variable of variables)
+        expect(variable).not.toHaveProperty("inheritedSecret");
+    expect(JSON.stringify(masked)).not.toContain("platform-fixture");
+    expect(JSON.stringify(masked)).not.toContain("tenant-fixture");
+    const editor = await (
+      await call("GET", "/api/flows/" + id, undefined, TENANT_A)
+    ).json<{ variables: unknown[] }>();
+    expect(editor.variables).toEqual(masked);
+  });
+
+  it("suggests missing bundle declarations without exposing values or writing them", async () => {
+    const extra = {
+      key: "fixture_secret",
+      value: "template-private-value",
+      secret: true,
+    };
+    const template = {
+      ...sampleBundleFlows[0],
+      id: "000-template-guidance",
+      variables: [
+        { key: "endpoint", value: "template-default-value", secret: false },
+        extra,
+      ],
+    };
+    const id = template.id;
+    sampleBundleFlows.push(template);
+    try {
+      // Simulate an older tenant installation with no stored declarations.
+      await insertGlobalFlow(id);
+      const original = (await getFlow(platform.env, id))!;
+      await saveFlow(
+        platform.env,
+        { ...original, name: "Tenant copy" },
+        TENANT_A,
+      );
+      const detail = await (
+        await call("GET", "/api/flows/" + id, undefined, TENANT_A)
+      ).json<Record<string, any>>();
+      expect(detail.missingTemplateVariables).toEqual([
+        { key: "endpoint", secret: false },
+        { key: "fixture_secret", secret: true },
+      ]);
+      expect(JSON.stringify(detail)).not.toContain("template-private-value");
+      expect(JSON.stringify(detail)).not.toContain("template-default-value");
+      const first = await (
+        await call("GET", "/api/flows?include=first", undefined, TENANT_A)
+      ).json<{ first: unknown }>();
+      expect(first.first).toEqual(detail);
+      expect(await getVariables(platform.env, id, false, TENANT_A)).toEqual([]);
+      const stored = await platform.env.DB.prepare(
+        "SELECT definition FROM tenant_flows WHERE tenant_id=? AND flow_id=?",
+      )
+        .bind(TENANT_A, id)
+        .first<{ definition: string }>();
+      expect(stored?.definition).not.toContain("missingTemplateVariables");
+      expect(stored?.definition).not.toContain("template-private-value");
+
+      // An empty stored value is still a declaration, so it is not suggested.
+      await saveVariables(
+        platform.env,
+        id,
+        [{ key: "endpoint", value: "", secret: false }],
+        TENANT_A,
+      );
+      const updated = await (
+        await call("GET", "/api/flows/" + id, undefined, TENANT_A)
+      ).json<Flow>();
+      expect(updated.missingTemplateVariables).toEqual([
+        { key: "fixture_secret", secret: true },
+      ]);
+      await saveFlow(platform.env, updated, TENANT_A);
+      const saved = await platform.env.DB.prepare(
+        "SELECT definition FROM tenant_flows WHERE tenant_id=? AND flow_id=?",
+      )
+        .bind(TENANT_A, id)
+        .first<{ definition: string }>();
+      expect(saved?.definition).not.toContain("missingTemplateVariables");
+      expect(
+        (
+          await (
+            await call("GET", "/api/flows/" + id)
+          ).json<Record<string, any>>()
+        ).missingTemplateVariables,
+      ).toBeUndefined();
+      expect(
+        (await call("DELETE", "/api/flows/" + id, {}, TENANT_A)).status,
+      ).toBe(200);
+      expect(
+        (await call("GET", "/api/flows/" + id, undefined, TENANT_A)).status,
+      ).toBe(404);
+      const visible = await (
+        await call("GET", "/api/flows?include=first", undefined, TENANT_A)
+      ).json<{ first: { id: string } | null }>();
+      expect(visible.first?.id).not.toBe(id);
+    } finally {
+      sampleBundleFlows.pop();
+    }
   });
 
   it.each([
