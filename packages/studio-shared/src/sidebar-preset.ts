@@ -26,6 +26,8 @@ export type PluginSidebarNavigation = Readonly<{
   sections: readonly SidebarPresetSection[];
   pluginGroups: readonly SidebarPresetSubmenu[];
   routeScreens?: readonly InstalledPluginScreen[];
+  /** Visible collection routes with an installed records editor, scoped to this reader. */
+  recordScreens?: readonly string[];
   collectionIcons?: Readonly<Record<string, string>>;
 }>;
 

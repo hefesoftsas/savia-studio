@@ -9,9 +9,37 @@ import type {
 import {
   canDiscoverOperation,
   executeSolutionOperation,
+  installedSolution,
   solutionMcp,
 } from "../src/tenant-mcp/solutions";
 import "./tenant-mcp-fixture";
+
+it("keeps only explicitly bundled earlier installations available with distinct grants", () => {
+  const plugin = "demo.proposals";
+  const current = { plugin, version: "1.0.2", group: "Bids", operations: [] };
+  const previous = { ...current, version: "1.0.1" };
+  const foreign = { ...previous, plugin: "demo.other" };
+  const release = { default: current, previousVersions: [previous, foreign] };
+  expect(installedSolution(plugin, current.version, release)).toBe(current);
+  expect(installedSolution(plugin, previous.version, release)).toBe(previous);
+  for (const version of ["", "*", "1.0", "1.0.0", "1.0.3"])
+    expect(installedSolution(plugin, version, release)).toBeUndefined();
+  expect(
+    installedSolution(foreign.plugin, foreign.version, release),
+  ).toBeUndefined();
+  for (const previousVersions of [undefined, [foreign], [previous, previous]])
+    expect(
+      installedSolution(plugin, previous.version, {
+        default: current,
+        previousVersions,
+      }),
+    ).toBeUndefined();
+  expect(
+    installedSolution(plugin, previous.version, {
+      previousVersions: [previous],
+    }),
+  ).toBeUndefined();
+});
 
 it("never loads absent plugins or path-like identifiers", async () => {
   for (const id of [

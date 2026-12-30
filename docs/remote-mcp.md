@@ -776,6 +776,12 @@ The release build supplies the code. Uploaded Store archives cannot provide
 executable server modules. The host matches the declared plugin ID and
 version to the enabled tenant installation and validates its artifact.
 
+During an upgrade a bundled module may also export `previousVersions`, a
+list of exact earlier `SolutionMcp` implementations for the same plugin.
+Only one matching implementation can serve an earlier installation. There
+are no version ranges or automatic migrations. Installing a new version
+still requires reviewing its grants and aliases in each affected server.
+
 Each operation has a distinct versioned grant, schema and read/write scope.
 A record projection declares the collection, input key and required fields.
 Discovery checks the available grants. Execution checks the actual row and

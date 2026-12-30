@@ -694,6 +694,14 @@ function App({
     view,
     extensionInstallations,
   );
+  // Objects and installation metadata arrive independently. Do not mount a
+  // generic editor or fetch its rows while resolving a known plugin screen.
+  const missingRecordScreen =
+    view === "records" &&
+    !storeScreen &&
+    objectsResponse?.pluginNavigation?.recordScreens?.includes(
+      resolvedObjectName,
+    );
   const screenInstallation = storeScreen
     ? extensionInstallations?.find(
         (entry) => entry.manifest.id === storeScreen.extensionId,
@@ -709,6 +717,7 @@ function App({
     !!object &&
     collectionCapabilities(object).list &&
     !object.config.studio?.requestPage &&
+    !missingRecordScreen &&
     !storeScreen &&
     !enabledScreen;
   const totalScope = JSON.stringify([
@@ -2368,6 +2377,31 @@ function App({
                 onTabChange={selectTab}
               />
             </Suspense>
+          ) : missingRecordScreen ? (
+            extensionsQuery.isFetching || objectsQuery.isFetching ? (
+              <Loading />
+            ) : (
+              <Alert>
+                <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {t(
+                      "La pantalla del plugin no está disponible para este tenant.",
+                    )}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      void objectsQuery.refetch();
+                      void extensionsQuery.refetch();
+                    }}
+                  >
+                    {t("Reintentar")}
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )
           ) : storeScreen ? (
             <Suspense fallback={<Loading />}>
               <PublicQuoteLauncher

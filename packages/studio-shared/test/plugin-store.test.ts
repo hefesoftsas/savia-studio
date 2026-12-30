@@ -40,6 +40,27 @@ describe("plugin store manifest", () => {
 });
 
 describe("pantallas declaradas", () => {
+  it("accepts an optional fallback only on collection screens", () => {
+    const store = { format: "savia.store", formatVersion: 1 };
+    expect(
+      storeJsonSchema.parse({
+        ...store,
+        screens: [{ object: "records", fallback: true }, { object: "other" }],
+      }).screens,
+    ).toEqual([
+      { object: "records", view: "records", hidden: false, fallback: true },
+      { object: "other", view: "records", hidden: false },
+    ]);
+    for (const screen of [
+      { object: "records", fallback: "true" },
+      { id: "named", path: "named", label: "Named", fallback: true },
+    ]) {
+      expect(
+        storeJsonSchema.safeParse({ ...store, screens: [screen] }).success,
+      ).toBe(false);
+    }
+  });
+
   it("accepts the native calendar only on a named screen", () => {
     const store = { format: "savia.store", formatVersion: 1 };
     const screen = {

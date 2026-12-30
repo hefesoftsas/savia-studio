@@ -164,6 +164,45 @@ describe("store screen slots", () => {
     expect(isStorePluginScreen("cobros", undefined)).toBe(false);
     expect(storeScreenDefaultHidden("cobros", entries)).toBe(false);
   });
+
+  it("prefers the first enabled dedicated binding over fallbacks, including hidden ones", () => {
+    const make = (
+      id: string,
+      fallback: boolean,
+      hidden: boolean,
+      enabled = true,
+    ) => ({
+      manifest: { id },
+      builtIn: false,
+      store: true,
+      screens: [{ object: "shared", view: "records", fallback, hidden }],
+      installed: { enabled },
+    });
+    const fallback = make("fallback", true, false);
+    const dedicated = make("dedicated", false, true);
+    const disabled = make("disabled", false, false, false);
+    const second = make("second", false, false);
+    for (const list of [
+      [fallback, dedicated, disabled],
+      [disabled, dedicated, fallback],
+    ]) {
+      expect(storeScreenFor("shared", "records", list)).toMatchObject({
+        extensionId: "dedicated",
+        hidden: true,
+      });
+      expect(storeScreenDefaultHidden("shared", list)).toBe(true);
+    }
+    expect(
+      storeScreenFor("shared", "records", [disabled, fallback]),
+    ).toMatchObject({ extensionId: "fallback" });
+    expect(storeScreenFor("shared", "records", [disabled])).toBeUndefined();
+    expect(
+      storeScreenFor("shared", "records", [fallback, second, dedicated]),
+    ).toMatchObject({ extensionId: "second" });
+    expect(
+      storeScreenFor("shared", "edit", [fallback, dedicated]),
+    ).toBeUndefined();
+  });
 });
 
 import { localizedExtensionObjectLabel } from "../extension-screens";
