@@ -7,8 +7,11 @@ the same presentation used by the authentication worker's server-rendered
 loading state. Vite inlines the markup and CSS into `apps/admin/index.html`
 for first paint. The installed app keeps the mark centered while the loading
 bar appears below it. Embedded plugin screens retain their compact spinner.
-If the OAuth callback fails, the admin keeps its error message and return-home
-action.
+If the OAuth callback fails, Admin uses the sign-in layout. On the canonical
+host, a verified transaction can supply the initiating workspace's public
+branding. Admin falls back to the current host's branding or the Savia logo.
+The message and **Sign in again** link follow the selected language. API
+and provider messages stay out of the page.
 
 While the private application is downloading, the bar shows the percentage of
 its preloaded JavaScript and CSS that is ready, weighted by each file's build
@@ -287,10 +290,39 @@ Automatic access failures do not display this explicit sign-out transition.
 If the signed-out route mounts during sign-out, the original action owns the
 redirect and starts only one authorization request.
 
-On a callback URL containing an OAuth code and state, early access-token reads
-join the single callback exchange before attempting renewal. A background read
-must not start a refresh against the canonical callback origin while a tenant
-login is being exchanged. If the verified workspace is on another host, the
+## Completing sign-in
+
+The signed login request and the Admin transaction each have a ten-minute
+lifetime. Previously the transaction expired after five minutes, so a user
+could finish a valid sign-in form and reach an expired callback. The time
+starts when authorization begins, including time spent away from the form.
+The separate five-minute MFA challenge and token lifetimes are unchanged.
+
+The API consumes a transaction once, before exchanging its code. An expired
+or repeated request cannot sign anyone in. For five minutes after expiry,
+an unused transaction can still supply the original workspace and an allowed
+destination for **Sign in again**. Without a matching transaction, the link
+starts a fresh authorization on the current host. The callback never recovers
+a destination from an unverified state or a shared return cookie.
+
+Admin removes the callback parameters from browser history before posting
+them. Early access-token reads share that exchange, including a failed result.
+They cannot repeat the exchange or renew a session against the canonical
+callback origin while signing in to a tenant. Protected workspace lookups
+wait for completion. An app update also defers its reload and update notice
+until the callback has left the screen. If completion takes longer than
+15 seconds, the recovery action starts a new authorization.
+
+## Session and request diagnostics
+
+For `INVALID_OAUTH_STATE`, the API logs a reason under
+`Savia admin OAuth callback rejected`. An `expired` transaction is still in the
+recovery window. A `binding_mismatch` means the original workspace origin is
+missing or the client or redirect URI changed. A `not_found` result can mean
+that the transaction was already used, is too old to recover or never existed.
+This event omits the URL, state, code, cookies and account details.
+
+If the verified workspace is on another host, the
 browser replaces the callback URL and verifies the session on that host before
 saving a local identity. A route from another tenant is discarded. During
 impersonation, the browser never saves an offline identity for the target.

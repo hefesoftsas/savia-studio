@@ -1,4 +1,5 @@
 import type { OAuthOptions, Scope } from "@better-auth/oauth-provider";
+import { oauthAuthorizationLifetimeSeconds } from "@savia/tenant-host/admin-resume";
 
 export const SAVIA_OAUTH_SCOPES = [
   "openid",
@@ -678,6 +679,7 @@ export function oauthProviderOptions(
   return {
     loginPage: "/api/auth/login",
     consentPage: "/api/auth/consent",
+    codeExpiresIn: oauthAuthorizationLifetimeSeconds,
     grantTypes: ["authorization_code", "refresh_token"],
     scopes: providerScopes,
     resources: [

@@ -28,18 +28,17 @@ import { readPagesList } from "@/features/pages/list-pages";
 import { pagesReadCache } from "@/api/pages-read-cache";
 import { useMessages } from "@/i18n/core";
 import { shellUiMessages } from "@/i18n/locales/shell-ui";
-import { loadingMessages } from "@/i18n/locales/loading";
 import {
   TenantBrandingProvider,
   useTenantBranding,
 } from "@/features/tenant-branding/tenant-branding-provider";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Building2 } from "lucide-react";
 import {
   type CoreLayoutProps,
   CustomRoutes,
   memoryStore,
   Resource,
+  StoreContextProvider,
   useTranslate,
   useCanAccess,
   usePermissions,
@@ -54,7 +53,8 @@ import {
   getSessionReadsPaused,
   useSessionReadsPaused,
 } from "./auth/logout-progress";
-import { OAuthCallbackError, type CallbackResult } from "./auth/auth-session";
+import type { CallbackResult } from "./auth/auth-session";
+import { OAuthCallback } from "./auth/oauth-callback";
 import { matchPath, Navigate, Route, useLocation } from "react-router-dom";
 import { getDefaultAppServices, type AppServices } from "@/app-services";
 import { MeetingHost } from "@/features/companion/meeting-host";
@@ -79,7 +79,7 @@ import {
   adminResumeHref,
   readAdminResume,
 } from "@savia/tenant-host/admin-resume";
-import { Button } from "@/components/ui/button";
+import { LocaleHtmlSync } from "@/i18n/locale-html-sync";
 import { RouteLoading } from "@/components/admin/route-loading";
 import { TenantHostMismatchError } from "@/components/admin/tenant-mismatch-error";
 import { useCurrentTenant } from "@/features/tenants/use-current-tenant";
@@ -486,12 +486,15 @@ function AppContent({
 
   if (handlingCallback) {
     return (
-      <AppLocaleProvider>
-        <BetterAuthCallback
-          services={appServices}
-          onComplete={finishCallback}
-        />
-      </AppLocaleProvider>
+      <StoreContextProvider value={adminStore}>
+        <AppLocaleProvider>
+          <LocaleHtmlSync />
+          <OAuthCallback
+            session={appServices.authSession}
+            onComplete={finishCallback}
+          />
+        </AppLocaleProvider>
+      </StoreContextProvider>
     );
   }
 
@@ -616,93 +619,5 @@ function AppContent({
         </CustomRoutes>
       </Admin>
     </>
-  );
-}
-
-function BetterAuthCallback({
-  services,
-  onComplete,
-}: {
-  services: AppServices;
-  onComplete(result: CallbackResult): void;
-}) {
-  const translate = useTranslate();
-  const tLoading = useMessages(loadingMessages);
-  const [error, setError] = useState<Error | null>(null);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    const previousTheme = root.getAttribute("data-color-theme");
-    root.setAttribute("data-color-theme", "emerald");
-
-    return () => {
-      if (previousTheme === null) {
-        root.removeAttribute("data-color-theme");
-      } else {
-        root.setAttribute("data-color-theme", previousTheme);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-
-    void services.authSession.handleCallback().then(
-      (result) => {
-        if (active) {
-          onComplete(result ?? {});
-        }
-      },
-      (exception: unknown) => {
-        if (!active) return;
-        setError(
-          exception instanceof Error
-            ? exception
-            : new Error(
-                translate("savia.auth.signInFailedDetails", {
-                  _: "No fue posible completar el inicio de sesión.",
-                }),
-              ),
-        );
-      },
-    );
-
-    return () => {
-      active = false;
-    };
-  }, [onComplete, services, translate]);
-
-  if (!error) return <PwaSplash recoveryHref={getAdminAuthorizeUrl()} />;
-
-  return (
-    <main className="flex min-h-svh items-center justify-center bg-secondary p-6 text-foreground">
-      <section className="w-full max-w-md rounded-xl border bg-card p-7 shadow-sm">
-        <div className="flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-          <Building2 className="size-5" />
-        </div>
-        <h1 className="mt-6 text-2xl font-semibold tracking-tight">
-          {translate("savia.auth.signInFailed", {
-            _: "No pudimos iniciar sesión",
-          })}
-        </h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          {error.message}
-        </p>
-        {error instanceof OAuthCallbackError ? (
-          <Button asChild className="mt-6 w-full">
-            <a href={error.retryHref}>{tLoading("signInAgain")}</a>
-          </Button>
-        ) : (
-          <Button
-            className="mt-6 w-full"
-            onClick={() => window.location.replace(window.location.origin)}
-          >
-            {translate("savia.auth.returnHome", {
-              _: "Volver al inicio",
-            })}
-          </Button>
-        )}
-      </section>
-    </main>
   );
 }

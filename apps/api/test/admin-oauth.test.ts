@@ -1442,8 +1442,122 @@ describe("admin OAuth bridge", () => {
       ).toBe(false);
     });
 
+    it("rejects a changed OAuth client without disclosing the original workspace", async () => {
+      const f = fixture();
+      const authorize = await f.app.request(
+        `${tenantOrigin}/api/auth/admin/authorize?resume=studio`,
+      );
+      const state = new URL(
+        authorize.headers.get("location")!,
+      ).searchParams.get("state");
+      await env.DB.prepare(
+        "UPDATE admin_oauth_transactions SET client_id = 'previous-client' WHERE state = ?",
+      )
+        .bind(state)
+        .run();
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      try {
+        const callback = await f.app.request(
+          `${canonicalOrigin}/api/auth/admin/callback`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: canonicalOrigin,
+            },
+            body: JSON.stringify({ state, code: "authorization-code" }),
+          },
+        );
+        expect(callback.status).toBe(400);
+        expect(await callback.json()).toEqual({
+          error: {
+            code: "INVALID_OAUTH_STATE",
+            message: "The login transaction is invalid or expired",
+          },
+        });
+        expect(info).toHaveBeenCalledExactlyOnceWith(
+          "Savia admin OAuth callback rejected",
+          { reason: "binding_mismatch" },
+        );
+      } finally {
+        info.mockRestore();
+      }
+    });
+
+    it.each([
+      { minutes: 6, status: 200, reason: undefined },
+      { minutes: 10, status: 400, reason: "expired" },
+      { minutes: 14, status: 400, reason: "expired" },
+      { minutes: 15, status: 400, reason: "not_found" },
+    ])(
+      "handles an ordinary tenant sign-in after $minutes minutes without reusing state",
+      async ({ minutes, status, reason }) => {
+        const f = fixture();
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          const start = Date.now();
+          const authorize = await f.app.request(
+            `${tenantOrigin}/api/auth/admin/authorize`,
+          );
+          const state = new URL(
+            authorize.headers.get("location")!,
+          ).searchParams.get("state");
+          vi.setSystemTime(start + minutes * 60_000);
+          const callback = () =>
+            f.app.request(`${canonicalOrigin}/api/auth/admin/callback`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                origin: canonicalOrigin,
+                cookie:
+                  "savia.return_origin=https%3A%2F%2Fother.savia-preview.hefesoft.com",
+              },
+              body: JSON.stringify({ state, code: "authorization-code" }),
+            });
+          const response = await callback();
+          expect(response.status).toBe(status);
+          const body = await response.json();
+          if (reason !== "not_found")
+            expect(body).toHaveProperty("returnOrigin", tenantOrigin);
+          else expect(body).not.toHaveProperty("returnOrigin");
+          expect(body).not.toHaveProperty("returnRoute");
+          if (status === 400) {
+            expect(body).toMatchObject({
+              error: { code: "INVALID_OAUTH_STATE" },
+            });
+            expect(body).not.toHaveProperty("access_token");
+            expect(response.headers.get("set-cookie")).toBeNull();
+          }
+          const replay = await callback();
+          expect(replay.status).toBe(400);
+          expect(await replay.json()).not.toHaveProperty("returnOrigin");
+          const rejected = "Savia admin OAuth callback rejected";
+          expect(info.mock.calls).toEqual([
+            ...(reason ? [[rejected, { reason }]] : []),
+            [rejected, { reason: "not_found" }],
+          ]);
+          expect(
+            f.authFetch.mock.calls.filter(
+              ([request]) =>
+                new URL(request.url).pathname === "/api/auth/oauth2/token",
+            ),
+          ).toHaveLength(status === 200 ? 1 : 0);
+        } finally {
+          vi.useRealTimers();
+          info.mockRestore();
+        }
+      },
+    );
+
     it("recovers the same Bookings destination when the issued login expires", async () => {
       const f = fixture();
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        "INSERT INTO tenants(id,id_slug,name,kind,is_active,created_at,updated_at) VALUES(919192,'savia-team','Team Workspace','commercial',1,?,?)",
+      )
+        .bind(now, now)
+        .run();
       const search = new URLSearchParams({
         resume: "bookings",
         return_to: tenantOrigin,
@@ -1482,12 +1596,15 @@ describe("admin OAuth bridge", () => {
       expect(await expired.json()).toMatchObject({
         error: { code: "INVALID_OAUTH_STATE" },
         returnOrigin: tenantOrigin,
+        branding: { displayName: "Team Workspace" },
         returnRoute: "bookings",
         returnBookingQuery: "tab=reservations&date=2026-11-25",
       });
       const replay = await callback();
       expect(replay.status).toBe(400);
-      expect(await replay.json()).not.toHaveProperty("returnRoute");
+      const repeated = await replay.json();
+      expect(repeated).not.toHaveProperty("returnRoute");
+      expect(repeated).not.toHaveProperty("branding");
       expect(
         f.authFetch.mock.calls.some(
           ([request]) =>
@@ -1497,7 +1614,9 @@ describe("admin OAuth bridge", () => {
 
       const recovered = await f.signIn(canonicalOrigin, "", `?${search}`);
       expect(recovered.status).toBe(200);
-      expect(await recovered.json()).toMatchObject({
+      const signedIn = await recovered.json();
+      expect(signedIn).not.toHaveProperty("branding");
+      expect(signedIn).toMatchObject({
         returnOrigin: tenantOrigin,
         returnRoute: "bookings",
         returnBookingQuery: "tab=reservations&date=2026-11-25",

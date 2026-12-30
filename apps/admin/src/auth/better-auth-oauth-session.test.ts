@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { defaultTenantBranding } from "@savia/tenant-host/branding";
 import { getSessionGeneration } from "./session-scope";
 import { reloadAfterPrincipalChange } from "./session-generation";
 import {
@@ -504,6 +505,119 @@ describe("BetterAuthOAuthSession", () => {
       retryHref: retry.href,
     });
   });
+
+  it("removes one-use parameters before the exchange and shares a rejection with later reads", async () => {
+    const original = window.location.href;
+    const origin = window.location.origin;
+    const callback = "/auth/callback";
+    window.history.replaceState(
+      {},
+      "",
+      callback + "?code=once&state=opaque&iss=test",
+    );
+    try {
+      const fetcher = vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              code: "AUTHENTICATION_UNAVAILABLE",
+              message: "Service unavailable",
+            },
+          },
+          { status: 503 },
+        ),
+      );
+      const session = new BetterAuthOAuthSession({ apiUrl: origin, fetcher });
+      const exchange = session.handleCallback();
+      const pendingUrl = window.location.href;
+      const retry = {
+        code: "AUTHENTICATION_UNAVAILABLE",
+        retryHref: origin + "/api/auth/admin/authorize",
+      };
+      await expect(exchange).rejects.toMatchObject(retry);
+      expect(pendingUrl).toBe(origin + callback);
+      await expect(session.getAccessToken()).rejects.toMatchObject(retry);
+      await expect(session.handleCallback()).rejects.toMatchObject(retry);
+      // Reloading the cleaned URL has no way to exchange the old code or
+      // accidentally adopt a different session on the callback host.
+      const reloaded = new BetterAuthOAuthSession({ apiUrl: origin, fetcher });
+      await reloaded.prepareInitialRefresh();
+      await expect(reloaded.getAccessToken()).rejects.toMatchObject({
+        code: "INVALID_OAUTH_STATE",
+        retryHref: retry.retryHref,
+      });
+      expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+        origin + "/api/auth/admin/callback",
+        expect.objectContaining({
+          body: JSON.stringify({ code: "once", state: "opaque" }),
+        }),
+      );
+    } finally {
+      window.history.replaceState({}, "", original);
+    }
+  });
+
+  it("does not replay a callback when the network drops after submission", async () => {
+    const interrupted = new TypeError("Failed to fetch");
+    const fetcher = vi.fn().mockRejectedValue(interrupted);
+    const session = new BetterAuthOAuthSession({
+      apiUrl: "https://savia-preview.hefesoft.com",
+      navigation: {
+        currentUrl: () =>
+          "https://savia-preview.hefesoft.com/auth/callback?code=once&state=opaque",
+        redirect: vi.fn(),
+      },
+      fetcher,
+    });
+    await expect(session.handleCallback()).rejects.toBe(interrupted);
+    await expect(session.getAccessToken()).rejects.toBe(interrupted);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [
+      "https://clinic.savia-preview.hefesoft.com",
+      "https://clinic.savia-preview.hefesoft.com",
+    ],
+    ["https://unknown.invalid", null],
+    ["https://clinic.savia.hefesoft.com", null],
+    ["https://clinic.savia-preview.hefesoft.com:8443", null],
+    [undefined, null],
+  ])(
+    "restarts ordinary sign-in only for a verified tenant origin (%s)",
+    async (returnOrigin, expectedOrigin) => {
+      const apiUrl = "https://savia-preview.hefesoft.com";
+      const branding = defaultTenantBranding("Clinic");
+      const session = new BetterAuthOAuthSession({
+        apiUrl,
+        navigation: {
+          currentUrl: () =>
+            `${apiUrl}/auth/callback?code=once&state=invalid.studio%3FtenantId%3D10&return_to=https://unknown.invalid`,
+          redirect: vi.fn(),
+        },
+        fetcher: vi.fn().mockResolvedValueOnce(
+          Response.json(
+            {
+              error: {
+                code: "INVALID_OAUTH_STATE",
+                message: "Invalid attempt",
+              },
+              returnOrigin,
+              branding,
+            },
+            { status: 400 },
+          ),
+        ),
+      });
+      const retry = new URL("/api/auth/admin/authorize", apiUrl);
+      if (expectedOrigin) retry.searchParams.set("return_to", expectedOrigin);
+      await expect(session.handleCallback()).rejects.toMatchObject({
+        code: "INVALID_OAUTH_STATE",
+        retryHref: retry.href,
+        branding: expectedOrigin ? branding : undefined,
+      });
+    },
+  );
 
   it("reports the safe OAuth error returned by the callback bridge", async () => {
     const session = new BetterAuthOAuthSession({

@@ -43,9 +43,9 @@ export function adminAuthorizeUrl(
     (destination && readAdminResume(destination.route, destination.query)) ??
     adminResumeForPath(fragment?.[1], fragment?.[2]) ??
     readAdminResume(recovery?.get("resume"), recovery?.toString());
+  if (isAllowedTenantOrigin(current.origin))
+    authorize.searchParams.set("return_to", current.origin);
   if (resume) {
-    if (isAllowedTenantOrigin(current.origin))
-      authorize.searchParams.set("return_to", current.origin);
     authorize.searchParams.set("resume", resume.route);
     if (resume.query)
       authorize.searchParams.set(

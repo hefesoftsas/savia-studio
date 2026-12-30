@@ -218,6 +218,46 @@ it("automatically reloads a clean view once after a replacement takes control", 
   expect(reload).toHaveBeenCalledOnce();
   expect(reloadApplication).not.toHaveBeenCalled();
 });
+it("defers updates without a reload notice during the one-use OAuth callback", async () => {
+  window.history.replaceState(
+    {},
+    "",
+    "/auth/callback?code=one-use&state=one-use",
+  );
+  try {
+    const worker = controlledWorker();
+    const reload = vi.fn();
+    const view = (workspace: boolean) => (
+      <>
+        <DeploymentUpdateNotice reload={reload} />
+        {workspace && (
+          <main>
+            <form>
+              <input aria-label="Draft" defaultValue="Keep me" />
+            </form>
+          </main>
+        )}
+      </>
+    );
+    const { rerender } = render(view(false));
+    replaceController(worker);
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Actualizar y recargar" }),
+    ).toBeNull();
+
+    window.history.replaceState({}, "", "/#/my-day");
+    rerender(view(true));
+    expect(await screen.findByRole("status")).toBeVisible();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Draft")).toHaveValue("Keep me");
+    rerender(view(false));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  } finally {
+    window.history.replaceState({}, "", "/");
+  }
+});
 it("does not reload on the first worker claim or a duplicate controller event", () => {
   const worker = controlledWorker(null);
   const reload = vi.fn();

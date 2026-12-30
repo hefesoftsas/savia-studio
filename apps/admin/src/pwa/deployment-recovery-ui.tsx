@@ -97,6 +97,7 @@ export class DeploymentBoundary extends Component<
   }
 }
 const reloadActivatedShell = () => window.location.reload();
+const isOAuthCallback = () => window.location.pathname === "/auth/callback";
 
 /** Subscribe before registration so a fast activation cannot be missed. */
 export function DeploymentUpdateNotice({
@@ -141,6 +142,7 @@ export function DeploymentUpdateNotice({
         reloading ||
         controller !== workers.controller ||
         controller?.state !== "activated" ||
+        isOAuthCallback() ||
         document.visibilityState !== "visible" ||
         !getOnlineStatus()
       )
@@ -196,8 +198,12 @@ export function DeploymentUpdateNotice({
     };
     // Registration starts before the private layout mounts. Follow the slot
     // across navigation without registering a second service worker listener.
-    const syncSlot = () =>
+    const syncSlot = () => {
       setSlot(document.getElementById("deployment-notice"));
+      // The callback replaces its URL when authentication finishes. Keep the
+      // update pending until the workspace renders its new DOM.
+      setAvailable(!isOAuthCallback());
+    };
     const observer = new MutationObserver((records) => {
       if (records.some((record) => record.type === "childList")) syncSlot();
       apply();
@@ -212,7 +218,6 @@ export function DeploymentUpdateNotice({
       pending = true;
       releaseConnectivity ??= subscribeOnlineStatus(apply);
       syncSlot();
-      setAvailable(true);
       observer.observe(document.body, {
         childList: true,
         subtree: true,

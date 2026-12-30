@@ -1,5 +1,5 @@
 import { initialOfficeRead, initialPagesRead } from "./initial-office";
-import { isAllowedTenantOrigin } from "@savia/tenant-host";
+import { parseTenantBranding } from "@savia/tenant-host/branding";
 import {
   readAdminResume,
   type AdminResume,
@@ -30,6 +30,7 @@ export type BrowserNavigation = {
   redirect(url: string): void;
   replace?(url: string): void;
   reload?(): void;
+  clearCallbackParameters?(): void;
 };
 
 export type BetterAuthOAuthSettings = {
@@ -45,7 +46,10 @@ type OAuthTokenResponse = {
   token_type?: unknown;
 };
 
-type OAuthErrorPayload = { error?: { code?: unknown; message?: unknown } };
+type OAuthErrorPayload = {
+  error?: { code?: unknown; message?: unknown };
+  branding?: unknown;
+};
 
 type CallbackDestination = {
   returnOrigin?: unknown;
@@ -158,6 +162,11 @@ function defaultNavigation(): BrowserNavigation {
     redirect: (url) => window.location.assign(url),
     replace: (url) => window.location.replace(url),
     reload: () => window.location.reload(),
+    clearCallbackParameters: () => {
+      const { pathname } = window.location;
+      if (pathname === "/auth/callback")
+        window.history.replaceState(window.history.state, "", pathname);
+    },
   };
 }
 
@@ -378,17 +387,13 @@ export class BetterAuthOAuthSession implements AuthSession {
       window.dispatchEvent(new Event("savia:session-cleared"));
   }
 
-  async handleCallback(): Promise<CallbackResult> {
-    const { signal } = this.authenticationRequests;
-    const callbackPromise =
-      this.callbackPromise ??
-      (this.callbackPromise = this.exchangeCallback(signal).catch(
-        (exception: unknown) => {
-          if (!signal.aborted) this.callbackPromise = null;
-          throw exception;
-        },
-      ));
-    return await callbackPromise;
+  handleCallback(): Promise<CallbackResult> {
+    // The bridge consumes state before exchanging the code. A late reader
+    // must see the original failure, even if the response was interrupted.
+    // A fresh authorization navigates to a new document.
+    return (this.callbackPromise ??= this.exchangeCallback(
+      this.authenticationRequests.signal,
+    ));
   }
 
   async prepareInitialRefresh(
@@ -625,12 +630,16 @@ export class BetterAuthOAuthSession implements AuthSession {
 
   private async exchangeCallback(signal: AbortSignal): Promise<CallbackResult> {
     const callback = new URL(this.navigation.currentUrl());
+    // Back, reload and restored browser tabs must not resubmit a one-use code.
+    this.navigation.clearCallbackParameters?.();
     const code = callback.searchParams.get("code");
     const state = callback.searchParams.get("state");
     const authorizationFailed = Boolean(callback.searchParams.get("error"));
     if (!state || Boolean(code) === authorizationFailed) {
-      throw new Error(
-        "La respuesta de Better Auth no contiene código y estado.",
+      throw new OAuthCallbackError(
+        "Incomplete authorization response",
+        adminAuthorizeUrl(this.settings.apiUrl, callback.origin),
+        { code: "INVALID_OAUTH_STATE" },
       );
     }
     const response = await this.fetcher(
@@ -653,20 +662,28 @@ export class BetterAuthOAuthSession implements AuthSession {
     if (!response.ok) {
       const payload = (await response.json().catch(() => undefined)) as
         (OAuthErrorPayload & CallbackDestination) | undefined;
-      const message = oauthErrorMessage(response, payload);
-      const resume = readCallbackResume(payload);
-      if (resume) {
-        const destination =
-          typeof payload?.returnOrigin === "string" &&
-          isAllowedTenantOrigin(payload.returnOrigin)
-            ? payload.returnOrigin
-            : callback.href;
-        throw new OAuthCallbackError(
-          message,
-          adminAuthorizeUrl(this.settings.apiUrl, destination, resume),
-        );
-      }
-      throw new Error(message);
+      const tenantOrigin = callbackWorkspaceOrigin(
+        callback,
+        payload?.returnOrigin,
+      );
+      throw new OAuthCallbackError(
+        oauthErrorMessage(response, payload),
+        adminAuthorizeUrl(
+          this.settings.apiUrl,
+          tenantOrigin ?? callback.origin,
+          readCallbackResume(payload),
+        ),
+        {
+          code:
+            typeof payload?.error?.code === "string"
+              ? payload.error.code
+              : undefined,
+          status: response.status,
+          branding: tenantOrigin
+            ? (parseTenantBranding(payload?.branding) ?? undefined)
+            : undefined,
+        },
+      );
     }
     const payload = (await response.json()) as OAuthTokenResponse &
       CallbackDestination;
@@ -697,14 +714,9 @@ export class BetterAuthOAuthSession implements AuthSession {
 
   private isOAuthCallbackUrl(): boolean {
     try {
-      const callback = new URL(this.navigation.currentUrl());
+      // The exchange has already removed its parameters from history.
       return (
-        callback.pathname === "/auth/callback" &&
-        Boolean(callback.searchParams.get("state")) &&
-        Boolean(
-          callback.searchParams.get("code") ||
-          callback.searchParams.get("error"),
-        )
+        new URL(this.navigation.currentUrl()).pathname === "/auth/callback"
       );
     } catch {
       return false;

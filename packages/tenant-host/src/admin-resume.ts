@@ -1,5 +1,9 @@
 import { normalizeBookingRouteQuery } from "./bookings-route";
 
+// Better Auth signs the login form for codeExpiresIn seconds. The Admin
+// transaction must cover the same window, including time spent on that form.
+export const oauthAuthorizationLifetimeSeconds = 10 * 60;
+
 export type AdminResumeRoute = "bookings" | "studio" | "mcp";
 export type AdminResume = { route: AdminResumeRoute; query: string };
 

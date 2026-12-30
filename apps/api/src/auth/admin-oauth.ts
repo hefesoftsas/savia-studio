@@ -1,5 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { serializeBatchOn } from "@savia/db/dialect";
+import { readTenantBrandingForRequest } from "../tenant-branding/service";
 import {
   cookieDomainForHost,
   DEFAULT_CANONICAL_HOST,
@@ -21,6 +22,7 @@ import {
 import {
   adminResumeQueryParam,
   isAdminResumeRoute,
+  oauthAuthorizationLifetimeSeconds,
   readAdminOAuthState,
   readAdminResume,
   type AdminResume,
@@ -49,7 +51,8 @@ type OAuthTransaction = {
   expired: boolean;
 };
 
-const transactionLifetimeMilliseconds = 5 * 60 * 1000;
+const transactionLifetimeMilliseconds =
+  oauthAuthorizationLifetimeSeconds * 1000;
 const transactionRecoveryMilliseconds = 5 * 60 * 1000;
 const authProviderTimeoutMilliseconds = 10_000;
 const authClientLookupTimeoutMilliseconds = 4_000;
@@ -994,11 +997,15 @@ export function registerAdminOAuthRoutes(
         },
         { status: 400, headers },
       );
-    const invalidState = {
-      error: {
+    const invalidState = (
+      reason: "not_found" | "binding_mismatch" | "expired",
+    ) => {
+      // Keep the public error uniform and the callback inputs out of logs.
+      console.info("Savia admin OAuth callback rejected", { reason });
+      return {
         code: "INVALID_OAUTH_STATE",
         message: "The login transaction is invalid or expired",
-      },
+      };
     };
     const transaction = await consumeTransaction(d1, input.state);
     if (
@@ -1007,7 +1014,10 @@ export function registerAdminOAuthRoutes(
       transaction.clientId !== client.clientId ||
       transaction.redirectUri !== client.redirectUri
     )
-      return Response.json(invalidState, { status: 400, headers });
+      return Response.json(
+        { error: invalidState(transaction ? "binding_mismatch" : "not_found") },
+        { status: 400, headers },
+      );
     // The transaction is authoritative; a shared return cookie may belong to
     // another tab or an earlier tenant login.
     const returnOrigin = isAllowedTenantOrigin(
@@ -1017,41 +1027,44 @@ export function registerAdminOAuthRoutes(
       ? transaction.initiatedOrigin
       : undefined;
     const resume = readAdminOAuthState(input.state);
-    const destination = resume
-      ? {
-          returnOrigin,
-          returnRoute: resume.route,
-          ...(resume.route === "bookings" &&
-            resume.query && {
-              returnBookingQuery: resume.query,
-            }),
-          ...(resume.route === "studio" &&
-            resume.query && {
-              returnStudioQuery: resume.query,
-            }),
-        }
-      : undefined;
-    // A recently expired transaction can only supply navigation for a new login.
-    if (transaction.expired)
+    const destination = {
+      returnOrigin,
+      returnRoute: resume?.route,
+      ...(resume?.route === "bookings" &&
+        resume.query && { returnBookingQuery: resume.query }),
+      ...(resume?.route === "studio" &&
+        resume.query && { returnStudioQuery: resume.query }),
+    };
+    const failedCallback = async (
+      status: number,
+      error: { code: string; message: string },
+    ) => {
+      // The canonical callback host has no tenant branding of its own. Use
+      // only the verified transaction's public identity, on failure only.
+      const branding = returnOrigin
+        ? await readTenantBrandingForRequest(
+            d1,
+            new Request(returnOrigin),
+            canonicalHost,
+          ).catch(() => null)
+        : null;
       return Response.json(
-        { ...invalidState, ...destination },
-        { status: 400, headers },
+        { error, ...destination, ...(branding && { branding }) },
+        { status, headers },
       );
+    };
+    // A recently expired transaction can only help restart sign-in.
+    if (transaction.expired)
+      return failedCallback(400, invalidState("expired"));
     const domain = cookieDomain(context.req.url);
     for (const cookie of clearReturnOriginCookies(context.req.url, domain)) {
       headers.append("set-cookie", cookie);
     }
     if ("authorizationFailed" in input) {
-      return Response.json(
-        {
-          error: {
-            code: "OAUTH_AUTHORIZATION_FAILED",
-            message: "The authorization request did not complete",
-          },
-          ...destination,
-        },
-        { status: 401, headers },
-      );
+      return failedCallback(401, {
+        code: "OAUTH_AUTHORIZATION_FAILED",
+        message: "The authorization request did not complete",
+      });
     }
     const exchange = await requestAuthJson(
       service!,
@@ -1076,16 +1089,10 @@ export function registerAdminOAuthRoutes(
       console.error("Savia admin OAuth token service unavailable", {
         status: exchange?.response.status,
       });
-      return Response.json(
-        {
-          error: {
-            code: "AUTHENTICATION_UNAVAILABLE",
-            message: "Authentication service is temporarily unavailable",
-          },
-          ...destination,
-        },
-        { status: 503, headers },
-      );
+      return failedCallback(503, {
+        code: "AUTHENTICATION_UNAVAILABLE",
+        message: "Authentication service is temporarily unavailable",
+      });
     }
     const { response, payload } = exchange;
     const token = response.ok ? tokenResponse(payload) : undefined;
@@ -1096,18 +1103,12 @@ export function registerAdminOAuthRoutes(
         providerError: providerError ?? "unknown",
         status: response.status,
       });
-      return Response.json(
-        {
-          error: {
-            code: "OAUTH_TOKEN_EXCHANGE_FAILED",
-            message: providerError
-              ? `Better Auth rejected the authorization code (${providerError})`
-              : "Better Auth rejected the authorization code",
-          },
-          ...destination,
-        },
-        { status: 401, headers },
-      );
+      return failedCallback(401, {
+        code: "OAUTH_TOKEN_EXCHANGE_FAILED",
+        message: providerError
+          ? `Better Auth rejected the authorization code (${providerError})`
+          : "Better Auth rejected the authorization code",
+      });
     }
     let home: AdminSessionHome | undefined;
     try {
