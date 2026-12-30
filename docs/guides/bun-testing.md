@@ -24,6 +24,34 @@ manifest and lockfile together. The workspace uses isolated links. Declare
 imports in the package that needs them. For CI jobs with cross-package test
 fixtures, also check the filters in the [unit setup action](../../.github/actions/setup-unit-tests/action.yml).
 
+## Check dependency security
+
+[Dependabot](../../.github/dependabot.yml) checks Bun, Cargo, Pub and the two
+npm experiments weekly. Each ecosystem allows one open version update at a
+time. GitHub handles security updates separately. Keep the dependency graph,
+Dependabot alerts and security updates enabled in the repository settings.
+
+The [dependency audit](../../.github/workflows/dependency-audit.yml) checks
+JavaScript dependency changes against the resolved versions in all four
+lockfiles. Run the same checks from the repository root before opening a PR.
+
+```sh
+bun audit --audit-level=high
+bun audit --cwd infra/pulumi --audit-level=high
+(cd docs/experiments/pages-search-flexsearch && npm audit --package-lock-only --ignore-scripts --audit-level=high)
+(cd docs/experiments/pages-search-surreal-wasm && npm audit --package-lock-only --ignore-scripts --audit-level=high)
+```
+
+When updating a package, remove any override its upstream dependency ranges
+no longer require and rerun the audits. Review version-specific patches in
+`patches/` with the lockfile. In particular, keep the OAuth form-body handling
+compatible with Workers, check the CommonJS decoder used by React Admin,
+and test both form evaluator entry points with dynamic compilation disabled.
+SheetJS comes from its [official distribution](https://docs.sheetjs.com/docs/getting-started/installation/nodejs/).
+Keep the archive URL versioned and verify its integrity in `bun.lock`.
+
+## Run the suites
+
 Always use `bun run test` at the root. It calls the package scripts with their
 DOM, build and Worker setup, then runs the contracts. A bare `bun test` at the
 root would discover files across projects without their setup. Existing suites

@@ -1,0 +1,24 @@
+diff --git a/dist/bundle.js b/dist/bundle.js
+--- a/dist/bundle.js
++++ b/dist/bundle.js
+@@ -598,6 +598,2 @@
+-  Expression.prototype.toJSFunction = function (param, variables) {
+-    var expr = this;
+-    var f = new Function(param, 'with(this.functions) with (this.ternaryOps) with (this.binaryOps) with (this.unaryOps) { return ' + expressionToString(this.simplify(variables).tokens, true) + '; }'); // eslint-disable-line no-new-func
+-    return function () {
+-      return f.apply(expr, arguments);
+-    };
++  Expression.prototype.toJSFunction = function () {
++    throw new Error('Dynamic expression compilation is disabled. Use evaluate instead.');
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -592,6 +592,2 @@
+-Expression.prototype.toJSFunction = function (param, variables) {
+-  var expr = this;
+-  var f = new Function(param, 'with(this.functions) with (this.ternaryOps) with (this.binaryOps) with (this.unaryOps) { return ' + expressionToString(this.simplify(variables).tokens, true) + '; }'); // eslint-disable-line no-new-func
+-  return function () {
+-    return f.apply(expr, arguments);
+-  };
++Expression.prototype.toJSFunction = function () {
++  throw new Error('Dynamic expression compilation is disabled. Use evaluate instead.');

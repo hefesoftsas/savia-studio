@@ -561,7 +561,7 @@ it("reinitializes auth when secret or resource binding values change", async () 
   }
 });
 
-it("drops a cached handler after a transient context initialization failure", async () => {
+it("retries a failed OAuth resource seed on first resource access", async () => {
   const environment = {
     ...env,
     BETTER_AUTH_SECRET: "request-initialization-retry-test-secret",
@@ -577,18 +577,68 @@ it("drops a cached handler after a transient context initialization failure", as
       }
       return prepareDatabase(query);
     });
-  const request = () =>
+  const request = (path: string) =>
     authWorker.fetch(
-      new Request(`${origin}/api/auth/oauth-ui.css`),
+      new Request(`${origin}${path}`, {
+        headers: { accept: "application/json" },
+      }),
       { ...environment },
       { waitUntil() {} } as ExecutionContext,
     );
 
   try {
-    await expect(request()).rejects.toThrow(
-      "transient OAuth resource initialization failure",
+    // Better Auth defers a failed startup seed until a resource is requested.
+    expect((await request("/api/auth/oauth-ui.css")).status).toBe(200);
+    expect(failOnce).toBe(false);
+    const metadata = await request("/_internal/oauth/admin-client");
+    expect(metadata.status).toBe(200);
+    const client = (await metadata.json()) as {
+      clientId: string;
+      redirectUri: string;
+      resource: string;
+      scopes: string[];
+    };
+    // The provider's merge seed must restore this configured name on retry,
+    // even if an earlier bootstrap already created the resource.
+    await prepareDatabase(
+      'UPDATE "oauthResource" SET name=? WHERE identifier=?',
+    )
+      .bind("Unseeded test resource", client.resource)
+      .run();
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode("runtime-schema-check-verifier"),
     );
-    expect((await request()).status).toBe(200);
+    const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+      .replace(/=/g, "")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_");
+    const authorization = new URLSearchParams({
+      client_id: client.clientId,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      redirect_uri: client.redirectUri,
+      resource: client.resource,
+      response_type: "code",
+      prompt: "login",
+      scope: client.scopes.join(" "),
+      state: "resource-seed-retry-test",
+    });
+    const beforeAccess = resourceOperations(prepare);
+    const response = await request(
+      `/api/auth/oauth2/authorize?${authorization}`,
+    );
+    expect(response.status).toBe(200);
+    expect(resourceOperations(prepare)).toBeGreaterThan(beforeAccess);
+    const resource = await prepareDatabase(
+      'SELECT identifier,name FROM "oauthResource" WHERE identifier=?',
+    )
+      .bind(client.resource)
+      .first<{ identifier: string; name: string }>();
+    expect(resource).toEqual({
+      identifier: client.resource,
+      name: "Savia Domain API",
+    });
   } finally {
     prepare.mockRestore();
   }

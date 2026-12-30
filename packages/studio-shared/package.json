@@ -14,7 +14,7 @@
     "@form-eng/core": "1.6.1",
     "dompurify": "3.5.0",
     "yaml": "^2.8.0",
-    "zod": "^4.1.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20260901.1",

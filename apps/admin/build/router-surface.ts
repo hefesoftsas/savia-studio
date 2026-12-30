@@ -100,8 +100,8 @@ async function splitRouter() {
   const require = createRequire(import.meta.url);
   const routerRequire = createRequire(require.resolve("react-router-dom"));
   if (
-    require("react-router-dom/package.json").version !== "7.18.3" ||
-    routerRequire("react-router/package.json").version !== "7.18.3"
+    require("react-router-dom/package.json").version !== "7.18.8" ||
+    routerRequire("react-router/package.json").version !== "7.18.8"
   ) {
     throw new Error(
       "Check router-surface.test.ts against the new React Router version",
