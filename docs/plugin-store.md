@@ -347,6 +347,19 @@ from the installed version even when disabled; if that version is missing or
 its configuration is invalid, they are empty rather than falling back to the
 latest configuration.
 
+When two enabled plugins share a collection, a Store screen can declare
+`"fallback": true` alongside `object` and `view`. Studio prefers a regular
+binding for the same collection and view, regardless of installation order.
+With only the fallback installed, existing collection links open its own
+editor. The records owner also supplies the menu placement and icon.
+Named screens keep their own routes. This setting grants no additional
+access to the collection or the other plugin.
+
+For a visible collection with an installed records editor, Studio waits
+for the extension metadata before requesting records. If it cannot resolve
+the editor, **Retry** reloads both the screen list and the installed plugins.
+Ordinary collection pages remain available independently.
+
 Re-subir la misma versión con distinto contenido se rechaza (409):
 publica una versión semver nueva. La instalación conserva datos y
 respeta dependencias `requires` (solo built-ins del host o extensiones

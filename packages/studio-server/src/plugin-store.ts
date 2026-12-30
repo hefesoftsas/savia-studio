@@ -964,7 +964,10 @@ export async function storePluginCatalogWithConfigs(
   }
 
   const catalog: StorePluginCatalogEntry[] = [];
-  for (const [id, latestRow] of latestRows) {
+  // Match the sidebar's binary ID order, including when a trusted release
+  // extends the artifact query. Sort once per plugin, not once per version.
+  for (const id of [...latestRows.keys()].sort()) {
+    const latestRow = latestRows.get(id)!;
     let manifest: PluginStoreManifest;
     try {
       manifest = pluginStoreManifestSchema.parse(
@@ -1110,6 +1113,37 @@ export async function storePluginSidebarNavigation(
   const collectionIcons = new Map<string, string>();
   let seenOrder = 0;
 
+  // Navigation refers to the records view of a collection. Resolve its owner
+  // before processing any plugin, so an earlier fallback cannot claim a
+  // dedicated screen's icon or navigation group.
+  const recordsOwners = new Map<
+    string,
+    {
+      id: string;
+      fallback: boolean;
+      hidden: boolean;
+      screen: StoreJson["screens"][number];
+    }
+  >();
+  for (const entry of loaded) {
+    for (const screen of entry.config.screens ?? []) {
+      if ("id" in screen || screen.view !== "records") continue;
+      const current = recordsOwners.get(screen.object);
+      if (!current || (current.fallback && !screen.fallback)) {
+        recordsOwners.set(screen.object, {
+          id: entry.id,
+          fallback: screen.fallback === true,
+          hidden: screen.hidden === true,
+          screen,
+        });
+      }
+    }
+  }
+  const mayClaimCollection = (id: string, object: string) => {
+    const owner = recordsOwners.get(object);
+    return !owner || (owner.id === id && !owner.hidden);
+  };
+
   for (const entry of loaded) {
     const declaredIcons = new Map<string, string>();
     for (const collection of entry.config.collections ?? []) {
@@ -1117,7 +1151,12 @@ export async function storePluginSidebarNavigation(
         name?: string;
         config?: { studio?: { screen?: { icon?: unknown } } };
       } | null;
-      if (!object?.name || !allowedObjectNames.has(object.name)) continue;
+      if (
+        !object?.name ||
+        !allowedObjectNames.has(object.name) ||
+        !mayClaimCollection(entry.id, object.name)
+      )
+        continue;
       const icon = screenNavigationIconSchema.safeParse(
         object.config?.studio?.screen?.icon,
       );
@@ -1129,7 +1168,9 @@ export async function storePluginSidebarNavigation(
         screen.view === "records" &&
         !screen.hidden &&
         screen.icon &&
-        allowedObjectNames.has(screen.object)
+        allowedObjectNames.has(screen.object) &&
+        mayClaimCollection(entry.id, screen.object) &&
+        recordsOwners.get(screen.object)?.screen === screen
       ) {
         declaredIcons.set(screen.object, screen.icon);
       }
@@ -1172,9 +1213,23 @@ export async function storePluginSidebarNavigation(
         const key = authorizedNamedScreens.get(name);
         return key && !named.hidden ? key : undefined;
       }
-      return allowedObjectNames.has(name) ? name : undefined;
+      return allowedObjectNames.has(name) && mayClaimCollection(entry.id, name)
+        ? name
+        : undefined;
     };
     for (const section of entry.config.navigation?.sections ?? []) {
+      const hasAvailableScreen = (names: readonly string[]) =>
+        names.some((name) => {
+          const resolved = resolveMenuScreen(name);
+          return resolved !== undefined && !assignedScreens.has(resolved);
+        });
+      if (
+        !hasAvailableScreen(section.screens ?? []) &&
+        !(section.submenus ?? []).some((submenu) =>
+          hasAvailableScreen(submenu.screens),
+        )
+      )
+        continue;
       let target = mergedSections.get(section.id);
       if (!target) {
         target = {
@@ -1204,6 +1259,7 @@ export async function storePluginSidebarNavigation(
       }
 
       for (const submenu of section.submenus ?? []) {
+        if (!hasAvailableScreen(submenu.screens)) continue;
         let subTarget = target.submenus.get(submenu.id);
         if (!subTarget) {
           subTarget = {
@@ -1267,6 +1323,7 @@ export async function storePluginSidebarNavigation(
     ).filter(
       (name) =>
         (allowedObjectNames.has(name) || menuRouteKeys.has(name)) &&
+        mayClaimCollection(entry.id, name) &&
         !assignedScreens.has(name) &&
         !groupedScreens.has(name),
     );
@@ -1281,10 +1338,16 @@ export async function storePluginSidebarNavigation(
     });
   }
 
+  // Tell the client which collection URLs must wait for their plugin. Menu
+  // groups alone may also contain ordinary data-only collections.
+  const recordScreens = Array.from(recordsOwners)
+    .filter(([name, owner]) => allowedObjectNames.has(name) && !owner.hidden)
+    .map(([name]) => name);
   if (
     !sections.length &&
     !pluginGroups.length &&
     !routeScreens.length &&
+    !recordScreens.length &&
     !collectionIcons.size
   )
     return undefined;
@@ -1292,6 +1355,7 @@ export async function storePluginSidebarNavigation(
     sections,
     pluginGroups,
     ...(routeScreens.length ? { routeScreens } : {}),
+    ...(recordScreens.length ? { recordScreens } : {}),
     ...(collectionIcons.size
       ? { collectionIcons: Object.fromEntries(collectionIcons) }
       : {}),

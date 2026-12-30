@@ -849,6 +849,115 @@ describe("plugin store por tenant", () => {
     expect(counted.statements).toHaveLength(2);
   });
 
+  it("keeps dedicated records navigation and icons ahead of fallbacks", async () => {
+    for (const [tenant, fallbackId, primaryId, hidden] of [
+      [
+        "sidebar-fallback-first",
+        "custom.a-fallback",
+        "custom.z-primary",
+        false,
+      ],
+      ["sidebar-primary-first", "custom.z-fallback", "custom.a-primary", false],
+      ["sidebar-primary-hidden", "custom.a-fallback", "custom.z-primary", true],
+    ] as const) {
+      const definitions = [
+        {
+          id: fallbackId,
+          screens: [
+            {
+              object: "shared",
+              view: "records",
+              fallback: true,
+              icon: "folder",
+            },
+            {
+              id: "overview",
+              path: "overview",
+              label: "Overview",
+              object: "shared",
+            },
+          ],
+          navigation: {
+            sections: [
+              {
+                id: "fallback",
+                label: "Fallback",
+                screens: ["shared", "overview"],
+              },
+            ],
+          },
+        },
+        {
+          id: primaryId,
+          screens: [
+            { object: "shared", view: "records", hidden, icon: "wallet-cards" },
+          ],
+          navigation: {
+            sections: [
+              { id: "primary", label: "Primary", screens: ["shared"] },
+            ],
+          },
+        },
+      ];
+      for (const { id, ...store } of definitions) {
+        const uploaded = await uploadZip(
+          tenant,
+          pluginZip({
+            manifest: { id },
+            store: { format: "savia.store", formatVersion: 1, ...store },
+          }),
+        );
+        expect(uploaded.status, await uploaded.text()).toBe(200);
+        const installed = await app(tenant).request(
+          `http://localhost/api/extensions/${id}/install`,
+          { method: "POST" },
+          platform.env,
+        );
+        expect(installed.status, await installed.text()).toBe(200);
+      }
+      const navigation = await storePluginSidebarNavigation(
+        platform.env.DB,
+        tenant,
+        new Set(["shared"]),
+      );
+      expect(
+        navigation?.sections.find((s) => s.id === "fallback")?.screens,
+      ).toEqual([`plugin:${fallbackId}:overview`]);
+      expect(navigation?.routeScreens).toMatchObject([
+        { pluginId: fallbackId, id: "overview" },
+      ]);
+      expect(navigation?.collectionIcons?.shared).toBe(
+        hidden ? undefined : "wallet-cards",
+      );
+      expect(
+        navigation?.sections.find((s) => s.id === "primary")?.screens,
+      ).toEqual(hidden ? undefined : ["shared"]);
+      expect(navigation?.pluginGroups.flatMap((g) => g.screens)).not.toContain(
+        "shared",
+      );
+
+      const disabled = await app(tenant).request(
+        `http://localhost/api/extensions/${primaryId}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled: false }),
+        },
+        platform.env,
+      );
+      expect(disabled.status, await disabled.text()).toBe(200);
+      const after = await storePluginSidebarNavigation(
+        platform.env.DB,
+        tenant,
+        new Set(["shared"]),
+      );
+      expect(after?.collectionIcons?.shared).toBe("folder");
+      expect(after?.sections.find((s) => s.id === "fallback")?.screens).toEqual(
+        ["shared", `plugin:${fallbackId}:overview`],
+      );
+    }
+  });
+
   it("reads navigation for all enabled plugins in one query using installed versions", async () => {
     const tenant = "store-sidebar-query-count";
     for (const [id, screen] of [

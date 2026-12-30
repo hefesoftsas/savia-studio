@@ -226,6 +226,7 @@ describe("plugin sidebar navigation resolution on GET /api/objects", () => {
       pluginNavigation?: unknown;
     };
     expect(enabledJson.pluginNavigation).toEqual({
+      recordScreens: ["custom_receivables", "custom_payments"],
       sections: [
         {
           id: "portfolio",
@@ -396,6 +397,13 @@ describe("plugin sidebar navigation resolution on GET /api/objects", () => {
     expect(res.status).toBe(200);
     const json = (await res.json()) as { pluginNavigation?: unknown };
     expect(json.pluginNavigation).toEqual({
+      recordScreens: [
+        "alpha_cases",
+        "beta_reports",
+        "multi_one",
+        "multi_two",
+        "single_one",
+      ],
       sections: [
         {
           id: "ops",
@@ -493,6 +501,10 @@ describe("plugin sidebar navigation resolution on GET /api/objects", () => {
           collectionRequirement("sec_auto_a", "Auto A"),
           collectionRequirement("sec_auto_b", "Auto B"),
         ],
+        screens: [
+          { object: "sec_public", view: "records" },
+          { object: "sec_private", view: "records" },
+        ],
         navigation: {
           sections: [
             {
@@ -563,6 +575,7 @@ describe("plugin sidebar navigation resolution on GET /api/objects", () => {
       "sec_public",
     ]);
     expect(json.pluginNavigation).toEqual({
+      recordScreens: ["sec_public"],
       sections: [
         {
           id: "secured",

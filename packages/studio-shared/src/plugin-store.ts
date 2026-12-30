@@ -573,6 +573,8 @@ const storeCollectionScreenSchema = z
     icon: screenNavigationIconSchema.optional(),
     view: z.string().trim().min(1).max(100).default("records"),
     hidden: z.boolean().default(false),
+    /** Use this binding only when no enabled dedicated screen owns this slot. */
+    fallback: z.boolean().optional(),
     offline: z.boolean().optional(),
     dayTask: storeDayTaskSchema.optional(),
   })

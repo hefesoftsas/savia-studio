@@ -12,6 +12,7 @@ export type ExtensionScreenInstallation = {
 export type StoreScreenDeclaration = {
   lookupFields?: string[];
   offline?: boolean;
+  fallback?: boolean;
   object: string;
   view: string;
   hidden?: boolean;
@@ -29,6 +30,7 @@ export type StoreScreenContribution = {
   view: string;
   hidden: boolean;
   offline?: boolean;
+  fallback?: boolean;
 };
 
 /** Pantallas declaradas por plugins del store activos en el tenant. */
@@ -48,6 +50,7 @@ export function storeScreenContributions(
         object: screen.object,
         view: screen.view || "records",
         hidden: screen.hidden === true,
+        ...(screen.fallback === true ? { fallback: true } : {}),
         ...(screen.offline === true ? { offline: true } : {}),
       });
     }
@@ -60,9 +63,10 @@ export function storeScreenFor(
   view: string,
   extensions: readonly StoreScreenInstallation[] | undefined,
 ): StoreScreenContribution | undefined {
-  return storeScreenContributions(extensions).find(
+  const matching = storeScreenContributions(extensions).filter(
     (screen) => screen.object === object && screen.view === view,
   );
+  return matching.find((screen) => !screen.fallback) ?? matching[0];
 }
 
 export function isStorePluginScreen(
@@ -78,9 +82,11 @@ export function storeScreenDefaultHidden(
   object: string,
   extensions: readonly StoreScreenInstallation[] | undefined,
 ): boolean {
-  const match = storeScreenContributions(extensions).find(
-    (screen) => screen.object === object,
-  );
+  const match =
+    storeScreenFor(object, "records", extensions) ??
+    storeScreenContributions(extensions).find(
+      (screen) => screen.object === object,
+    );
   return match?.hidden === true;
 }
 

@@ -11,6 +11,28 @@ import type {
   SolutionOperation,
 } from "../solutions/mcp/types";
 
+// A release can keep serving an exact earlier installation while a tenant
+// reviews its upgrade. Only bundled code may declare these implementations.
+// Each still receives its own versioned grants and normal access checks.
+export function installedSolution(
+  plugin: string,
+  version: string,
+  release: {
+    default?: SolutionMcp;
+    previousVersions?: readonly SolutionMcp[];
+  },
+): SolutionMcp | undefined {
+  const current = release.default;
+  if (!current || current.plugin !== plugin || !version) return;
+  if (current.version === version) return current;
+  const previous = release.previousVersions;
+  if (!Array.isArray(previous)) return;
+  const matches = previous.filter(
+    (entry) => entry?.plugin === plugin && entry.version === version,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 // Wrangler and Vite turn this bounded import into a build-time module map.
 // The public distribution has no private handlers. Only look up validated IDs.
 export async function solutionMcp(plugin: string, version: string) {
@@ -22,8 +44,7 @@ export async function solutionMcp(plugin: string, version: string) {
     // Missing entries can throw synchronously in a bundled Worker.
     return;
   }
-  const entry: SolutionMcp | undefined = module?.default;
-  if (entry?.plugin === plugin && entry.version === version) return entry;
+  return installedSolution(plugin, version, module);
 }
 
 /** Never hand a model a dispatcher. Bind one trusted write to the host's

@@ -22,6 +22,79 @@ afterEach(() => {
   setStudioRuntime({ embedded: false });
 });
 
+it("opens a bookmarked plugin editor without mounting the generic collection while metadata is pending", async () => {
+  const object = {
+    name: "proposals",
+    label: "Proposals",
+    description: "",
+    config: makeConfig({ name: { type: "Textbox", label: "Title" } }),
+  };
+  let resolve!: () => void;
+  const pending = new Promise<void>((done) => {
+    resolve = done;
+  });
+  let loads = 0;
+  const transport = vi.fn(async (path: string) => {
+    if (path === "/api/objects")
+      return Response.json({
+        data: [object],
+        pluginNavigation: {
+          sections: [],
+          pluginGroups: [],
+          recordScreens: [object.name],
+        },
+      });
+    if (path === "/api/extensions") {
+      if (!loads++) {
+        await pending;
+        return Response.json({ data: [] });
+      }
+      return Response.json({
+        data: [
+          {
+            manifest: { id: "custom.bids" },
+            installed: { enabled: true, version: "1.0.2" },
+            store: true,
+            builtIn: false,
+            screens: [{ object: object.name, view: "records", fallback: true }],
+          },
+        ],
+      });
+    }
+    return Response.json({ data: [], total: 0 });
+  });
+  setStudioRuntime({
+    embedded: true,
+    tenantId: 9,
+    businessSetupEnabled: false,
+    transport,
+    navigate: vi.fn(),
+  });
+  render(<Root embedded search="view=records&object=proposals" />);
+  await screen.findByRole(
+    "status",
+    { name: "Cargando espacio de trabajo…" },
+    { timeout: 5000 },
+  );
+  const genericReads = () =>
+    transport.mock.calls.filter(([path]) =>
+      path.startsWith("/api/records/proposals"),
+    );
+  expect(genericReads()).toHaveLength(0);
+  await act(async () => resolve());
+  fireEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+  const frame = (await screen.findByTitle(
+    "Proposals",
+    {},
+    { timeout: 5000 },
+  )) as HTMLIFrameElement;
+  const url = new URL(frame.src);
+  expect(url.pathname).toContain("/plugin-store/custom.bids/shell");
+  expect(url.searchParams.get("screen")).toBe(object.name);
+  expect(url.searchParams.get("view")).toBe("records");
+  expect(genericReads()).toHaveLength(0);
+});
+
 it("responds before the record read, then restores a warm list after a page edit", async () => {
   const object = {
     name: "projects",
