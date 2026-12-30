@@ -1189,9 +1189,9 @@ function App({
           new Error(t("La pantalla cambió; recarga antes de guardar.")),
           { status: 409 },
         );
-      activeQueryClient.setQueryData(
+      activeQueryClient.setQueryData<ScreenCatalog>(
         getListObjectsQueryKey(),
-        (previous: { data: StudioObject[] } | undefined) =>
+        (previous) =>
           previous
             ? {
                 ...previous,
@@ -1766,16 +1766,9 @@ function App({
             }}
             onCreated={async (name, createdObject) => {
               if (createdObject) {
-                activeQueryClient.setQueryData(
+                activeQueryClient.setQueryData<ScreenCatalog>(
                   getListObjectsQueryKey(),
-                  (
-                    previous:
-                      | {
-                          data: StudioObject[];
-                          menuLayout?: ScreenMenuLayout | null;
-                        }
-                      | undefined,
-                  ) => {
+                  (previous) => {
                     const prevList = previous?.data ?? [];
                     return previous
                       ? {
@@ -2764,16 +2757,9 @@ function App({
           }}
           onCreated={async (name, createdObject) => {
             if (createdObject) {
-              activeQueryClient.setQueryData(
+              activeQueryClient.setQueryData<ScreenCatalog>(
                 getListObjectsQueryKey(),
-                (
-                  previous:
-                    | {
-                        data: StudioObject[];
-                        menuLayout?: ScreenMenuLayout | null;
-                      }
-                    | undefined,
-                ) => {
+                (previous) => {
                   const prevList = previous?.data ?? [];
                   return previous
                     ? {
