@@ -1,8 +1,21 @@
 import { env } from "cloudflare:workers";
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { createApiShell } from "../../api/src/api-shell";
 import { createAuthHandler, createBetterAuth } from "../src/index";
+import baseline from "../../../packages/db/migrations/0001_initial.sql?raw";
+import origins from "../../../packages/db/migrations/0016_admin_session_origins.sql?raw";
+
+beforeAll(async () => {
+  // Only the two Admin bridge tables are needed alongside the Auth fixture.
+  for (const sql of [baseline, origins]) {
+    for (const statement of sql.split("--> statement-breakpoint")) {
+      if (statement.includes("`admin_oauth_")) {
+        await env.AUTH_DB.prepare(statement.trim()).run();
+      }
+    }
+  }
+});
 
 it.each([
   { route: "bookings", query: "tab=reservations&date=2026-11-25" },
@@ -17,12 +30,7 @@ it.each([
     new Request(origin + "/_internal/oauth/admin-client"),
   );
   expect(clientResponse.status).toBe(200);
-  const client = (await clientResponse.json()) as {
-    clientId: string;
-    redirectUri: string;
-    resource: string;
-    scopes: string[];
-  };
+  const client = (await clientResponse.json()) as { redirectUri: string };
   const betterAuth = createBetterAuth(env);
   const context = await betterAuth.$context;
   const user = await context.adapter.findOne<{ id: string }>({
@@ -52,44 +60,47 @@ it.each([
     },
   });
 
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode("v".repeat(64)),
+  const api = createApiShell(env.AUTH_DB, undefined, auth);
+  const authorization = new URL(origin + "/api/auth/admin/authorize");
+  authorization.searchParams.set("resume", route);
+  authorization.searchParams.set(
+    route === "studio" ? "studio_query" : "booking_query",
+    query,
   );
-  const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
-    .replace(/=/g, "")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_");
-  const authorization = new URL(origin + "/api/auth/oauth2/authorize");
-  const state = `mfa-continuation.${route}?${query}`;
-  authorization.search = new URLSearchParams({
-    client_id: client.clientId,
-    redirect_uri: client.redirectUri,
-    resource: client.resource,
-    scope: client.scopes.join(" "),
-    response_type: "code",
-    prompt: "login",
-    state,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-  }).toString();
-  const start = await auth.fetch(new Request(authorization));
+  // Open the form six minutes before submitting it. Previously the provider
+  // accepted it and completed MFA, but the bridge had already expired.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  let start: Response;
+  try {
+    vi.setSystemTime(Date.now() - 6 * 60_000);
+    start = await api.request(authorization);
+  } finally {
+    vi.useRealTimers();
+  }
   expect(start.status).toBe(302);
   const login = new URL(start.headers.get("location")!, origin);
   expect(login.pathname).toBe("/api/auth/login");
+  const state = login.searchParams.get("state");
+  expect(state).toBeTruthy();
+  const issuedAt = Number(login.searchParams.get("ba_iat"));
+  expect(
+    Number(login.searchParams.get("exp")) - Math.floor(issuedAt / 1000),
+  ).toBe(600);
   const loginPage = await auth.fetch(new Request(login));
   expect(await loginPage.text()).toContain(
     `data-oauth-restart-url="http://127.0.0.1:5173/#/login?resume=${route}&amp;${query.replaceAll("&", "&amp;")}"`,
   );
   const oauthQuery = login.search.slice(1);
-  const api = createApiShell(env.AUTH_DB, undefined, auth);
   const post = (path: string, body: unknown, cookie = "") =>
     api.request(origin + "/api/auth/" + path, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         accept: "application/json",
-        origin,
+        origin:
+          path === "admin/callback"
+            ? new URL(client.redirectUri).origin
+            : origin,
         cookie,
       },
       body: JSON.stringify(body),
@@ -153,4 +164,19 @@ it.each([
   expect(destination.origin + destination.pathname).toBe(client.redirectUri);
   expect(destination.searchParams.get("code")).toBeTruthy();
   expect(destination.searchParams.get("state")).toBe(state);
+
+  const complete = () =>
+    post("admin/callback", {
+      state,
+      code: destination.searchParams.get("code"),
+    });
+  const callback = await complete();
+  expect(callback.status).toBe(200);
+  const completed = (await callback.json()) as {
+    returnRoute?: string;
+    access_token?: string;
+  };
+  expect(completed.returnRoute).toBe(route);
+  expect(Boolean(completed.access_token)).toBe(true);
+  expect((await complete()).status).toBe(400);
 });

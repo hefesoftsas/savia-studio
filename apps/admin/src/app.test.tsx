@@ -1690,25 +1690,86 @@ describe("App", () => {
     clearSharedLink();
   });
 
-  it("applies the Savia color theme when the OAuth callback fails", async () => {
+  it("uses the sign-in layout and localized recovery for a consumed callback", async () => {
     const services = createServices();
-    services.authSession.handleCallback = vi
-      .fn()
-      .mockRejectedValue(
-        new Error("The login transaction is invalid or expired"),
-      );
+    const fetcher = vi.fn(async () =>
+      Response.json(
+        {
+          error: {
+            code: "INVALID_OAUTH_STATE",
+            message: "The login transaction is invalid or expired",
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    const session = new BetterAuthOAuthSession({
+      apiUrl: window.location.origin,
+      fetcher,
+    });
+    services.authSession.handleCallback = () => session.handleCallback();
     document.documentElement.removeAttribute("data-color-theme");
     window.history.replaceState({}, "", "/auth/callback?code=code&state=state");
 
-    render(<App services={services} />);
-
-    expect(
-      await screen.findByRole("heading", { name: "No pudimos iniciar sesión" }),
-    ).toBeVisible();
-    expect(document.documentElement).toHaveAttribute(
-      "data-color-theme",
-      "emerald",
+    render(
+      <StrictMode>
+        <App services={services} />
+      </StrictMode>,
     );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No pudimos iniciar sesión");
+    expect(alert).toHaveTextContent(
+      "Este intento de acceso venció o ya se usó.",
+    );
+    expect(document.body).not.toHaveTextContent("The login transaction");
+    expect(screen.getByRole("main")).toHaveClass("oauth-workspace");
+    expect(screen.getByRole("img", { name: "Savia" })).toHaveClass(
+      "savia-brand-logo",
+    );
+    expect(document.documentElement).not.toHaveAttribute("data-color-theme");
+    expect(window.location.search).toBe("");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(
+      screen.getByRole("link", { name: "Volver a iniciar sesión" }),
+    ).toHaveAttribute(
+      "href",
+      window.location.origin + "/api/auth/admin/authorize",
+    );
+  });
+
+  it("keeps the public workspace brand and skips protected reads during a failed callback", async () => {
+    const services = createServices();
+    const logoUrl =
+      "/api/public/tenant-branding/assets/42/da73501b-f1a7-4b21-929a-473a352d0f54";
+    vi.mocked(globalThis.fetch).mockResolvedValue(
+      Response.json({
+        data: {
+          ...defaultTenantBranding("Clinic"),
+          logoUrl,
+          primaryColor: "#ffffff",
+        },
+      }),
+    );
+    services.authSession.handleCallback = vi
+      .fn()
+      .mockRejectedValue(new Error("Unexpected provider details"));
+    window.history.replaceState({}, "", "/auth/callback?code=code&state=state");
+    render(<App services={services} />);
+    const logo = await screen.findByRole("img", { name: "Clinic" });
+    expect(logo).toHaveAttribute("src", logoUrl);
+    expect(logo.closest(".oauth-screen")).toHaveStyle({
+      "--primary": "#ffffff",
+      "--primary-foreground": "#000000",
+    });
+    expect(screen.getByRole("alert")).not.toHaveTextContent(
+      "Unexpected provider details",
+    );
+    expect(
+      screen.getByRole("link", { name: "Volver a iniciar sesión" }),
+    ).toHaveAttribute("href", services.authSession.getAuthorizeUrl());
+    expect(services.apiClient.get).not.toHaveBeenCalled();
+    expect(services.authProvider.checkAuth).not.toHaveBeenCalled();
   });
 
   it("offers to restart sign-in when a Bookings callback fails with a retry destination", async () => {

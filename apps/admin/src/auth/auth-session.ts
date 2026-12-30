@@ -1,4 +1,5 @@
 import type { UserIdentity } from "ra-core";
+import type { TenantBranding } from "@savia/tenant-host/branding";
 import type {
   AdminResume,
   AdminResumeRoute,
@@ -84,11 +85,19 @@ export class StaleIdentityError extends Error {
 }
 
 export class OAuthCallbackError extends Error {
+  readonly code?: string;
+  readonly status?: number;
+  readonly branding?: TenantBranding;
+
   constructor(
     message: string,
     readonly retryHref: string,
+    details: { code?: string; status?: number; branding?: TenantBranding } = {},
   ) {
     super(message);
+    this.code = details.code;
+    this.status = details.status;
+    this.branding = details.branding;
   }
 }
 
