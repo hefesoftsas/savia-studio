@@ -90,17 +90,20 @@ afterAll(async () => {
 });
 
 describe("solution packages on real D1", () => {
-  it("runs an installation hook before committing a solution", async () => {
-    const seen: string[] = [];
-
-    await installSolution(platform.env.DB, "bundle-hook", manifest, {
-      solutionCatalog: [manifest],
-      beforeInstall: async (candidate: { id: string }) => {
-        seen.push(candidate.id);
-      },
-    });
-
-    expect(seen).toEqual(["test.clinic"]);
+  it("passes each authorized workspace to the installation hook independently of the shared manifest", async () => {
+    const seen: string[][] = [];
+    for (const tenant of ["tenant:1301", "tenant:1302"]) {
+      await installSolution(platform.env.DB, tenant, manifest, {
+        solutionCatalog: [manifest],
+        beforeInstall: async (candidate, scope) => {
+          seen.push([candidate.id, scope]);
+        },
+      });
+    }
+    expect(seen).toEqual([
+      ["test.clinic", "tenant:1301"],
+      ["test.clinic", "tenant:1302"],
+    ]);
   });
 
   it("previews and installs a downloaded package on an empty independent workspace", async () => {

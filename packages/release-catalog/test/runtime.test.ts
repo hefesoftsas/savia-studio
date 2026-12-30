@@ -30,9 +30,12 @@ describe("runtime release catalog", () => {
 
   it("safely ignores solution-install hooks when no industry package is present", async () => {
     await expect(
-      runtimeReleaseCatalog.beforeSolutionInstall(undefined)({
-        id: "example.tasks",
-      } as never),
+      runtimeReleaseCatalog.beforeSolutionInstall(undefined)(
+        {
+          id: "example.tasks",
+        } as never,
+        "tenant:101",
+      ),
     ).resolves.toBeUndefined();
   });
 

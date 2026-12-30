@@ -107,13 +107,23 @@ function withFolderFallback(
   return flow;
 }
 
+// The standalone seed can be an older copy of a shipped flow. Prefer the
+// catalog on fresh installs, without replacing any persisted definition.
+const initialFlows = [
+  ...new Map(
+    [
+      ...(compiledSeed ? [compiledSeed] : []),
+      ...compiledCatalog,
+      daneCityFlow,
+    ].map((flow) => [flow.id, flow] as const),
+  ).values(),
+];
+
 export function catalogFingerprint(): string {
-  const ids = [
-    ...(compiledSeed ? [compiledSeed.id] : []),
-    ...compiledCatalog.map((flow) => flow.id),
-    daneCityFlow.id,
-  ].sort();
-  return ids.join("|");
+  return initialFlows
+    .map((flow) => flow.id)
+    .sort()
+    .join("|");
 }
 
 let seededCatalogFingerprint: string | null = null;
@@ -135,29 +145,40 @@ export async function seedOnce(env: Env) {
     }>();
     if (probe) return;
   }
-  for (const flow of [
-    ...(compiledSeed ? [compiledSeed] : []),
-    ...compiledCatalog,
-    daneCityFlow,
-  ]) {
-    const inserted = await env.DB.prepare(
+  // A cold isolate normally finds an installed catalog. Probe only the
+  // shipped IDs so opening the editor does not write once per flow.
+  const chunkSize = 50;
+  for (let start = 0; start < initialFlows.length; start += chunkSize) {
+    const group = initialFlows.slice(start, start + chunkSize);
+    const existing = await env.DB.prepare(
+      `SELECT id FROM flows WHERE id IN (${group.map(() => "?").join(",")})`,
+    )
+      .bind(...group.map((flow) => flow.id))
+      .all<{ id: string }>();
+    const seen = new Set(existing.results.map((row) => row.id));
+    const missing = group.filter((flow) => !seen.has(flow.id));
+    if (!missing.length) continue;
+    const insert =
       dialectFor(env.DB).name === "postgres"
         ? "INSERT INTO flows(id,definition) VALUES(?,?) ON CONFLICT (id) DO NOTHING"
-        : "INSERT OR IGNORE INTO flows(id,definition) VALUES(?,?)",
-    )
-      .bind(flow.id, JSON.stringify({ ...flow, variables: [] }))
-      .run();
-    if (!inserted.meta.changes) continue;
-    if (flow.variables.length)
-      await env.DB.batch(
-        flow.variables.map((v) =>
-          env.DB.prepare(
-            dialectFor(env.DB).name === "postgres"
-              ? "INSERT INTO flow_variables(flow_id,key,value,secret) VALUES(?,?,?,?) ON CONFLICT (flow_id,key) DO NOTHING"
-              : "INSERT OR IGNORE INTO flow_variables(flow_id,key,value,secret) VALUES(?,?,?,?)",
-          ).bind(flow.id, v.key, v.value, v.secret ? 1 : 0),
+        : "INSERT OR IGNORE INTO flows(id,definition) VALUES(?,?)";
+    const inserted = await env.DB.batch(
+      missing.map((flow) =>
+        env.DB.prepare(insert).bind(
+          flow.id,
+          JSON.stringify({ ...flow, variables: [] }),
         ),
-      );
+      ),
+    );
+    // A concurrent installer can win after the probe. Only initialize
+    // variables for definitions this batch actually created.
+    const variables = missing.flatMap((flow, index) =>
+      inserted[index].meta.changes
+        ? flow.variables.map((value) => variableUpsert(env, "", flow.id, value))
+        : [],
+    );
+    for (let i = 0; i < variables.length; i += chunkSize)
+      await env.DB.batch(variables.slice(i, i + chunkSize));
   }
   seededCatalogFingerprint = fingerprint;
 }
@@ -202,7 +223,9 @@ function stableStringify(value: unknown): string {
  * a flow as drifted; step/input/config changes do. Exported for tests that
  * fabricate older installs.
  */
-export function bundleContentHash(definition: Record<string, unknown>): string {
+export function bundleContentHash(
+  definition: Record<string, unknown> | Flow,
+): string {
   const content: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(definition)) {
     if (key === "variables" || key === "deleted" || key === "folderPath")
@@ -338,52 +361,43 @@ export async function ensureExampleRequestBundleBundle(env: Env, tenant = "") {
       flowIds: flows.map((flow) => flow.id),
     };
   }
-  // Tenant scope: never touch the global catalog. Tenant tombstones
-  // (explicitly hidden flows) are respected and not resurrected.
-  const tombstones = await env.DB.prepare(
-    "SELECT flow_id,definition FROM tenant_flows WHERE tenant_id=?",
+  // Installation may be retried. Existing definitions, including hidden
+  // flows and their sync history, belong to this workspace. Only an
+  // explicit bundle sync may update them.
+  const existing = await env.DB.prepare(
+    "SELECT flow_id FROM tenant_flows WHERE tenant_id=?",
   )
     .bind(scope)
-    .all<{ flow_id: string; definition: string }>();
-  const hidden = new Set(
-    tombstones.results
-      .filter((row) => parseFlowDefinition(row.definition)?.deleted)
-      .map((row) => row.flow_id),
-  );
-  const pending = [];
+    .all<{ flow_id: string }>();
+  const installed = new Set(existing.results.map((row) => row.flow_id));
+  // Keep each new definition, its baseline and its variables in one
+  // transaction. A retry after a failed batch will only skip complete flows.
+  type Statement = ReturnType<Env["DB"]["prepare"]>;
+  const batches: Statement[][] = [];
+  function enqueue(...statements: Statement[]) {
+    const current = batches.at(-1);
+    if (current && current.length + statements.length <= 50)
+      current.push(...statements);
+    else batches.push(statements);
+  }
   for (const flow of flows) {
-    if (hidden.has(flow.id)) continue;
-    pending.push(
+    if (installed.has(flow.id)) continue;
+    enqueue(
       env.DB.prepare(
-        "INSERT INTO tenant_flows(tenant_id,flow_id,definition,updated_at) VALUES(?,?,?,?) ON CONFLICT(tenant_id,flow_id) DO UPDATE SET definition=excluded.definition,updated_at=excluded.updated_at",
+        "INSERT INTO tenant_flows(tenant_id,flow_id,definition,updated_at) VALUES(?,?,?,?) ON CONFLICT(tenant_id,flow_id) DO NOTHING",
       ).bind(scope, flow.id, JSON.stringify(bundledDefinition(flow)), nowIso()),
-    );
-    pending.push(
       recordBundleFlowState(
         env,
         scope,
         flow.id,
         bundledDefinition(flow) as Record<string, unknown>,
       ),
+      ...bundledVariables(flow).map((variable) =>
+        variableUpsert(env, scope, flow.id, variable),
+      ),
     );
-    for (const variable of bundledVariables(flow)) {
-      pending.push(
-        env.DB.prepare(
-          dialectFor(env.DB).name === "postgres"
-            ? "INSERT INTO tenant_flow_variables(tenant_id,flow_id,key,value,secret,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT (tenant_id,flow_id,key) DO NOTHING"
-            : "INSERT OR IGNORE INTO tenant_flow_variables(tenant_id,flow_id,key,value,secret,updated_at) VALUES(?,?,?,?,?,?)",
-        ).bind(
-          scope,
-          flow.id,
-          variable.key,
-          variable.value,
-          variable.secret ? 1 : 0,
-          nowIso(),
-        ),
-      );
-    }
   }
-  pending.push(
+  enqueue(
     env.DB.prepare(
       "INSERT INTO tenant_bundles(tenant_id,id,version,installed_at) VALUES(?,?,?,?) ON CONFLICT(tenant_id,id) DO UPDATE SET version=excluded.version,installed_at=excluded.installed_at",
     ).bind(
@@ -393,10 +407,8 @@ export async function ensureExampleRequestBundleBundle(env: Env, tenant = "") {
       nowIso(),
     ),
   );
-  // Chunked batches stay within driver batch limits.
-  for (let index = 0; index < pending.length; index += 50) {
-    const chunk = pending.slice(index, index + 50);
-    if (chunk.length) await env.DB.batch(chunk);
+  for (const chunk of batches) {
+    await env.DB.batch(chunk);
   }
   return {
     id: exampleRequestBundleBundleId,
@@ -417,6 +429,32 @@ export type BundleStatus = {
   summary: Record<BundleFlowState, number>;
 };
 
+// The sidebar reads status as the editor opens. Resolve tenant overrides
+// and the corresponding scope's install history in the same bounded query.
+async function readBundleDefinitions(env: Env, scope: string, flows: Flow[]) {
+  type Entry = {
+    flow_id: string;
+    definition: string | null;
+    content_hash: string | null;
+  };
+  const entries = new Map<string, Entry>();
+  for (let offset = 0; offset < flows.length; offset += 50) {
+    const group = flows.slice(offset, offset + 50);
+    const { results } = await env.DB.prepare(
+      `WITH requested(flow_id) AS (VALUES ${group.map(() => "(?)").join(",")})
+       SELECT requested.flow_id, COALESCE(ov.definition, base.definition) AS definition, installed.content_hash
+       FROM requested
+       LEFT JOIN flows base ON base.id=requested.flow_id
+       LEFT JOIN tenant_flows ov ON ov.tenant_id=? AND ov.tenant_id<>'' AND ov.flow_id=requested.flow_id
+       LEFT JOIN bundle_flow_state installed ON installed.scope=? AND installed.flow_id=requested.flow_id`,
+    )
+      .bind(...group.map((flow) => flow.id), scope, scope)
+      .all<Entry>();
+    for (const row of results) entries.set(row.flow_id, row);
+  }
+  return entries;
+}
+
 /**
  * Compares the scope's effective definitions against the current bundle
  * without writing anything. `outdated` means a pristine install the bundle
@@ -431,31 +469,29 @@ export async function bundleStatus(
   const flows = exampleRequestBundleFlows();
   const installedVersion = await installedBundleVersion(env, scope);
   const states: Array<{ flowId: string; state: BundleFlowState }> = [];
+  const definitions = await readBundleDefinitions(env, scope, flows);
   for (const flow of flows) {
-    const raw = await rawScopeDefinition(env, flow.id, scope);
-    if (!raw) {
+    const raw = definitions.get(flow.id);
+    if (raw?.definition == null) {
       states.push({ flowId: flow.id, state: "not-installed" });
       continue;
     }
-    if ("tombstone" in raw) {
+    const effective = parseFlowDefinition(raw.definition);
+    if (!effective || effective.deleted) {
       states.push({ flowId: flow.id, state: "hidden" });
       continue;
     }
-    const effective = JSON.parse(raw.definition) as Record<string, unknown>;
+    const currentHash = bundleContentHash(effective);
     if (
-      bundleContentHash(effective) ===
+      currentHash ===
       bundleContentHash(bundledDefinition(flow) as Record<string, unknown>)
     ) {
       states.push({ flowId: flow.id, state: "current" });
       continue;
     }
-    const record = await readBundleFlowState(env, scope, flow.id);
     states.push({
       flowId: flow.id,
-      state:
-        record && record.content_hash === bundleContentHash(effective)
-          ? "outdated"
-          : "customized",
+      state: raw.content_hash === currentHash ? "outdated" : "customized",
     });
   }
   const summary: Record<BundleFlowState, number> = {

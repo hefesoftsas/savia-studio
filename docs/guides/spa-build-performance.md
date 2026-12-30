@@ -10028,6 +10028,20 @@ was changed.
 
 ## Request opening flow and editor detail
 
+Cold workers check the shipped flow IDs in groups of 50 and batch inserts
+only for missing entries. When the standalone seed also appears in the
+catalog, new installations use the catalog definition. A cold start never
+replaces a stored definition or restores variables removed by an editor.
+The bundle sidebar reads the installed version once and joins effective
+definitions with the selected scope's installation history in groups of
+50. A tenant deletion still hides the shared definition.
+
+Solution setup receives the authorized workspace ID, including `tenant:0`
+for platform workspace data. Bundle installation in a workspace only adds
+missing flows. Each new flow, its baseline and variable placeholders share
+a transaction. Retrying setup preserves edits, removals and credentials.
+Use the explicit bundle sync action to review upgrades to installed flows.
+
 The bare Request editor asks for `GET /v1/savia-request/api/flows?include=first`
 within the selected tenant. The worker already reads the scoped definitions
 to build summaries. It returns summaries and the first visible editor

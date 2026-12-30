@@ -10,6 +10,7 @@ import {
 import { readFileSync, readdirSync } from "node:fs";
 import { getPlatformProxy } from "wrangler";
 import {
+  bundleStatus,
   catalogFingerprint,
   getFlow,
   listScopedFlows,
@@ -18,19 +19,21 @@ import {
 } from "./store";
 import type { Env } from "./env";
 
+vi.mock("./provider-profile", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./provider-profile")>()),
+  isBundleFlow: () => true,
+}));
+
 vi.mock("./catalog.json", async () => ({
   default: (await import("./bundle-test-fixture")).sampleBundleFlows,
 }));
 
-/**
- * Operaciones de base de datos antes → después (catálogo de 24 flows).
- *
- * - `seedOnce` por petición: 24 INSERTs → 1 SELECT de sonda (reinserta ante
- *   fingerprint nuevo o tabla vacía).
- * - `listScopedFlows` tenant con N globals sin overlays: 2 + 2·N (50)
- *   → 2 consultas conjuntas. Plataforma: 1 + N (25) → 1.
- * El listado ya no crece linealmente con cada flow.
- */
+vi.mock("./seed.json", async () => ({
+  default: {
+    ...(await import("./bundle-test-fixture")).sampleBundleFlows[0],
+    name: "Legacy standalone seed",
+  },
+}));
 
 let platform: Awaited<ReturnType<typeof getPlatformProxy<Env>>>;
 
@@ -75,14 +78,23 @@ function flowDefinition(id: string, extra: Record<string, unknown> = {}) {
 
 function countingEnv() {
   let prepares = 0;
+  let writes = 0;
+  const batches: number[] = [];
   const db = new Proxy(platform.env.DB, {
     get(target, prop, receiver) {
       if (prop === "prepare") {
         return (...args: [string]) => {
           prepares += 1;
+          if (!/^(?:SELECT|WITH) /i.test(args[0])) writes += 1;
           return (
             Reflect.get(target, prop, receiver) as (...a: [string]) => unknown
           )(...args);
+        };
+      }
+      if (prop === "batch") {
+        return (statements: D1PreparedStatement[]) => {
+          batches.push(statements.length);
+          return target.batch(statements);
         };
       }
       const value = Reflect.get(target, prop, receiver);
@@ -92,6 +104,8 @@ function countingEnv() {
   return {
     env: { ...platform.env, DB: db } as Env,
     count: () => prepares,
+    writes: () => writes,
+    batches,
   };
 }
 
@@ -194,7 +208,97 @@ describe("listScopedFlows batched", () => {
   });
 });
 
+describe("bundle status", () => {
+  it("joins only the requested tenant's overrides and install history in bounded reads", async () => {
+    await seedOnce(platform.env);
+    const tenant = "tenant:101";
+    const lookup = "sample-provider-lookup";
+    const request = "sample-provider-request";
+    for (const [id, extra] of [
+      [lookup, { name: "Edited in the first tenant" }],
+      [request, { deleted: true }],
+    ] as const) {
+      await platform.env.DB.prepare(
+        "INSERT INTO tenant_flows(tenant_id,flow_id,definition,updated_at) VALUES(?,?,?,?)",
+      )
+        .bind(tenant, id, flowDefinition(id, extra), new Date().toISOString())
+        .run();
+    }
+    for (const scope of [tenant, "tenant:202", ""]) {
+      const measured = countingEnv();
+      const status = await bundleStatus(measured.env, scope);
+      expect(status.flows).toEqual([
+        { flowId: lookup, state: scope === tenant ? "customized" : "current" },
+        { flowId: request, state: scope === tenant ? "hidden" : "current" },
+      ]);
+      expect(measured.count()).toBeLessThanOrEqual(2);
+      expect(measured.writes()).toBe(0);
+    }
+  });
+});
+
 describe("seedOnce", () => {
+  it("checks an already installed catalog on a cold worker without issuing any writes", async () => {
+    await seedOnce(platform.env);
+    resetSeedCache();
+    const cold = countingEnv();
+    await seedOnce(cold.env);
+    expect(cold.writes()).toBe(0);
+    expect(cold.count()).toBe(1);
+    expect(cold.batches).toEqual([]);
+  });
+
+  it("batches initial seeding and preserves edited definitions, removed defaults and tenant tombstones", async () => {
+    const fresh = countingEnv();
+    await seedOnce(fresh.env);
+    expect((await getFlow(platform.env, "sample-provider-lookup"))?.name).toBe(
+      "sample-provider-lookup",
+    );
+    expect(fresh.batches.reduce((total, size) => total + size, 0)).toBe(
+      fresh.writes(),
+    );
+    expect(fresh.batches.length).toBe(2);
+    const edited = "sample-provider-lookup";
+    const missing = "sample-provider-request";
+    const db = platform.env.DB;
+    const custom = flowDefinition(edited, { name: "Edited catalog entry" });
+    await db.batch([
+      db
+        .prepare("UPDATE flows SET definition=? WHERE id=?")
+        .bind(custom, edited),
+      db
+        .prepare("DELETE FROM flow_variables WHERE flow_id IN (?,?)")
+        .bind(edited, missing),
+      db.prepare("DELETE FROM flows WHERE id=?").bind(missing),
+      db
+        .prepare(
+          "INSERT INTO tenant_flows(tenant_id,flow_id,definition,updated_at) VALUES(?,?,?,?)",
+        )
+        .bind(
+          "tenant:101",
+          missing,
+          JSON.stringify({ deleted: true }),
+          new Date().toISOString(),
+        ),
+    ]);
+    resetSeedCache();
+    const partial = countingEnv();
+    await seedOnce(partial.env);
+    expect(partial.batches).toEqual([1, 1]);
+    expect((await getFlow(platform.env, edited))?.name).toBe(
+      "Edited catalog entry",
+    );
+    expect(await getFlow(platform.env, missing, "tenant:101")).toBeNull();
+    expect((await getFlow(platform.env, missing, "tenant:102"))?.id).toBe(
+      missing,
+    );
+    const variables = await db
+      .prepare("SELECT flow_id, key FROM flow_variables WHERE flow_id IN (?,?)")
+      .bind(edited, missing)
+      .all();
+    expect(variables.results).toEqual([{ flow_id: missing, key: "endpoint" }]);
+  });
+
   it("seeds the catalog once and incorporates new definitions", async () => {
     const first = countingEnv();
     await seedOnce(first.env);

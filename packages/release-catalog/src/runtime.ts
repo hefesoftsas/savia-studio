@@ -41,7 +41,7 @@ export type RuntimeReleaseCatalog = {
   ): readonly ConnectorActionContribution[];
   beforeSolutionInstall(
     service: SaviaRequestService | undefined,
-  ): (manifest: SolutionPackage) => Promise<void>;
+  ): (manifest: SolutionPackage, tenant: string) => Promise<void>;
 };
 
 /**
