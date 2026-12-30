@@ -1117,6 +1117,18 @@ export function createAuthHandler(
   let readinessLoad:
     { cacheKey: string; promise: Promise<AuthBootstrap | null> } | undefined;
 
+  function cachedAuth(runtime: ManagedAuthRuntime) {
+    if (instance) return instance;
+    const auth = createBetterAuth(environment, dependencies, runtime);
+    instance = auth;
+    // A failed context cannot recover. Discard only this instance so a later
+    // request can initialize a fresh one, even if the failure arrived early.
+    void auth.$context.catch(() => {
+      if (instance === auth) instance = undefined;
+    });
+    return auth;
+  }
+
   async function loadDeploymentReadiness(
     revision: string,
   ): Promise<AuthBootstrap | null> {
@@ -1307,7 +1319,7 @@ export function createAuthHandler(
         timings.auth_readiness = performance.now() - readinessStarted;
       if (ready) {
         bootstrap = ready;
-        auth = instance ??= createBetterAuth(environment, dependencies, {
+        auth = cachedAuth({
           seedOAuthResources: false,
         });
       } else if (managedDeployment) {
@@ -1317,14 +1329,9 @@ export function createAuthHandler(
         );
       } else {
         // Native startup migrates and verifies the schema under its deployment lock.
-        auth = instance ??= createBetterAuth(environment, dependencies, {
+        auth = cachedAuth({
           validateSchema: false,
         });
-        // Better Auth begins plugin initialization immediately, before this
-        // request reaches the first $context await. Observe an early rejection
-        // so it cannot become unhandled while schema/bootstrap work completes;
-        // the later await still propagates the original error to the caller.
-        void auth.$context.catch(() => undefined);
         const schemaStarted = performance.now();
         await ensureSchema(auth, environment.AUTH_DB);
         await checkAuthSchema(auth);

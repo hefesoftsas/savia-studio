@@ -1,0 +1,40 @@
+name: Dependency audit
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/dependency-audit.yml"
+      - ".github/dependabot.yml"
+      - "**/package.json"
+      - "**/bun.lock"
+      - "**/package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Check high and critical JavaScript advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      # Read the committed dependency trees without installing or running package scripts.
+      - name: Audit workspace and infrastructure
+        run: |
+          bun audit --audit-level=high
+          bun audit --cwd infra/pulumi --audit-level=high
+      - name: Audit search experiments
+        run: |
+          for project in docs/experiments/pages-search-{flexsearch,surreal-wasm}; do
+            (cd "$project" && npm audit --package-lock-only --ignore-scripts --audit-level=high)
+          done

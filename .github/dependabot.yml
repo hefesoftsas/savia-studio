@@ -1,0 +1,56 @@
+version: 2
+updates:
+  # The root Bun workspace and Pulumi have independent lockfiles.
+  - package-ecosystem: bun
+    directories:
+      - /
+      - /infra/pulumi
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      bun-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      bun-maintenance:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directories:
+      - /apps/companion/src-tauri
+      - /apps/runner/native
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      rust-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      rust-maintenance:
+        update-types: [minor, patch]
+
+  - package-ecosystem: pub
+    directory: /apps/companion-mobile
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      flutter-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      flutter-maintenance:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directories:
+      - /docs/experiments/pages-search-flexsearch
+      - /docs/experiments/pages-search-surreal-wasm
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      experiments-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      experiments-maintenance:
+        update-types: [minor, patch]

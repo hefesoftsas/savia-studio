@@ -20,7 +20,7 @@ name = "savia-companion"
 path = "src/main.rs"
 
 [build-dependencies]
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 tauri-build = { version = "=2.7.1", features = [] }
 
 [dependencies]
@@ -29,7 +29,7 @@ cpal = "=0.16.0"
 reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls"] }
 ring = "=0.17.14"
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 tauri = { version = "=2.12.1", features = [] }
 time = { version = "=0.3.55", optional = true, features = ["parsing"] }
 tokio = { version = "=1.54.1", optional = true, features = ["sync", "rt", "time", "net", "io-util", "macros"] }
@@ -37,12 +37,12 @@ uuid = { version = "=1.26.1", optional = true, features = ["v4"] }
 tempfile = "=3.27.0"
 ruopus = "=0.1.2"
 rubato = "=5.0.1"
-url = "=2.5.8"
+url = "=2.5.9"
 zeroize = "=1.9.0"
 savia-runner-inference = { path = "../../runner/native" }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "=1.1.5", features = ["fs", "process"] }
+rustix = { version = "=1.1.7", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Only the macOS menu bar needs a tray icon.
@@ -56,7 +56,7 @@ keyring = { version = "=3.6.3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-wasapi = "=0.24.0"
+wasapi = "=0.25.0"
 # Without this feature keyring falls back to an in-memory mock and remembered
 # credentials would never survive a restart.
 keyring = { version = "=3.6.3", features = ["windows-native"] }

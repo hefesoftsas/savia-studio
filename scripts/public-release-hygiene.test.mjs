@@ -156,8 +156,8 @@ const approvedVendorHashes = new Map([
   [
     "apps/companion/src-tauri/Cargo.lock",
     [
-      "8e4b8a19f318759ddde233669b497c362fac370dad8e6ec8201f7793e9219f8a",
       "a883ab6b1eb6ab3e1ad80a96d72245bb091fed4628a8d29c7e0a22bca1987ab1",
+      "5e070887fbdd3730c5b3bcb7b4f7c34daecb29dd95610fbb22215a44f5ad7e18",
     ],
   ],
   [

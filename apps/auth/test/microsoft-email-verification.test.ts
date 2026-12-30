@@ -255,6 +255,7 @@ it("validates a signed consumer callback and opens the original-browser email fl
     expect(authorization.searchParams.get("nonce")).toBeTruthy();
     const token = await new SignJWT({
       ...consumer,
+      sub: "consumer-subject",
       email: "callback-owner@example.test",
       nonce: authorization.searchParams.get("nonce"),
     })
@@ -264,6 +265,14 @@ it("validates a signed consumer callback and opens the original-browser email fl
       .setIssuedAt()
       .setExpirationTime("5m")
       .sign(privateKey);
+    await expect(
+      runWithEndpointContext({ context }, () =>
+        provider.getUserInfo({
+          idToken: token,
+          expectedIdTokenNonce: "wrong-nonce",
+        }),
+      ),
+    ).rejects.toThrow();
     provider.validateAuthorizationCode = async () => ({ idToken: token });
     const cookie = start.headers
       .getSetCookie()

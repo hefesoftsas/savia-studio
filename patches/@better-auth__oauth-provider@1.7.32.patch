@@ -1,8 +1,7 @@
-diff --git a/dist/introspect-CbYi2MJT.mjs b/dist/introspect-CbYi2MJT.mjs
-index c41408fff2544b24d5e2666209f45b0833fe0853..e404f533e94b45609301b179ecc909642cbf4d97 100644
---- a/dist/introspect-CbYi2MJT.mjs
-+++ b/dist/introspect-CbYi2MJT.mjs
-@@ -377,7 +377,7 @@ async function extractRepeatedResourceFromForm(request) {
+diff --git a/dist/authorize-CLD6hoUb.mjs b/dist/authorize-CLD6hoUb.mjs
+--- a/dist/authorize-CLD6hoUb.mjs
++++ b/dist/authorize-CLD6hoUb.mjs
+@@ -720,7 +720,7 @@
  	if (!(request.headers.get("content-type")?.toLowerCase() ?? "").includes("application/x-www-form-urlencoded")) return;
  	let text;
  	try {
@@ -11,11 +10,10 @@ index c41408fff2544b24d5e2666209f45b0833fe0853..e404f533e94b45609301b179ecc90964
  	} catch {
  		return;
  	}
-diff --git a/dist/utils-CoqjzHuU.mjs b/dist/utils-CoqjzHuU.mjs
-index 85f0c693772df5cb5582c51056ae817d9e0a8365..5a20b1f8bd17879493901ffe3f716a73b5112e36 100644
---- a/dist/utils-CoqjzHuU.mjs
-+++ b/dist/utils-CoqjzHuU.mjs
-@@ -555,7 +555,7 @@ async function normalizeClientAuthenticationParameters(request, body = {}) {
+diff --git a/dist/resource-challenge-CXmUEi9e.mjs b/dist/resource-challenge-CXmUEi9e.mjs
+--- a/dist/resource-challenge-CXmUEi9e.mjs
++++ b/dist/resource-challenge-CXmUEi9e.mjs
+@@ -704,7 +704,7 @@
  	const hasAuthorizationHeader = Boolean(authorization);
  	if (request) {
  		if ((request.headers.get("content-type")?.toLowerCase() ?? "").includes("application/x-www-form-urlencoded")) {

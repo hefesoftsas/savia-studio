@@ -3,8 +3,7 @@ apps/flows/api/test/fixtures/hello.pdf binary
 apps/flows/packages/runtime/test/fixtures/hello.pdf binary
 # Dependency patches retain upstream context indentation and header separators.
 patches/miniflare@5.20260828.0-alpha.patch whitespace=-blank-at-eol
-patches/@better-auth__oauth-provider@1.7.6.patch whitespace=-space-before-tab
-patches/better-auth@1.7.6.patch whitespace=-space-before-tab
+patches/@better-auth__oauth-provider@1.7.32.patch whitespace=-space-before-tab
 # Wrangler's runtime declarations preserve the generator's trailing spaces.
 apps/api/worker-configuration.d.ts whitespace=-blank-at-eol
 apps/connector-gateway/worker-configuration.d.ts whitespace=-blank-at-eol

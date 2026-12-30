@@ -16,7 +16,7 @@
     "@savia/studio-shared": "workspace:*",
     "@savia/flows-native": "workspace:*",
     "hono": "^4.13.11",
-    "zod": "^4.1.0",
+    "zod": "^4.6.7",
     "@savia/db": "workspace:*"
   },
   "devDependencies": {

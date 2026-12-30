@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@savia/studio-shared": "workspace:*",
-    "zod": "^4.5.4"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

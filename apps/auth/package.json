@@ -6,13 +6,13 @@
     "test": "bun ../../scripts/bun-tests/workers/run.ts auth"
   },
   "dependencies": {
-    "@better-auth/core": "1.7.6",
-    "@better-auth/oauth-provider": "1.7.6",
-    "@better-auth/sso": "1.7.6",
+    "@better-auth/core": "1.7.32",
+    "@better-auth/oauth-provider": "1.7.32",
+    "@better-auth/sso": "1.7.32",
     "@savia/db": "workspace:*",
     "@savia/tenant-host": "workspace:*",
     "@xmldom/xmldom": "0.9.12",
-    "better-auth": "1.7.6",
+    "better-auth": "1.7.32",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "jose": "6.2.11",
