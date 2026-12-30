@@ -33,6 +33,14 @@ export type RequestConnectionEnvironment = RequestConnection["environment"];
 
 const apiRoot = "/v1/savia-request/api";
 
+// Suggestions describe the installed template. They are never part of a saved flow.
+function flowForSave({
+  missingTemplateVariables: _suggestions,
+  ...flow
+}: RequestFlow) {
+  return { ...flow, variables: [] };
+}
+
 export type SaviaRequestScope = { tenant?: string };
 
 function scoped(path: string, scope?: SaviaRequestScope): string {
@@ -210,17 +218,20 @@ export function createSaviaRequestApi(
     saveFlow: (flow: RequestFlow) =>
       apiClient.put<{ ok: true }>(
         scoped(`${apiRoot}/flows/${flow.id}`, scope),
-        { ...flow, variables: [] },
+        flowForSave(flow),
       ),
     saveVariables: (
       id: string,
       variables: RequestVariable[],
       flow?: RequestFlow,
     ) => {
-      const rows = variables.map(({ draft: _draft, ...variable }) => variable);
+      const rows = variables.map(
+        ({ draft: _draft, inheritedSecret: _inherited, ...variable }) =>
+          variable,
+      );
       return apiClient.put<{ ok: true; variables?: RequestVariable[] }>(
         scoped(`${apiRoot}/flows/${id}/variables`, scope),
-        flow ? { flow: { ...flow, variables: [] }, variables: rows } : rows,
+        flow ? { flow: flowForSave(flow), variables: rows } : rows,
       );
     },
     resetVariable: (id: string, key: string) =>

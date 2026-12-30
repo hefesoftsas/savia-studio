@@ -15,6 +15,7 @@ export type RequestVariable = {
   configured?: boolean;
   overridden?: boolean;
   hasPlatformDefault?: boolean;
+  inheritedSecret?: true;
   draft?: {
     id: string;
     originalKey?: string;
@@ -76,6 +77,7 @@ export type RequestFlow = Omit<FlowSummary, "steps"> & {
   hasPlatformDefault?: boolean;
   input: Record<string, string>;
   variables: RequestVariable[];
+  missingTemplateVariables?: Array<{ key: string; secret: boolean }>;
   versions: Array<{ id: string; created_at: string }>;
   steps: RequestStep[];
 };

@@ -2595,6 +2595,16 @@ function VariablesEditor({
   onReset(index: number): void;
   onAdd(key?: string, secret?: boolean): void;
 }) {
+  const [addedKey, setAddedKey] = useState<string>();
+  const available = (flow.missingTemplateVariables ?? []).filter(
+    ({ key }) => !flow.variables.some((row) => row.key === key),
+  );
+  const addFromTemplate = (key: string) => {
+    const entry = available.find((item) => item.key === key);
+    if (!entry || working) return;
+    setAddedKey(entry.key);
+    onAdd(entry.key, entry.secret);
+  };
   return (
     <section className="min-w-0 rounded-lg border p-4">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -2622,6 +2632,38 @@ function VariablesEditor({
           <Plus /> Agregar variable
         </Button>
       </div>
+      {available.length === 1 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          Disponible en la plantilla
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-auto max-w-full whitespace-normal py-1.5 break-all"
+            disabled={working}
+            onClick={() => addFromTemplate(available[0].key)}
+          >
+            Agregar {available[0].key}
+          </Button>
+        </div>
+      ) : available.length > 1 ? (
+        <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          Agregar de la plantilla
+          <select
+            className="h-9 max-w-full rounded-md border bg-background px-2"
+            value=""
+            disabled={working}
+            onChange={(event) => addFromTemplate(event.target.value)}
+          >
+            <option value="">Elige una variable</option>
+            {available.map(({ key }) => (
+              <option key={key} value={key}>
+                {key}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       {environment && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
           <label className="flex flex-wrap items-center gap-2">
@@ -2687,6 +2729,10 @@ function VariablesEditor({
                 </td>
                 <td className="py-2 pr-3">
                   <VariableValueInput
+                    autoFocus={
+                      variable.key === addedKey &&
+                      !!variable.draft?.id.startsWith("new:")
+                    }
                     disabled={working}
                     onChange={(value) => onUpdate(index, { value })}
                     readStoredValue={readStoredValue}
@@ -2747,11 +2793,13 @@ function VariablesEditor({
 }
 
 function VariableValueInput({
+  autoFocus,
   variable,
   disabled,
   onChange,
   readStoredValue,
 }: {
+  autoFocus: boolean;
   variable: RequestVariable;
   disabled: boolean;
   onChange(value: string): RequestVariable | undefined;
@@ -2785,6 +2833,14 @@ function VariableValueInput({
   const loading = current?.status === "loading";
   const configuredForKey =
     variable.configured && !hasRenamedVariableKey(variable);
+  // Older workers report only the presence of a tenant row. A new worker
+  // also marks an empty secret override that falls back to the platform.
+  const platformOnly =
+    variable.secret &&
+    configuredForKey &&
+    !variable.value &&
+    (variable.inheritedSecret ||
+      (variable.hasPlatformDefault && variable.overridden === false));
   const toggle = async () => {
     if (visible) {
       setPreview(undefined);
@@ -2819,6 +2875,7 @@ function VariableValueInput({
         <Input
           aria-label={`Valor de ${variable.key}`}
           autoComplete="off"
+          autoFocus={autoFocus}
           disabled={disabled}
           onChange={(event) => {
             const next = onChange(event.target.value);
@@ -2829,14 +2886,16 @@ function VariableValueInput({
             );
           }}
           placeholder={
-            configuredForKey && variable.secret
-              ? "•••••••• · guardado"
-              : "Escribe un valor"
+            platformOnly
+              ? "Solo en la plataforma"
+              : configuredForKey && variable.secret
+                ? "•••••••• · guardado"
+                : "Escribe un valor"
           }
           type={variable.secret && !visible ? "password" : "text"}
           value={current?.value ?? variable.value}
         />
-        {variable.secret ? (
+        {variable.secret && !platformOnly ? (
           <Button
             disabled={disabled || loading}
             onClick={() => void toggle()}

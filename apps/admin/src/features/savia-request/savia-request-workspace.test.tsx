@@ -294,6 +294,87 @@ describe("SaviaRequestWorkspace", () => {
     },
   );
 
+  it.each([
+    { overridden: false },
+    { overridden: true, inheritedSecret: true as const },
+  ])(
+    "distinguishes inherited credentials while an administrator enters a workspace secret (%j)",
+    async (source) => {
+      const user = userEvent.setup();
+      const { revealVariable, put } = renderWorkspace([
+        {
+          ...autos,
+          variables: [
+            { ...configuredToken, hasPlatformDefault: true, ...source },
+          ],
+        },
+      ]);
+      await user.click(await screen.findByRole("tab", { name: "Variables" }));
+      const field = screen.getByLabelText("Valor de token");
+      expect(field).toHaveAttribute("placeholder", "Solo en la plataforma");
+      expect(
+        screen.queryByRole("button", { name: "Mostrar" }),
+      ).not.toBeInTheDocument();
+      expect(put).not.toHaveBeenCalled();
+      fireEvent.change(field, { target: { value: "own-fixture" } });
+      await user.click(screen.getByRole("button", { name: "Mostrar" }));
+      expect(screen.getByLabelText("Valor de token")).toHaveValue(
+        "own-fixture",
+      );
+      expect(revealVariable).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Guardar" }));
+      expect(await screen.findByText("Cambios guardados.")).toBeVisible();
+      const saved = screen.getByLabelText("Valor de token");
+      expect(saved).toHaveValue("");
+      expect(saved).toHaveAttribute("placeholder", "•••••••• · guardado");
+      expect(screen.getByRole("button", { name: "Mostrar" })).toBeVisible();
+      expect(put.mock.calls[0][1].variables[0]).not.toHaveProperty(
+        "inheritedSecret",
+      );
+    },
+  );
+
+  it("offers missing template keys without adding or saving values on load", async () => {
+    const user = userEvent.setup();
+    const { put } = renderWorkspace([
+      {
+        ...autos,
+        missingTemplateVariables: [
+          { key: "city_map", secret: false },
+          { key: "private_key", secret: true },
+        ],
+      },
+    ]);
+    await user.click(await screen.findByRole("tab", { name: "Variables" }));
+    expect(
+      screen.queryByLabelText("Valor de city_map"),
+    ).not.toBeInTheDocument();
+    await user.selectOptions(
+      screen.getByLabelText("Agregar de la plantilla"),
+      "private_key",
+    );
+    expect(screen.getByLabelText("Valor de private_key")).toHaveFocus();
+    expect(screen.getByLabelText("Secreto private_key")).toBeChecked();
+    expect(screen.getByLabelText("Valor de private_key")).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Agregar city_map" }));
+    expect(screen.getByLabelText("Valor de city_map")).toHaveFocus();
+    expect(screen.getByLabelText("Secreto city_map")).not.toBeChecked();
+    expect(
+      screen.queryByRole("button", { name: "Agregar city_map" }),
+    ).not.toBeInTheDocument();
+    expect(put).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText("Cambios guardados.")).toBeVisible();
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put.mock.calls[0][1].flow).not.toHaveProperty(
+      "missingTemplateVariables",
+    );
+    expect(put.mock.calls[0][1].variables).toEqual([
+      { key: "private_key", value: "", secret: true },
+      { key: "city_map", value: "", secret: false },
+    ]);
+  });
+
   it("shows a configured secret without editing or resaving its value", async () => {
     const user = userEvent.setup();
     const endpoint = {

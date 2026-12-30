@@ -250,6 +250,20 @@ copy cannot be undone. **Guardar** writes to the shared draft. Secret values ent
 need to be supplied again after private recovery. Keep credentials in secret
 variables. The private record is removed when the tenant is purged.
 
+In a workspace, **Solo en la plataforma** identifies a masked secret that
+has no stored value of its own in that workspace. An empty local override
+can also inherit a platform secret. The editor does not offer to reveal an
+inherited value. For operations that require workspace-owned credentials,
+enter the agency's authorized value and select **Guardar**. Leaving the
+field blank keeps the existing source unchanged.
+
+When a bundled flow is missing fields declared by its current template, the
+**Variables** tab offers the missing keys. Choose **Agregar** beside a
+single key or use **Agregar de la plantilla** for several keys. The editor
+adds an empty field with the template's secret flag and focuses its value.
+Opening the flow does not create variables or copy template values. Review
+the draft and save explicitly. A removed field stays absent until added.
+
 Under **Variables**, expand **Comparar entornos** to see inherited and overridden
 values side by side. Secret values stay masked. Under **Pasos**, expand the
 visual editor to edit query parameters, headers and the body. **Pruebas** can

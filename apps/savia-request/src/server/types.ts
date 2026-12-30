@@ -8,6 +8,7 @@ export interface Variable {
   configured?: boolean;
   overridden?: boolean;
   hasPlatformDefault?: boolean;
+  inheritedSecret?: true;
 }
 export interface Step {
   id: string;
@@ -50,6 +51,7 @@ export interface Flow {
   resultPrefix?: string;
   allowedOrigins?: string[];
   customized?: boolean;
+  missingTemplateVariables?: Array<{ key: string; secret: boolean }>;
   id: string;
   name: string;
   description: string;
