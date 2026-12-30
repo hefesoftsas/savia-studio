@@ -27,6 +27,8 @@ export type SolutionContext = {
   policy?: AccessPolicy;
   /** Availability is informational. Authorization still runs for every call. */
   availableOperations?: ReadonlySet<string>;
+  /** Selected actions that require a new OAuth grant before execution. */
+  pendingWriteConsent?: ReadonlySet<string>;
   /** The release can report configured targets without exposing credentials. */
   availableTargets?: () => Promise<readonly string[]>;
   /** Allow a claimed external operation to settle even if its caller disconnects. */
@@ -42,6 +44,8 @@ export type SolutionOperation = {
   id: string;
   description: string;
   write: boolean;
+  /** A trusted write may advertise its schema for incremental OAuth consent. */
+  requestWriteScope?: true;
   group?: string;
   clientDraft?: boolean;
   externalAction?: string;
